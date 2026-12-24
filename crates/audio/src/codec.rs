@@ -1,10 +1,11 @@
-//! Compresión Opus: tramas de 10 ms, mono, pensadas para voz.
+//! Compresión Opus en tramas de 10 ms: la voz, en mono; la música, en estéreo.
 
 use opus::{Application, Bitrate, Channels, Decoder, Encoder};
 
-use crate::{Error, FRECUENCIA, MAX_CARGA, MUESTRAS};
+use crate::{Error, FRECUENCIA, MAX_CARGA, MUESTRAS, MUESTRAS_MUSICA};
 
 const BITS_POR_SEGUNDO: i32 = 32_000;
+const BITS_MUSICA: i32 = 128_000;
 /// De 0 a 10. En voz mono, 5 suena casi igual que el 9 de fábrica y el
 /// procesador del celular trabaja bastante menos.
 const ESFUERZO: i32 = 5;
@@ -46,6 +47,45 @@ impl Codificador {
     /// Como `codificar`, escribiendo en `salida`. Devuelve cuántos bytes.
     pub fn codificar_en(&mut self, pcm: &[i16; MUESTRAS], salida: &mut [u8]) -> Result<usize, Error> {
         self.0.encode(pcm, salida).map_err(libreria)
+    }
+}
+
+/// Para lo que suena en la PC: a este ritmo apenas se distingue del original.
+pub struct CodificadorMusica(Encoder);
+
+impl CodificadorMusica {
+    pub fn nuevo() -> Result<CodificadorMusica, Error> {
+        let mut c = Encoder::new(FRECUENCIA, Channels::Stereo, Application::Audio).map_err(libreria)?;
+        c.set_complexity(ESFUERZO).map_err(libreria)?;
+        c.set_bitrate(Bitrate::Bits(BITS_MUSICA)).map_err(libreria)?;
+        Ok(CodificadorMusica(c))
+    }
+
+    /// Devuelve cuántos bytes de `salida` ocupa la trama.
+    pub fn codificar_en(&mut self, pcm: &[i16; MUESTRAS_MUSICA], salida: &mut [u8]) -> Result<usize, Error> {
+        self.0.encode(pcm, salida).map_err(libreria)
+    }
+}
+
+pub struct DecodificadorMusica(Decoder);
+
+impl DecodificadorMusica {
+    pub fn nuevo() -> Result<DecodificadorMusica, Error> {
+        Decoder::new(FRECUENCIA, Channels::Stereo).map(DecodificadorMusica).map_err(libreria)
+    }
+
+    /// `None` disimula una trama perdida.
+    pub fn decodificar(&mut self, carga: Option<&[u8]>) -> Result<[i16; MUESTRAS_MUSICA], Error> {
+        if carga.is_some_and(<[u8]>::is_empty) {
+            return Err(Error::Formato);
+        }
+        let mut pcm = [0i16; MUESTRAS_MUSICA];
+        // Opus cuenta muestras por lado.
+        let escritas = self.0.decode(carga.unwrap_or(&[]), &mut pcm, false).map_err(libreria)?;
+        if escritas != MUESTRAS {
+            return Err(Error::Formato);
+        }
+        Ok(pcm)
     }
 }
 

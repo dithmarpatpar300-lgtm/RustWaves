@@ -1,42 +1,63 @@
-//! Las dos pantallas que guían: emparejar y cómo se usa.
+//! La primera vez: emparejar, y qué revisar si no conecta.
 
 use std::time::{Duration, Instant};
 
 use eframe::egui::text::LayoutJob;
-use eframe::egui::{Align, Align2, Color32, CornerRadius, FontId, Rect, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{Align, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use qrcode::{Color, QrCode};
 
-use super::lado::{huella_corta, nombre};
-use super::piezas::{self, Icono, MEDIA, SUAVE, TEXTO, Tono, VOZ, letra, negrita, parrafo, texto, velo};
+use super::piezas::{self, BUENA, MEDIA, SUAVE, TEXTO, Tono, VOZ, letra, negrita, parrafo, texto, velo};
 use super::textos::Textos;
 use super::Ventana;
 use crate::motor::{FalloCodigo, Orden, VIGENCIA_QR, Vista};
 
 const AUTOR: &str = "dithmarpatpar300-lgtm";
-const WEB: &str = "https://github.com/dithmarpatpar300-lgtm";
+const PERFIL: &str = "https://github.com/dithmarpatpar300-lgtm";
+const DESCARGAS: &str = "https://github.com/dithmarpatpar300-lgtm/RustWaves/releases";
+const RECORRIDO: &str = "https://github.com/dithmarpatpar300-lgtm/RustWaves#readme";
 
-/// El código a la izquierda y lo que hay que leer a la derecha.
-fn paneles(ui: &Ui, cuerpo: Rect) -> (Rect, Rect) {
-    let izq = Rect::from_min_size(cuerpo.min, vec2(320.0, cuerpo.height()));
-    let der = Rect::from_min_max(pos2(izq.max.x + 8.0, cuerpo.min.y), cuerpo.max);
-    let borde = Stroke::new(1.0, piezas::FILO);
-    ui.painter().rect(izq, CornerRadius::same(8), Color32::BLACK, borde, StrokeKind::Inside);
-    piezas::tarjeta(ui, der);
-    (izq, der)
+/// Abre una dirección en el navegador de la persona.
+pub(super) fn abrir_web(direccion: &str) {
+    let con = if cfg!(windows) { "explorer" } else { "xdg-open" };
+    let _ = std::process::Command::new(con).arg(direccion).spawn();
 }
 
-/// Tres pasos numerados. Devuelve dónde acaban.
-fn pasos(ui: &Ui, x: f32, mut y: f32, ancho: f32, lineas: [&str; 3]) -> f32 {
-    for (i, linea) in lineas.into_iter().enumerate() {
-        let galera = ui.painter().layout(linea.to_string(), letra(14.0), TEXTO, ancho - 40.0);
-        let alto = galera.size().y.max(28.0);
-        let centro = pos2(x + 14.0, y + alto / 2.0);
-        ui.painter().circle_stroke(centro, 13.5, Stroke::new(1.0, VOZ));
-        texto(ui, centro, Align2::CENTER_CENTER, &(i + 1).to_string(), letra(13.0), VOZ);
-        ui.painter().galley(pos2(x + 40.0, y + (alto - galera.size().y) / 2.0), galera, TEXTO);
-        y += alto + 14.0;
+/// Cómo va un paso.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Estado {
+    Pendiente,
+    Hecho,
+    Falta,
+}
+
+/// El círculo con el número del paso; con palomita si ya está.
+pub(super) fn numero(ui: &Ui, centro: Pos2, n: usize, estado: Estado) {
+    let color = match estado {
+        Estado::Pendiente => VOZ,
+        Estado::Hecho => BUENA,
+        Estado::Falta => MEDIA,
+    };
+    if estado == Estado::Hecho {
+        ui.painter().circle_filled(centro, 13.0, color);
+        palomita(ui, centro, Color32::BLACK);
+    } else {
+        ui.painter().circle_stroke(centro, 12.5, Stroke::new(1.0, color));
+        texto(ui, centro, Align2::CENTER_CENTER, &n.to_string(), letra(12.5), color);
     }
-    y
+}
+
+fn palomita(ui: &Ui, centro: Pos2, color: Color32) {
+    let puntos = [vec2(-5.0, 0.0), vec2(-1.5, 3.5), vec2(5.0, -3.5)].map(|d| centro + d);
+    ui.painter().add(Shape::line(puntos.to_vec(), Stroke::new(2.0, color)));
+}
+
+/// Número, título y detalle. Devuelve dónde acaba.
+fn paso(ui: &Ui, x: f32, y: f32, ancho: f32, n: usize, que: (&str, &str), estado: Estado) -> f32 {
+    numero(ui, pos2(x + 13.0, y + 13.0), n, estado);
+    texto(ui, pos2(x + 38.0, y + 9.0), Align2::LEFT_CENTER, que.0, negrita(14.0), TEXTO);
+    let color = if estado == Estado::Falta { MEDIA } else { SUAVE };
+    let alto = parrafo(ui, pos2(x + 38.0, y + 19.0), ancho - 38.0, que.1, letra(12.5), color);
+    y + (19.0 + alto).max(26.0)
 }
 
 fn codigo(ui: &Ui, caja: Rect, contenido: &str) {
@@ -56,94 +77,129 @@ fn codigo(ui: &Ui, caja: Rect, contenido: &str) {
     }
 }
 
-/// El celular que acaba de entrar.
-fn emparejado(ui: &Ui, izq: Rect, t: &Textos, v: &Vista) {
-    let centro = izq.center();
-    ui.painter().circle(centro - vec2(0.0, 52.0), 46.0, piezas::con_alfa(VOZ, 0.16), Stroke::new(1.0, VOZ));
-    piezas::icono(ui, Icono::Celular, centro - vec2(0.0, 52.0), 44.0, VOZ);
-    let titulo = format!("{} {}", nombre(v, t), t.listo_titulo);
-    texto(ui, centro + vec2(0.0, 24.0), Align2::CENTER_CENTER, &titulo, negrita(18.0), TEXTO);
-    if let Some(huella) = huella_corta(v) {
-        let linea = format!("{} {huella}", t.huella);
-        texto(ui, centro + vec2(0.0, 50.0), Align2::CENTER_CENTER, &linea, letra(13.0), SUAVE);
-    }
+/// El hueco punteado que ocupa el sitio del código, con el porqué.
+fn sin_codigo(ui: &Ui, caja: Rect, que: &str) {
+    let esquinas = [caja.left_top(), caja.right_top(), caja.right_bottom(), caja.left_bottom(), caja.left_top()];
+    ui.painter().extend(Shape::dashed_line(&esquinas, Stroke::new(1.0, velo(0.25)), 5.0, 4.0));
+    let mut trabajo = LayoutJob::simple(que.to_string(), letra(13.0), MEDIA, 176.0);
+    trabajo.halign = Align::Center;
+    let galera = ui.painter().layout_job(trabajo);
+    ui.painter().galley(pos2(caja.center().x, caja.center().y - galera.size().y / 2.0), galera, MEDIA);
 }
 
 /// Qué es RustWaves, qué versión y quién lo hizo.
-fn acerca(ui: &Ui, izq: Rect, t: &Textos) {
-    let c = izq.center();
+pub(super) fn acerca(ui: &Ui, caja: Rect, t: &Textos) {
+    let c = caja.center();
     let en = |dy: f32| pos2(c.x, c.y + dy);
     let linea = |dy: f32, que: &str, fuente: FontId, color: Color32| {
         texto(ui, en(dy), Align2::CENTER_CENTER, que, fuente, color);
     };
-    piezas::hilo_min(ui, en(-97.0), 72.0, VOZ);
-    linea(-35.0, "RustWaves", negrita(20.0), TEXTO);
-    linea(-10.0, &format!("{} {}", t.version, env!("CARGO_PKG_VERSION")), letra(13.0), SUAVE);
-    linea(8.0, t.libre, letra(13.0), SUAVE);
-    piezas::raya(ui, c.x - 80.0..=c.x + 80.0, c.y + 40.0);
-    linea(72.0, t.hecho_por, letra(13.0), SUAVE);
-    linea(97.0, AUTOR, negrita(16.0), TEXTO);
+    piezas::hilo_min(ui, en(-112.0), 72.0, VOZ);
+    linea(-55.0, "RustWaves", negrita(20.0), TEXTO);
+    linea(-30.0, &format!("{} {}", t.version, env!("CARGO_PKG_VERSION")), letra(13.0), SUAVE);
+    let mut libre = LayoutJob::simple(t.libre.to_string(), letra(12.0), SUAVE, caja.width() - 24.0);
+    libre.halign = Align::Center;
+    let galera = ui.painter().layout_job(libre);
+    ui.painter().galley(en(-12.0), galera, SUAVE);
+    piezas::raya(ui, c.x - 80.0..=c.x + 80.0, c.y + 38.0);
+    linea(62.0, t.hecho_por, letra(13.0), SUAVE);
+    linea(84.0, AUTOR, negrita(14.0), TEXTO);
 
-    let galera = ui.painter().layout_no_wrap(WEB.trim_start_matches("https://").to_string(), letra(13.0), TEXTO);
-    let rect = Align2::CENTER_CENTER.anchor_size(en(123.0), galera.size());
+    let galera = ui.painter().layout_no_wrap(PERFIL.trim_start_matches("https://").to_string(), letra(11.0), TEXTO);
+    let rect = Align2::CENTER_CENTER.anchor_size(en(108.0), galera.size());
     let (tocado, encima) = piezas::zona(ui, "web", rect.expand(4.0));
     ui.painter().galley(rect.min, galera, TEXTO);
     ui.painter().hline(rect.x_range(), rect.max.y, Stroke::new(1.0, velo(if encima { 1.0 } else { 0.4 })));
     if tocado {
-        // Windows abre la dirección en el navegador de la persona.
-        let _ = std::process::Command::new("explorer").arg(WEB).spawn();
+        abrir_web(PERFIL);
     }
 }
 
 impl Ventana {
     pub(super) fn emparejar(&mut self, ui: &mut Ui, cuerpo: Rect, t: &Textos, v: &Vista) {
-        let (izq, der) = paneles(ui, cuerpo);
-        match (v.codigo_fallido, &v.invitacion) {
-            (Some(fallo), _) => self.sin_codigo(ui, izq, t, fallo),
-            (None, Some((contenido, vence))) => self.con_codigo(ui, izq, t, contenido, *vence),
-            (None, None) => {}
-        }
+        let izq = Rect::from_min_size(cuerpo.min, vec2(320.0, cuerpo.height()));
+        let der = Rect::from_min_max(pos2(izq.max.x + 8.0, cuerpo.min.y), cuerpo.max);
+        let borde = Stroke::new(1.0, piezas::FILO);
+        ui.painter().rect(izq, CornerRadius::same(8), Color32::BLACK, borde, StrokeKind::Inside);
+        piezas::tarjeta(ui, der);
+        self.codigo_o_porque(ui, izq, t, v);
 
         let (x, ancho) = (der.min.x + 26.0, der.width() - 52.0);
-        texto(ui, pos2(x, der.min.y + 66.0), Align2::LEFT_CENTER, t.emp_titulo, negrita(20.0), TEXTO);
-        let alto = parrafo(ui, pos2(x, der.min.y + 86.0), ancho, t.emp_sub, letra(13.0), SUAVE);
-        let y = pasos(ui, x, der.min.y + 86.0 + alto + 18.0, ancho, [t.p1, t.p2, t.p3]);
-        let alto = parrafo(ui, pos2(x, y + 4.0), ancho, t.emp_nota, letra(13.0), SUAVE);
-        if v.varias_redes {
-            parrafo(ui, pos2(x, y + alto + 14.0), ancho, t.redes, letra(13.0), MEDIA);
+        let titulo = if self.no_conecta { t.guia.revisa } else { t.guia.emparejar };
+        texto(ui, pos2(x, der.min.y + 32.0), Align2::LEFT_CENTER, titulo, negrita(20.0), TEXTO);
+        let mut y = der.min.y + 74.0;
+        if self.no_conecta {
+            for (i, que) in t.guia.revisiones.into_iter().enumerate() {
+                y = paso(ui, x, y, ancho, i + 1, que, Estado::Pendiente) + 18.0;
+            }
+        } else {
+            texto(ui, pos2(x, der.min.y + 54.0), Align2::LEFT_CENTER, t.guia.una_vez, letra(13.0), SUAVE);
+            self.pasos_de_emparejar(ui, x, y, ancho, t, v);
         }
+
+        // El pie: volver, si ya hay alguien emparejado, y las dos ayudas.
+        let pie = der.max.y - 24.0;
+        let mut izquierda = x;
         if !v.conocidos.is_empty() {
-            let zona = Rect::from_min_size(pos2(x, der.max.y - 58.0), vec2(96.0, 34.0));
+            let zona = Rect::from_min_size(pos2(x, pie - 17.0), vec2(80.0, 34.0));
             if piezas::boton(ui, "volver", zona, t.volver, Tono::Normal) {
                 self.fuente.ordenar(Orden::Entendido);
             }
+            izquierda = zona.max.x + 14.0;
+        }
+        let cambiar = if self.no_conecta { t.guia.volver_pasos } else { t.guia.no_conecta };
+        if piezas::enlace(ui, "no-conecta", pos2(izquierda, pie), Align2::LEFT_CENTER, cambiar) {
+            self.no_conecta = !self.no_conecta;
+        }
+        if piezas::enlace(ui, "recorrido", pos2(x + ancho, pie), Align2::RIGHT_CENTER, t.guia.recorrido) {
+            abrir_web(RECORRIDO);
         }
     }
 
-    /// En el sitio del código, por qué no lo hay.
-    fn sin_codigo(&mut self, ui: &mut Ui, izq: Rect, t: &Textos, fallo: FalloCodigo) {
-        let caja = Rect::from_center_size(pos2(izq.center().x, izq.min.y + 188.0), vec2(208.0, 208.0));
-        let esquinas = [caja.left_top(), caja.right_top(), caja.right_bottom(), caja.left_bottom(), caja.left_top()];
-        ui.painter().extend(Shape::dashed_line(&esquinas, Stroke::new(1.0, velo(0.25)), 5.0, 4.0));
-        let que = match fallo {
-            FalloCodigo::Guardar => t.fallo_guardar,
-            FalloCodigo::Crear => t.fallo_crear,
+    fn pasos_de_emparejar(&mut self, ui: &mut Ui, x: f32, mut y: f32, ancho: f32, t: &Textos, v: &Vista) {
+        let (red, estado) = match (v.sin_red, v.varias_redes) {
+            (true, _) => (t.guia.sin_red, Estado::Falta),
+            (false, true) => ((t.guia.red_lista.0, t.redes), Estado::Hecho),
+            (false, false) => (t.guia.red_lista, Estado::Hecho),
         };
-        let mut trabajo = LayoutJob::simple(que.to_string(), letra(14.0), MEDIA, 176.0);
-        trabajo.halign = Align::Center;
-        let galera = ui.painter().layout_job(trabajo);
-        ui.painter().galley(pos2(caja.center().x, caja.center().y - galera.size().y / 2.0), galera, MEDIA);
-        let zona = Rect::from_center_size(pos2(caja.center().x, caja.max.y + 34.0), vec2(180.0, 36.0));
-        if piezas::boton(ui, "otro-codigo", zona, t.crear, Tono::Principal) {
-            self.fuente.ordenar(Orden::Invitar);
+        y = paso(ui, x, y, ancho, 1, red, estado) + 18.0;
+        y = paso(ui, x, y, ancho, 2, t.guia.la_app, Estado::Pendiente) + 2.0;
+        if piezas::enlace(ui, "descargas", pos2(x + 38.0, y + 8.0), Align2::LEFT_CENTER, "github.com/…/releases") {
+            abrir_web(DESCARGAS);
+        }
+        y += 34.0;
+        y = paso(ui, x, y, ancho, 3, t.guia.leer, Estado::Pendiente) + 18.0;
+        paso(ui, x, y, ancho, 4, t.guia.configura, Estado::Pendiente);
+    }
+
+    /// La columna del código: el QR con lo que le queda, o por qué no hay.
+    fn codigo_o_porque(&mut self, ui: &mut Ui, izq: Rect, t: &Textos, v: &Vista) {
+        let x = izq.center().x;
+        let caja = Rect::from_center_size(pos2(x, izq.min.y + 176.0), vec2(208.0, 208.0));
+        if v.sin_red {
+            sin_codigo(ui, caja, t.guia.qr_sin_red);
+            return;
+        }
+        if let Some(fallo) = v.codigo_fallido {
+            let que = match fallo {
+                FalloCodigo::Guardar => t.fallo_guardar,
+                FalloCodigo::Crear => t.fallo_crear,
+            };
+            sin_codigo(ui, caja, que);
+            let zona = Rect::from_center_size(pos2(x, caja.max.y + 34.0), vec2(180.0, 36.0));
+            if piezas::boton(ui, "otro-codigo", zona, t.crear, Tono::Principal) {
+                self.fuente.ordenar(Orden::Invitar);
+            }
+            return;
+        }
+        if let Some((contenido, vence)) = &v.invitacion {
+            self.con_codigo(ui, caja, t, contenido, *vence);
         }
     }
 
-    fn con_codigo(&mut self, ui: &mut Ui, izq: Rect, t: &Textos, contenido: &str, vence: Instant) {
-        let x = izq.center().x;
+    fn con_codigo(&mut self, ui: &mut Ui, caja: Rect, t: &Textos, contenido: &str, vence: Instant) {
+        let x = caja.center().x;
         let queda = vence.saturating_duration_since(Instant::now());
-
-        let caja = Rect::from_center_size(pos2(x, izq.min.y + 164.0), vec2(208.0, 208.0));
         if queda.is_zero() {
             ui.painter().rect_filled(caja, CornerRadius::same(10), velo(0.06));
             texto(ui, caja.center(), Align2::CENTER_CENTER, t.vencido, letra(14.0), SUAVE);
@@ -158,43 +214,35 @@ impl Ventana {
         let llena = Rect::from_min_size(barra.min, vec2(208.0 * parte.min(1.0), 4.0));
         ui.painter().rect_filled(llena, CornerRadius::same(2), VOZ);
         let segundos = queda.as_secs();
-        let linea = format!("{} {}:{:02}", t.sirve, segundos / 60, segundos % 60);
-        texto(ui, pos2(x, barra.max.y + 18.0), Align2::CENTER_CENTER, &linea, letra(13.0), SUAVE);
+        let (antes, despues) = t.guia.sirve;
+        let linea = format!("{antes} {}:{:02} {despues}", segundos / 60, segundos % 60);
+        texto(ui, pos2(x, barra.max.y + 18.0), Align2::CENTER_CENTER, &linea, letra(12.5), SUAVE);
         if piezas::enlace(ui, "nuevo", pos2(x, barra.max.y + 42.0), Align2::CENTER_CENTER, t.crear) {
             self.fuente.ordenar(Orden::Invitar);
         }
     }
 
-    /// Cómo se usa. A la izquierda, el celular que se acaba de emparejar o,
-    /// desde «?», qué es RustWaves y quién lo hizo.
-    pub(super) fn listo(&mut self, ui: &mut Ui, cuerpo: Rect, t: &Textos, v: &Vista) {
-        let (izq, der) = paneles(ui, cuerpo);
-        if v.recien {
-            emparejado(ui, izq, t, v);
-        } else {
-            acerca(ui, izq, t);
-        }
-
-        let (x, ancho) = (der.min.x + 26.0, der.width() - 52.0);
-        // Las dos columnas quedan centradas: se mide antes de dibujar.
-        let medir = |que: &str, fuente: FontId| ui.painter().layout(que.to_string(), fuente, TEXTO, ancho).size().y;
-        let lineas = [t.u1, t.u2, t.u3];
-        let de_pasos: f32 = lineas
-            .iter()
-            .map(|l| ui.painter().layout(l.to_string(), letra(14.0), TEXTO, ancho - 40.0).size().y.max(28.0) + 14.0)
-            .sum();
-        let alto_total = 52.0 + de_pasos + 4.0 + medir(t.eco, letra(13.0)) + 22.0 + 36.0;
-        let arriba = (der.center().y - alto_total / 2.0).round();
-
-        texto(ui, pos2(x, arriba + 14.0), Align2::LEFT_CENTER, t.como, negrita(20.0), TEXTO);
-        let y = pasos(ui, x, arriba + 52.0, ancho, lineas);
-        let alto = parrafo(ui, pos2(x, y + 4.0), ancho, t.eco, letra(13.0), SUAVE);
-        let zona = Rect::from_min_size(pos2(x, y + alto + 26.0), vec2(120.0, 36.0));
-        if piezas::boton(ui, "entendido", zona, t.entendido, Tono::Principal) {
-            self.ayuda = false;
-            if v.recien {
-                self.fuente.ordenar(Orden::Entendido);
+    /// Arriba, en qué momento de la primera vez se está.
+    pub(super) fn momentos(&self, ui: &Ui, mut x: f32, medio: f32, t: &Textos, v: &Vista) {
+        let aqui = usize::from(!v.sin_red);
+        for (i, nombre) in t.guia.momentos.into_iter().enumerate() {
+            let (color, fuente) = match i.cmp(&aqui) {
+                std::cmp::Ordering::Less => (BUENA, letra(12.0)),
+                std::cmp::Ordering::Equal => (TEXTO, negrita(12.0)),
+                std::cmp::Ordering::Greater => (SUAVE, letra(12.0)),
+            };
+            let que = if i < aqui { nombre.to_string() } else { format!("{} {nombre}", i + 1) };
+            let galera = ui.painter().layout_no_wrap(que, fuente, color);
+            let marca = if i < aqui { 16.0 } else { 0.0 };
+            let caja = Rect::from_min_size(pos2(x, medio - 12.0), vec2(galera.size().x + marca + 20.0, 24.0));
+            if i == aqui {
+                ui.painter().rect_stroke(caja, CornerRadius::same(12), Stroke::new(1.0, VOZ), StrokeKind::Inside);
             }
+            if i < aqui {
+                palomita(ui, pos2(caja.min.x + 15.0, medio), color);
+            }
+            ui.painter().galley(pos2(caja.min.x + 10.0 + marca, medio - galera.size().y / 2.0), galera, color);
+            x = caja.max.x + 6.0;
         }
     }
 }

@@ -23,6 +23,17 @@ jobs:
       - run: cargo test --locked --workspace
       - run: cargo build --locked --release -p pc
 
+  linux:
+    name: Linux
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev pulseaudio-utils
+      - run: cargo test --locked --workspace --exclude paquete
+      - run: ./scripts/empaquetar-linux.sh
+
   android:
     name: Android
     if: ${{ !github.event.repository.private }}

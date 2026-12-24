@@ -267,8 +267,6 @@ class Microfono : Service() {
         var tramas = 0
         var sinCliente = 0
         var mudas = 0
-        // Un filtro de un polo para separar los agudos.
-        var medio = 0f
         if (Enlace.hayLlamada(this)) llamada = true
         try {
             toma.grabadora.startRecording()
@@ -334,19 +332,14 @@ class Microfono : Service() {
                 // Lo que se dibuja solo se calcula si alguien lo está viendo.
                 if (Enlace.visible) {
                     var suma = 0f
-                    var altos = 0f
                     var cima = 0
                     for (muestra in trama) {
                         val x = muestra / 32768f
                         cima = maxOf(cima, abs(muestra.toInt()))
-                        medio += 0.26f * (x - medio)
                         suma += x * x
-                        altos += (x - medio) * (x - medio)
                     }
-                    val total = sqrt(suma / MUESTRAS)
-                    Enlace.rms = total
-                    Enlace.pico = cima / 32768f
-                    Enlace.agudos = if (total > 0f) sqrt(altos / MUESTRAS) / total else 0f
+                    Enlace.rms = sqrt(suma / MUESTRAS)
+                    Enlace.ondaVoz = Nativo.ondaVoz(trama, MUESTRAS)
                     mudas = if (cima < NADA * ganancia) mudas + 1 else 0
                     Enlace.sinSonido = mudas >= TRAMAS_MUDAS
                 } else {

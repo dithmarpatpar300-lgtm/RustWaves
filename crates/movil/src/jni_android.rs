@@ -155,6 +155,100 @@ pub extern "system" fn Java_pe_rustwaves_Nativo_calidad<'a>(_: EnvUnowned<'a>, _
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_oir<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong, quiere: jboolean) {
+    puerta::oir(id, quiere);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_parlante<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) -> jint {
+    puerta::parlante(id)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_soloCelular<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) -> jint {
+    puerta::solo_celular(id)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_callar<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong, quiere: jboolean) {
+    puerta::callar(id, quiere);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_apps<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+) -> JString<'a> {
+    env.with_env(|env| -> Result<_, Error> { JString::from_str(env, puerta::apps(id)) })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_elegir<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    por_app: jboolean,
+    ids: JString<'a>,
+) {
+    env.with_env(|env| -> Result<_, Error> {
+        puerta::elegir(id, por_app, &ids.try_to_string(env)?);
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_sonido<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    pcm: JShortArray<'a>,
+) -> jint {
+    env.with_env(|env| -> Result<_, Error> {
+        let mut trama = [0i16; 1200];
+        let cabe = pcm.len(env)?.min(trama.len());
+        let salen = puerta::sonido(id, &mut trama[..cabe]);
+        pcm.set_region(env, 0, &trama[..salen])?;
+        // Nunca pasa de 1200.
+        Ok(salen as jint)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Las bandas de las primeras `hasta` muestras, según `medir`.
+fn onda<'a>(mut env: EnvUnowned<'a>, pcm: JShortArray<'a>, hasta: jint, medir: fn(&[i16]) -> i64) -> jlong {
+    env.with_env(|env| -> Result<_, Error> {
+        let mut trama = [0i16; 1200];
+        let cabe = pcm.len(env)?.min(trama.len()).min(usize::try_from(hasta).unwrap_or(0));
+        pcm.get_region(env, 0, &mut trama[..cabe])?;
+        Ok(medir(&trama[..cabe]))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_ondaVoz<'a>(
+    env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    pcm: JShortArray<'a>,
+    hasta: jint,
+) -> jlong {
+    onda(env, pcm, hasta, puerta::onda_voz)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_ondaPc<'a>(
+    env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    pcm: JShortArray<'a>,
+    hasta: jint,
+) -> jlong {
+    onda(env, pcm, hasta, puerta::onda_pc)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_pe_rustwaves_Nativo_cerrar<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) {
     puerta::cerrar(id);
 }

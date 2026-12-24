@@ -2,13 +2,14 @@
 
 <h1 align="center">RustWaves</h1>
 
-<p align="center"><b>Your phone as your PC's microphone, over your own network and encrypted.</b><br>
+<p align="center"><b>Your phone as your PC's microphone and speaker, over your own network and encrypted.</b><br>
 Free and open source. No accounts, no ads and no cloud.</p>
 
 <p align="center">
   <a href="https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest"><img src="https://img.shields.io/github/v/release/dithmarpatpar300-lgtm/RustWaves?label=release&color=d94300" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-d94300" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Windows-11-d94300" alt="Windows 11">
+  <img src="https://img.shields.io/badge/Linux-experimental-d94300" alt="Linux, experimental">
   <img src="https://img.shields.io/badge/Android-10%2B-d94300" alt="Android 10 or later">
   <img src="https://img.shields.io/badge/built_with-Rust-d94300" alt="Built with Rust">
 </p>
@@ -18,6 +19,7 @@ Free and open source. No accounts, no ads and no cloud.</p>
 <p align="center">
   <a href="#download">Download</a> ·
   <a href="#use">Use</a> ·
+  <a href="#your-pcs-sound-on-the-phone">Speaker</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#security-and-privacy">Security</a> ·
   <a href="#faq">FAQ</a>
@@ -30,7 +32,7 @@ Free and open source. No accounts, no ads and no cloud.</p>
   <a href="https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/rustwaves.apk"><img src="docs/imagenes/boton-android-en.svg" width="272" alt="Download for Android"></a>
 </p>
 
-Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC receives it as one more microphone.
+Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC receives it as one more microphone. And the other way round: listen to your PC's sound on the phone.
 
 <p align="center">
   <img src="docs/imagenes/voice.png" width="72%" alt="RustWaves window with a voice coming in">
@@ -46,6 +48,8 @@ Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC 
 | [setup‑rustwaves.msi](https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/setup-rustwaves.msi) | **Command line:** the program only; in the firewall allow private networks only |
 | [RustWaves‑windows‑x64.zip](https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/RustWaves-windows-x64.zip) | **All in one:** the installer and the VB-CABLE package |
 | [RustWaves‑portable‑x64.zip](https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/RustWaves-portable-x64.zip) | **Portable:** use RustWaves without installing it, VB-CABLE alongside |
+| [RustWaves‑linux‑x64.deb](https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/RustWaves-linux-x64.deb) | **Linux (experimental):** Ubuntu, Linux Mint, Debian and Pop!_OS |
+| [RustWaves‑linux‑x64.tar.gz](https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/RustWaves-linux-x64.tar.gz) | **Linux (experimental):** just the program, to run without installing |
 | [SHA256SUMS.txt](https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/SHA256SUMS.txt) | Checksums to verify your download |
 
 > [!IMPORTANT]
@@ -53,18 +57,49 @@ Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC 
 
 ## Use
 
-1. On the PC, install with the **VB-CABLE** box ticked and restart.
+**Install (PC and phone) → Same Wi‑Fi → Scan the QR → Talk, listen or both**
+
+1. On the PC, install with the **VB-CABLE** box ticked and restart (only the microphone needs it).
 2. On the phone, install the app, tap **Scan QR code** and scan the one the PC shows (the first time needs internet).
-3. Tap the microphone and, in your program, pick **CABLE Output**.
+3. **To talk:** tap the microphone and, in your program, pick **CABLE Output**.
+4. **To listen:** tap the speaker on the phone.
 
 > [!TIP]
-> Wear headphones on the PC to avoid echo.
+> With both on, wear headphones on the phone to avoid echo.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/imagenes/flujo-en-movil.svg">
+    <img src="docs/imagenes/flujo-en.svg" width="720" alt="From installing to using: same Wi-Fi, pair once with the QR code and, once connected, turn on the microphone, the speaker or both; what each one lets you choose and what turns it off">
+  </picture>
+</p>
+
+## Your PC's sound on the phone
+
+<p align="center"><img src="docs/imagenes/speaker.png" width="72%" alt="RustWaves window with the PC's sound playing on the phone"></p>
+
+- **All:** everything you would hear on the PC, in stereo. Keep it playing on both, or **Phone only** to mute the PC.
+- **By app:** pick which apps go to the phone; the rest stays on the PC. Each app gets its volume back when you turn it off; if you closed it first, the next time it is open while RustWaves runs.
+- It always starts off, also after reconnecting. Turn it on from the phone or from the PC, with the app open on the phone.
+
+## Linux (experimental)
+
+> [!WARNING]
+> Tried only inside Windows (WSL, Ubuntu 22.04), where a real phone paired and its voice reached the microphone. Nobody has tried it yet on a real Linux PC.
+
+- **Microphone only:** your phone's voice reaches your apps. The speaker is Windows only for now.
+- No VB-CABLE: RustWaves creates a microphone called **RustWaves** while it is open. It needs PipeWire or PulseAudio.
+- Install the `.deb` with `sudo apt install ./RustWaves-linux-x64.deb`, or extract the `.tar.gz` and follow its `LEEME.txt`.
+- With a firewall on, open UDP port 47800 to your local network only.
+- The key is not encrypted on Linux: the file permission protects it.
 
 ## What it does
 
 | Feature | Detail |
 | :--- | :--- |
 | 🎙️ **Microphone in Windows** | In your programs you pick **CABLE Output** |
+| 🔊 **Speaker** | The PC's sound on the phone, all of it or app by app |
+| 〰️ **Live waves** | Bass, mids and treble drawn from what is really sounding, on both screens |
 | 🎧 **Choose the microphone** | The phone's, a wired one or, from Android 12, your Bluetooth headset |
 | 📷 **Pairing** | One QR code, once |
 | 🔁 **Reconnection** | The link comes back on its own; after more than 30 s out, tap the microphone again |
@@ -77,12 +112,27 @@ Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC 
 
 ## How it works
 
+Your voice and the PC's sound travel over the same encrypted link, in opposite directions.
+
+**Your voice, from the phone to the PC**
+
 <p align="center">
   <picture>
     <source media="(max-width: 640px)" srcset="docs/imagenes/cadena-en-movil.svg">
     <img src="docs/imagenes/cadena-en.svg" width="720" alt="Where your voice goes: the phone captures, compresses and encrypts it; the PC decrypts, orders and filters it and plays it into CABLE Input, and your program takes it from CABLE Output">
   </picture>
 </p>
+
+**The PC's sound, to the phone**
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/imagenes/sonido-en-movil.svg">
+    <img src="docs/imagenes/sonido-en.svg" width="720" alt="Where the sound goes: the Windows PC captures what is playing, compresses it in stereo and encrypts it; the phone decrypts it, orders it and plays it on its speaker or headphones">
+  </picture>
+</p>
+
+**Pairing**
 
 <p align="center">
   <picture>
@@ -95,8 +145,9 @@ Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC 
 
 - **Everything encrypted** (TLS 1.3) and only paired devices get in.
 - **The microphone only turns on with a tap on the phone.** The PC cannot turn it on.
+- **The PC's sound only goes to your paired phone** and starts off on every connection.
 - **No audio is recorded** and the PC does not listen outside the local network.
-- Keys are stored encrypted: by Windows on the PC and with Android's Keystore on the phone.
+- Keys are stored encrypted: by Windows on the PC and with Android's Keystore on the phone. On Linux the key is only protected by file permissions.
 - Known limits: someone inside your network could get in the way of pairing, and the encryption is not quantum-resistant.
 
 ## FAQ
@@ -107,9 +158,15 @@ Pick **CABLE Output** as the microphone in that program. If it is missing, insta
 
 </details>
 
+<details><summary><b>I hear nothing on the phone</b></summary>
+
+Keep RustWaves open on the phone and tap the speaker. If the PC is playing through **CABLE Input**, pick your speakers as the Windows output; otherwise your calls would hear all the PC's sound through your microphone.
+
+</details>
+
 <details><summary><b>Does it work over the internet?</b></summary>
 
-No. Phone and PC must be on the same router, and your voice never leaves your network.
+No. Phone and PC must be on the same router, and no sound ever leaves your network.
 
 </details>
 
@@ -121,17 +178,17 @@ Yes: tap the pill above the microphone. Over Bluetooth the voice has call qualit
 
 <details><summary><b>What do I need?</b></summary>
 
-- A PC with Windows 11.
+- A PC with Windows 11 (Linux x64 is experimental).
 - A phone with Android 10 or later, 64-bit (Android 12 for Bluetooth headsets).
 - Google Play services, to scan the QR code.
 - Both on the same router, using UDP port 47800.
-- [VB-CABLE](https://vb-audio.com/Cable/).
+- [VB-CABLE](https://vb-audio.com/Cable/), on Windows.
 
 </details>
 
 <details><summary><b>How big is it and what does it use?</b></summary>
 
-The window weighs about 8 MB, uses about 80 MB of memory, 11 to 13 % of one core while drawing the voice and about 1 % when idle (measured on 2026-12-23).
+The window weighs about 8 MB, uses about 80 MB of memory, 11 to 13 % of one core while drawing the voice and about 1 % when idle (measured on 2026-12-23, version 0.1.0, microphone only).
 
 | Situation | Result |
 | :--- | :--- |
@@ -171,9 +228,10 @@ cargo build --release --locked -p pc
 
 <details><summary><b>What doesn't it do?</b></summary>
 
-- It does not send the PC's sound to the phone.
-- The window does not stay in the system tray: closing it stops the microphone.
+- It does not bring the sound of the phone's apps to the PC.
+- The window does not stay in the system tray: closing it stops the microphone and the speaker.
 - If the PC's address on the network changes, you have to pair again.
+- On Linux there is no speaker, and it is untested on a real PC.
 - Tested only on Windows 11 and on one phone model.
 
 </details>

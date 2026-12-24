@@ -7,7 +7,7 @@ import android.os.SystemClock
 import java.util.concurrent.Executors
 
 /** Algo que la pantalla debe contar. */
-enum class Aviso { LLAMADA, MICROFONO, EMPAREJAR, LECTOR, PERMISO_RED, PERMISO_MICROFONO }
+enum class Aviso { LLAMADA, MICROFONO, EMPAREJAR, LECTOR, PERMISO_RED, PERMISO_MICROFONO, PARLANTE }
 
 /**
  * La conexión abierta y lo que se ve de ella. La comparten la pantalla y el
@@ -16,6 +16,9 @@ enum class Aviso { LLAMADA, MICROFONO, EMPAREJAR, LECTOR, PERMISO_RED, PERMISO_M
 object Enlace {
     /** Cuánto se ignora un micrófono caído que Android aún lista. */
     private const val ESPERA = 15_000L
+
+    /** Como terminan los fallos del enlace cuando la PC no contesta. */
+    private val SIN_RESPUESTA = listOf("se agotó el plazo", "la otra parte dejó de responder")
 
     /** Abrir y cerrar, de a uno y fuera del hilo de la pantalla. */
     private val turno = Executors.newSingleThreadExecutor()
@@ -39,8 +42,40 @@ object Enlace {
 
     @Volatile var hablando = false
 
-    /** La pantalla está a la vista. Sin ella y sin hablar, no queda conexión. */
+    /** Suena aquí lo de la PC. */
+    @Volatile var oyendo = false
+
+    /** Las bandas de lo de la PC, como las da [Nativo.ondaPc], para dibujarlo. */
+    @Volatile var ondaPc = 0L
+
+    /** La pantalla está a la vista. Sin ella, sin hablar ni escuchar, no queda conexión. */
     @Volatile var visible = false
+
+    /** -1 la PC no sabe mandar su sonido (o no hay conexión), 0 no lo manda, 1 sí. */
+    val parlante: Int
+        get() = if (id == 0L) -1 else Nativo.parlante(id)
+
+    /** Pide a la PC su sonido, o que deje de mandarlo. */
+    fun oir(quiere: Boolean) {
+        if (id != 0L) Nativo.oir(id, quiere)
+    }
+
+    /** -1 la PC no sabe callarse (o no hay conexión), 0 suena en los dos, 1 solo aquí. */
+    val soloCelular: Int
+        get() = if (id == 0L) -1 else Nativo.soloCelular(id)
+
+    fun callar(quiere: Boolean) {
+        if (id != 0L) Nativo.callar(id, quiere)
+    }
+
+    /** Lo que suena en la PC, por app; `null` si la PC no sabe mandarlo así. */
+    val listaPc: ListaPc?
+        get() = ListaPc.de(if (id == 0L) "" else Nativo.apps(id))
+
+    /** Pide oír todo, o solo estas apps. */
+    fun elegir(porApp: Boolean, ids: List<Int>) {
+        if (id != 0L) Nativo.elegir(id, porApp, ids.joinToString(","))
+    }
 
     /** Android le dio el micrófono a otro. */
     @Volatile var silenciado = false
@@ -48,10 +83,10 @@ object Enlace {
     /** Por cuánto se multiplica la voz antes de enviarla. */
     @Volatile var ganancia = 1f
 
-    // La última trama, para dibujarla: 0 a 1.
+    // La última trama de la voz, para dibujarla: su fuerza (0 a 1) y sus
+    // bandas, como las da [Nativo.ondaVoz].
     @Volatile var rms = 0f
-    @Volatile var pico = 0f
-    @Volatile var agudos = 0f
+    @Volatile var ondaVoz = 0L
 
     /** La PC dice que la voz suena en las aplicaciones y no en los altavoces. */
     @Volatile var apps = true
@@ -178,8 +213,8 @@ object Enlace {
     fun conectar(context: Context, denuevo: Boolean = false) {
         val app = context.applicationContext
         turno.execute {
-            // Sin pantalla y sin hablar no se abre nada.
-            if (!visible && !hablando) return@execute
+            // Sin pantalla, sin hablar ni escuchar no se abre nada.
+            if (!visible && !hablando && !oyendo) return@execute
             if (id != 0L && !denuevo) return@execute
             val guardado = Boveda(app).leer() ?: return@execute
             soltar()
@@ -223,7 +258,16 @@ object Enlace {
 
     /** Suelta la conexión si, al llegar su turno, nadie la usa. */
     fun cerrar() {
-        turno.execute { if (!visible && !hablando) soltar() }
+        turno.execute { if (!visible && !hablando && !oyendo) soltar() }
+    }
+
+    /**
+     * Si al emparejar no se llegó a la PC; un código malo o vencido es otra
+     * cosa. El enlace en Rust solo lo distingue por el texto del fallo.
+     */
+    fun noLlego(): Boolean {
+        val causa = detalle
+        return aviso == Aviso.EMPAREJAR && causa != null && SIN_RESPUESTA.any(causa::endsWith)
     }
 
     fun fallo(cual: Aviso, causa: Throwable) {

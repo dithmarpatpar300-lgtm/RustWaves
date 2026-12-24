@@ -84,5 +84,40 @@ object Nativo {
     /** Bits por segundo de la voz. */
     external fun calidad(id: Long, bits: Int)
 
+    /** Pide oír la PC, o dejar de oírla. */
+    external fun oir(id: Long, quiere: Boolean)
+
+    /** Si la PC manda su sonido: -1 no sabe hacerlo, 0 no, 1 sí. */
+    external fun parlante(id: Long): Int
+
+    /** Si la PC calla mientras se la oye: -1 no sabe hacerlo, 0 no, 1 sí. */
+    external fun soloCelular(id: Long): Int
+
+    /** Pide a la PC que calle mientras se la oye, o que no. */
+    external fun callar(id: Long, quiere: Boolean)
+
+    /**
+     * Las apps que suenan en la PC: en la primera línea 1 o 0 (si manda solo
+     * algunas) y luego `id`, 1 o 0 y nombre de cada una, con tabuladores. Vacío
+     * si la PC no sabe.
+     */
+    external fun apps(id: Long): String
+
+    /** Pide oír todo, o solo las apps de esos `ids`, separados por comas. */
+    external fun elegir(id: Long, porApp: Boolean, ids: String)
+
+    /** Unos 10 ms de la PC, en dos lados entrelazados; cuántas muestras puso. */
+    external fun sonido(id: Long, pcm: ShortArray): Int
+
+    /**
+     * Las primeras `hasta` muestras de la voz, para dibujarla, en bytes (el de
+     * más abajo primero): las alturas de graves, medios y agudos, de 0 a 255, y
+     * los ritmos de cada uno, en sextos de vaivén por segundo.
+     */
+    external fun ondaVoz(pcm: ShortArray, hasta: Int): Long
+
+    /** Lo mismo de lo de la PC, que viene en dos lados entrelazados. */
+    external fun ondaPc(pcm: ShortArray, hasta: Int): Long
+
     external fun cerrar(id: Long)
 }

@@ -63,9 +63,9 @@ pub(super) fn bloque(ui: &Ui, rect: Rect) {
     ui.painter().rect(rect, CornerRadius::same(12), Color32::BLACK, borde, StrokeKind::Inside);
 }
 
-/// La media de cinco puntos de la onda desde `desde` (0 es lo más viejo).
-fn media(voz: &Voz, desde: usize) -> f32 {
-    (desde..desde + 5).map(|i| voz.pico(i)).sum::<f32>() / 5.0
+/// Las bandas de la voz en cinco cuadros desde `desde` (0 es lo más viejo).
+fn media(voz: &Voz, desde: usize) -> [f32; 3] {
+    std::array::from_fn(|k| (desde..desde + 5).map(|i| voz.estela.punto(i)[k]).sum::<f32>() / 5.0)
 }
 
 /// «Hoy 19:07», «Ayer 21:14», «12 dic». Con `con_hora`, también los días de antes.
@@ -159,7 +159,7 @@ impl Ventana {
             .filter(|(h, _)| *h == elegido)
             .map(|(_, desde)| (desde.elapsed().as_secs_f32() / DESPEDIDA.as_secs_f32()).min(1.0));
         let vivo = en_linea && momento.vivo() && limpieza.is_none();
-        let (sale, llega) = if vivo { (media(&self.voz, PUNTOS - 5), media(&self.voz, 0)) } else { (0.0, 0.0) };
+        let (sale, llega) = if vivo { (media(&self.voz, PUNTOS - 5), media(&self.voz, 0)) } else { Default::default() };
         let (a, b) = (pos2(rect.min.x + 84.0, eje), pos2(rect.max.x - 84.0, eje));
         // Al olvidar, la onda se desvanece entera antes de que salgan las rayas.
         let fuerte = limpieza.map_or(1.0, |p| 1.0 - p);
@@ -178,7 +178,9 @@ impl Ventana {
             trazar(ui, a, b, 88.0, &self.voz, momento.desde(), fuerte);
         }
 
-        let color = |v: f32| if v > 0.06 { VOZ } else { Color32::from_rgb(0x8a, 0x8a, 0x8a) };
+        let color = |v: [f32; 3]| {
+            if v.iter().any(|b| *b > 0.06) { VOZ } else { Color32::from_rgb(0x8a, 0x8a, 0x8a) }
+        };
         let (quien, icono) = match escucha {
             Escucha::Altavoces => (t.altavoces, Icono::Altavoz),
             Escucha::Apps => (t.tus_apps, Icono::Mensaje),

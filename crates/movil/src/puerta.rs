@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
+use audio::bandas::Bandas;
 use enlace::Error;
 use enlace::estado::{Clase, Escucha, Mic, Modo};
 use enlace::identidad::Identidad;
@@ -125,6 +126,79 @@ pub fn calidad(id: i64, bits: i32) {
     if let Some(cliente) = cliente(id) {
         cliente.calidad(bits);
     }
+}
+
+pub fn oir(id: i64, quiere: bool) {
+    if let Some(cliente) = cliente(id) {
+        cliente.oir(quiere);
+    }
+}
+
+/// -1 si la PC no ha dicho que sepa mandar su sonido; 0, apagado; 1, suena.
+pub fn parlante(id: i64) -> i32 {
+    cliente(id).and_then(|c| c.parlante()).map_or(-1, i32::from)
+}
+
+/// -1 si la PC no ha dicho que sepa callarse; 0, suena en los dos; 1, solo aquí.
+pub fn solo_celular(id: i64) -> i32 {
+    cliente(id).and_then(|c| c.solo_celular()).map_or(-1, i32::from)
+}
+
+pub fn callar(id: i64, quiere: bool) {
+    if let Some(cliente) = cliente(id) {
+        cliente.callar(quiere);
+    }
+}
+
+/// Vacío si la PC no ha dicho que sepa mandar «Por app». Si no: en la primera
+/// línea 1 o 0 (si manda «Por app») y luego, por cada app, `id`, 1 o 0 (si se
+/// manda) y su nombre, separados por tabuladores (un nombre no los lleva).
+pub fn apps(id: i64) -> String {
+    let Some((por_app, apps)) = cliente(id).and_then(|c| c.apps()) else {
+        return String::new();
+    };
+    let mut texto = u8::from(por_app).to_string();
+    for app in apps {
+        texto.push_str(&format!("\n{}\t{}\t{}", app.id, u8::from(app.elegida), app.nombre));
+    }
+    texto
+}
+
+/// `ids`: los de las apps que se quieren, separados por comas.
+pub fn elegir(id: i64, por_app: bool, ids: &str) {
+    let ids: Vec<u16> = ids.split(',').filter_map(|n| n.parse().ok()).collect();
+    if let Some(cliente) = cliente(id) {
+        cliente.elegir(por_app, &ids);
+    }
+}
+
+pub fn sonido(id: i64, salida: &mut [i16]) -> usize {
+    cliente(id).map_or(0, |c| c.sonido(salida))
+}
+
+// Los filtros recuerdan lo anterior: uno para la voz y otro para la música.
+static VOZ_MEDIDA: LazyLock<Mutex<Bandas>> = LazyLock::new(Default::default);
+static MUSICA_MEDIDA: LazyLock<Mutex<Bandas>> = LazyLock::new(Default::default);
+
+/// La voz que sale, para dibujarla, en bytes (el de más abajo primero): las
+/// alturas de graves, medios y agudos, de 0 a 255, y los ritmos de cada uno, en
+/// sextos de vaivén por segundo.
+pub fn onda_voz(pcm: &[i16]) -> i64 {
+    empacar(&VOZ_MEDIDA, pcm.iter().map(|&m| f32::from(m) / 32_768.0))
+}
+
+/// Lo mismo de la música de la PC, que viene en dos lados entrelazados.
+pub fn onda_pc(pcm: &[i16]) -> i64 {
+    let parejas = pcm.as_chunks::<2>().0.iter();
+    empacar(&MUSICA_MEDIDA, parejas.map(|&[i, d]| (f32::from(i) + f32::from(d)) / 65_536.0))
+}
+
+fn empacar(bandas: &Mutex<Bandas>, muestras: impl Iterator<Item = f32>) -> i64 {
+    let mut bandas = bandas.lock().unwrap_or_else(|e| e.into_inner());
+    let [graves, medios, agudos] = bandas.medir(muestras).map(|n| n * 255.0);
+    let [grave, medio, agudo] = bandas.ritmos().map(|r| r * 6.0);
+    let bytes = [graves, medios, agudos, grave, medio, agudo, 0.0, 0.0];
+    i64::from_le_bytes(bytes.map(|v| v.round() as u8))
 }
 
 pub fn cerrar(id: i64) {

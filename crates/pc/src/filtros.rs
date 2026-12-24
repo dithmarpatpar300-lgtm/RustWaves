@@ -3,14 +3,14 @@
 //! hace aquí para no gastar la batería del celular. Corre en el hilo de
 //! sonido: no reserva memoria.
 
-use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
+use std::f32::consts::{FRAC_1_SQRT_2, PI};
 
+use audio::filtro::Filtro;
 use audio::{FRECUENCIA, MUESTRAS};
 use enlace::voz::{Agudos, Efecto, Graves, Voz};
 
 use crate::acople::AntiAcople;
 
-const F: f32 = FRECUENCIA as f32;
 /// Nada sale por encima de esto (−3 dB).
 const LIMITE: f32 = 0.708;
 /// Lo que queda del ruido cuando nadie habla (unos −24 dB).
@@ -24,51 +24,6 @@ const VENTANA: f32 = 1440.0;
 /// Retraso del eco: 220 ms. La línea sirve también para el cambio de tono.
 const LINEA: usize = FRECUENCIA as usize * 22 / 100;
 
-/// Filtro de segundo orden.
-#[derive(Clone, Copy)]
-pub(crate) struct Paso {
-    b: [f32; 3],
-    a: [f32; 2],
-    z: [f32; 2],
-}
-
-impl Paso {
-    /// Deja pasar lo de arriba (`altos`) o lo de abajo de `hz`.
-    fn nuevo(hz: f32, altos: bool, q: f32) -> Paso {
-        let (sen, cos) = (TAU * hz / F).sin_cos();
-        let alfa = sen / (2.0 * q);
-        let a0 = 1.0 + alfa;
-        let (borde, medio) =
-            if altos { ((1.0 + cos) / 2.0, -(1.0 + cos)) } else { ((1.0 - cos) / 2.0, 1.0 - cos) };
-        Paso { b: [borde / a0, medio / a0, borde / a0], a: [-2.0 * cos / a0, (1.0 - alfa) / a0], z: [0.0; 2] }
-    }
-
-    /// Quita solo una franja estrecha alrededor de `hz`.
-    pub(crate) fn muesca(hz: f32) -> Paso {
-        let (sen, cos) = (TAU * hz / F).sin_cos();
-        let alfa = sen / 60.0;
-        let a0 = 1.0 + alfa;
-        let medio = -2.0 * cos / a0;
-        Paso { b: [1.0 / a0, medio, 1.0 / a0], a: [medio, (1.0 - alfa) / a0], z: [0.0; 2] }
-    }
-
-    pub(crate) fn pasar(&mut self, x: f32) -> f32 {
-        let y = self.b[0] * x + self.z[0];
-        self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
-        self.z[1] = self.b[2] * x - self.a[1] * y;
-        y
-    }
-
-    /// Los restos diminutos hacen lentísimas las cuentas.
-    pub(crate) fn asentar(&mut self) {
-        for z in &mut self.z {
-            if z.abs() < 1e-15 {
-                *z = 0.0;
-            }
-        }
-    }
-}
-
 /// El nivel por debajo del cual se toma por ruido, de −42 a −24 dB. `None` si
 /// no se quita nada. La escala es la de la onda que se dibuja, así la raya del
 /// límite cae donde de verdad corta.
@@ -77,25 +32,25 @@ fn umbral(ruido: u8) -> Option<f32> {
 }
 
 /// El corte de graves: segundo orden.
-fn corte_graves(hz: f32) -> Paso {
-    Paso::nuevo(hz, true, FRAC_1_SQRT_2)
+fn corte_graves(hz: f32) -> Filtro {
+    Filtro::nuevo(hz, true, FRAC_1_SQRT_2)
 }
 
 /// El corte de agudos: cuarto orden, 24 dB por octava.
-fn corte_agudos(hz: f32) -> [Paso; 2] {
-    [Paso::nuevo(hz, false, 0.541_196), Paso::nuevo(hz, false, 1.306_563)]
+fn corte_agudos(hz: f32) -> [Filtro; 2] {
+    [Filtro::nuevo(hz, false, 0.541_196), Filtro::nuevo(hz, false, 1.306_563)]
 }
 
 pub struct Filtros {
-    graves: Paso,
+    graves: Filtro,
     graves_puesto: Graves,
-    agudos: [Paso; 2],
+    agudos: [Filtro; 2],
     agudos_puesto: Agudos,
     anti: AntiAcople,
     /// La ganancia del limitador, que baja de golpe y vuelve despacio.
     tope: f32,
     /// La radio: un teléfono solo deja pasar el centro.
-    radio: [Paso; 2],
+    radio: [Filtro; 2],
     envolvente: f32,
     abierta: u32,
     puerta: f32,
@@ -115,7 +70,7 @@ impl Default for Filtros {
             agudos_puesto: Agudos::K8,
             anti: AntiAcople::default(),
             tope: 1.0,
-            radio: [Paso::nuevo(400.0, true, FRAC_1_SQRT_2), Paso::nuevo(3000.0, false, FRAC_1_SQRT_2)],
+            radio: [Filtro::nuevo(400.0, true, FRAC_1_SQRT_2), Filtro::nuevo(3000.0, false, FRAC_1_SQRT_2)],
             envolvente: 0.0,
             abierta: 0,
             puerta: 1.0,
@@ -193,7 +148,7 @@ impl Filtros {
                     let centro = self.radio.iter_mut().fold(*x, |x, f| f.pasar(x));
                     *x = (centro * 3.0).tanh() * 0.55;
                 }
-                self.radio.iter_mut().for_each(Paso::asentar);
+                self.radio.iter_mut().for_each(Filtro::asentar);
             }
             Efecto::Grave => self.cambiar_tono(0.78, &mut t),
             Efecto::Aguda => self.cambiar_tono(1.35, &mut t),
@@ -284,7 +239,9 @@ impl Filtros {
 mod pruebas {
     use super::*;
     use enlace::voz::Captura;
-    use std::f32::consts::SQRT_2;
+    use std::f32::consts::{SQRT_2, TAU};
+
+    const F: f32 = FRECUENCIA as f32;
 
     /// Todo apagado.
     fn nada() -> Voz {

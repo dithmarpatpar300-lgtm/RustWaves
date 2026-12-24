@@ -1,12 +1,9 @@
 package pe.rustwaves
 
 import android.annotation.SuppressLint
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.graphics.Paint
 import android.media.AudioManager
-import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.view.Gravity
@@ -351,13 +348,7 @@ class Hoja(context: Context, private val acciones: Acciones) : FrameLayout(conte
             text = WEB.removePrefix("https://")
             paintFlags = paintFlags or Paint.UNDERLINE_TEXT_FLAG
             gravity = Gravity.CENTER
-            setOnClickListener {
-                try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(WEB)))
-                } catch (_: ActivityNotFoundException) {
-                    // Sin navegador no hay a dónde ir; la dirección se lee igual.
-                }
-            }
+            setOnClickListener { context.abrirWeb(WEB) }
         }
         addView(enlace, WRAP_CONTENT, context.dp(32))
     }

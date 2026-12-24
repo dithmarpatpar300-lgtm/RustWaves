@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=RustWaves
+Comment=Use your phone as the PC microphone and speaker
+Comment[es]=Usa el celular como micrófono y parlante de la PC
+Exec=rustwaves
+Icon=rustwaves
+Terminal=false
+Categories=AudioVideo;Audio;

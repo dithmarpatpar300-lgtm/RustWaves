@@ -7,8 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use audio::MAX_CARGA;
+use audio::codec::CodificadorMusica;
+use audio::trama::{CABECERA, Trama};
 use enlace::confianza::Confianza;
-use enlace::estado::{Clase, Mic, Modo};
+use enlace::estado::{App, Clase, Mensaje, Mic, Modo};
 use enlace::identidad::Identidad;
 use enlace::sesion::Servidor;
 use enlace::voz::{RUIDO, VOLUMEN, Voz};
@@ -107,7 +110,7 @@ fn escuchar(
     let servidor = Arc::new(Servidor::abrir(identidad, confianza, direccion).unwrap());
     let cuenta = conexiones.clone();
     let suyo = oido.clone();
-    let tarea = tokio::spawn(pc::recepcion::atender(servidor.clone(), mezcla.clone(), move |aviso| match aviso {
+    let tarea = tokio::spawn(pc::recepcion::atender(servidor.clone(), mezcla.clone(), None, move |aviso| match aviso {
         Aviso::Conectado(..) => {
             cuenta.fetch_add(1, Ordering::Relaxed);
         }
@@ -124,7 +127,7 @@ fn escuchar(
                 *oido = Some((clase, respaldo, nombre));
             }
         }
-        Aviso::Voz(_) | Aviso::SinNoticias | Aviso::NoSeGuardo(_) => {}
+        Aviso::Voz(_) | Aviso::Parlante(..) | Aviso::SinCaptura(_) | Aviso::SinNoticias | Aviso::NoSeGuardo(_) => {}
     }));
     (servidor, tarea)
 }
@@ -281,6 +284,111 @@ fn si_la_pc_calla_la_senal_se_da_por_perdida() {
     });
     let (cliente, _) = emparejar(&pc);
     esperar(&cliente, Estado::Perdida, 5);
+}
+
+/// El celular pide oír; la PC (aquí, de mentira) lo confirma y manda música.
+#[test]
+fn el_celular_pide_oir_y_la_musica_le_llega() {
+    let mut pc = Pc::abrir("parlante");
+    pc.tarea.abort();
+    let _ = pc.entorno.block_on(&mut pc.tarea);
+    let servidor = pc.servidor.clone().unwrap();
+    let (entrega, sesiones) = std::sync::mpsc::channel();
+    pc.entorno.spawn(async move { entrega.send(servidor.aceptar().await.unwrap()) });
+    let (cliente, _) = emparejar(&pc);
+    let sesion = sesiones.recv_timeout(Duration::from_secs(2)).unwrap();
+    let decir = |suena, visto| sesion.enviar(Mensaje::Parlante { suena, visto }.codificar().into()).unwrap();
+    let mut trama = [0i16; 1200];
+
+    // Sin que la PC diga que sabe, no hay nada que pedir.
+    assert_eq!(cliente.parlante(), None);
+    decir(false, 0);
+    hasta("la PC sabe mandar su sonido", || cliente.parlante() == Some(false));
+    assert_eq!(cliente.sonido(&mut trama), 0);
+
+    cliente.oir(true);
+    // Se ve al instante.
+    assert_eq!(cliente.parlante(), Some(true));
+    let n = pc.entorno.block_on(async {
+        loop {
+            if let Some(Mensaje::Oir { n, quiere: true }) = Mensaje::leer(&sesion.recibir().await.unwrap()) {
+                break n;
+            }
+        }
+    });
+    decir(true, n);
+
+    let mut codificador = CodificadorMusica::nuevo().unwrap();
+    let (mut oidas, mut pico) = (0, 0);
+    for seq in 0..60 {
+        let mut paquete = [0u8; CABECERA + MAX_CARGA];
+        paquete[..CABECERA].copy_from_slice(&Trama::cabecera_musica(seq));
+        let pcm = std::array::from_fn(|i| if (i / 96) % 2 == 0 { 8_000 } else { -8_000 });
+        let escritos = codificador.codificar_en(&pcm, &mut paquete[CABECERA..]).unwrap();
+        sesion.enviar(paquete[..CABECERA + escritos].to_vec().into()).unwrap();
+        sleep(Duration::from_millis(10));
+        let salen = cliente.sonido(&mut trama);
+        if salen > 0 {
+            assert!(salen % 2 == 0 && (940..=980).contains(&salen), "{salen}");
+            oidas += 1;
+            pico = trama[..salen].iter().map(|m| m.unsigned_abs()).max().unwrap().max(pico);
+        }
+    }
+    assert!(oidas > 40 && pico > 4_000, "{oidas} tramas, pico {pico}");
+
+    cliente.oir(false);
+    assert_eq!(cliente.parlante(), Some(false));
+    assert_eq!(cliente.sonido(&mut trama), 0);
+
+    // «Silenciar la PC»: solo se puede pedir a una PC que dice que sabe.
+    let decir = |solo_celular, visto| {
+        sesion.enviar(Mensaje::Altavoces { solo_celular, visto }.codificar().into()).unwrap();
+    };
+    assert_eq!(cliente.solo_celular(), None);
+    cliente.callar(true);
+    assert_eq!(cliente.solo_celular(), None);
+    decir(false, 0);
+    hasta("la PC sabe callarse", || cliente.solo_celular() == Some(false));
+    cliente.callar(true);
+    assert_eq!(cliente.solo_celular(), Some(true));
+    let n = pc.entorno.block_on(async {
+        loop {
+            if let Some(Mensaje::Callar { n, quiere: true }) = Mensaje::leer(&sesion.recibir().await.unwrap()) {
+                break n;
+            }
+        }
+    });
+    // Confirmado, y luego cambiado en la PC: manda ella.
+    decir(true, n);
+    decir(false, n);
+    hasta("el celular ve el cambio de la PC", || cliente.solo_celular() == Some(false));
+
+    // «Por app»: solo se elige con una PC que dice qué suena.
+    let app = |id, elegida| App { id, elegida, nombre: format!("app {id}") };
+    let contar = |visto, por_app, apps| {
+        sesion.enviar(Mensaje::Apps { visto, por_app, apps }.codificar().into()).unwrap();
+    };
+    assert_eq!(cliente.apps(), None);
+    cliente.elegir(true, &[1]);
+    assert_eq!(cliente.apps(), None);
+    contar(0, false, vec![app(1, false), app(2, false)]);
+    hasta("la PC dice qué suena", || cliente.apps().is_some());
+    cliente.elegir(true, &[2]);
+    // Se ve al instante, aunque la PC aún diga lo anterior.
+    assert_eq!(cliente.apps(), Some((true, vec![app(1, false), app(2, true)])));
+    let n = pc.entorno.block_on(async {
+        loop {
+            if let Some(Mensaje::Elegir { n, por_app: true, ids }) = Mensaje::leer(&sesion.recibir().await.unwrap())
+                && ids == [2]
+            {
+                break n;
+            }
+        }
+    });
+    // Confirmado, y luego cambiado en la PC: manda ella.
+    contar(n, true, vec![app(1, false), app(2, true)]);
+    contar(n, true, vec![app(1, true), app(2, true)]);
+    hasta("el celular ve el cambio de la PC", || cliente.apps() == Some((true, vec![app(1, true), app(2, true)])));
 }
 
 #[test]

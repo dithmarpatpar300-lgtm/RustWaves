@@ -16,6 +16,39 @@ fn un_identificador_inventado_o_cerrado_no_tumba_nada() {
     assert!(!puerta::enviar(id, &[0; 480]));
 }
 
+/// Un segundo de un tono, en tramas de 10 ms con `canales` lados iguales: la
+/// última medida: las alturas de cada banda (0 a 255) y sus ritmos, en sextos
+/// de vaivén por segundo.
+fn medida(hz: f32, canales: usize, medir: fn(&[i16]) -> i64) -> [i64; 6] {
+    let mut ultima = 0;
+    for trama in 0..100 {
+        let pcm: Vec<i16> = (trama * 480..(trama + 1) * 480)
+            .flat_map(|i| {
+                let v = (std::f32::consts::TAU * hz * i as f32 / 48_000.0).sin();
+                std::iter::repeat_n((v * 10_000.0) as i16, canales)
+            })
+            .collect();
+        ultima = medir(&pcm);
+    }
+    std::array::from_fn(|i| ultima >> (8 * i) & 255)
+}
+
+#[test]
+fn la_voz_y_la_musica_dicen_en_que_banda_suenan() {
+    let [graves, medios, agudos, grave, ..] = medida(100.0, 1, puerta::onda_voz);
+    assert!(graves > 180 && medios < 40 && agudos < 40, "{graves} {medios} {agudos}");
+    let [graves, medios, agudos, .., agudo] = medida(8_000.0, 1, puerta::onda_voz);
+    assert!(agudos > 180 && graves < 40 && medios < 40, "{graves} {medios} {agudos}");
+    // El agudo vibra mucho más rápido que el grave al dibujarlo.
+    assert!(grave > 6 && agudo > grave * 8, "{grave} {agudo}");
+    // La música viene en dos lados: leídos como uno, 800 Hz sonarían a 400 y
+    // asomarían en graves.
+    let [graves, medios, ..] = medida(800.0, 2, puerta::onda_pc);
+    assert!(medios > 180 && graves < 40, "{graves} {medios}");
+    // Sin muestras no hay altura; el ritmo se recuerda, pero la cuerda queda plana.
+    assert_eq!(puerta::onda_voz(&[]) & 0x00ff_ffff, 0);
+}
+
 #[test]
 fn lo_mal_formado_se_rechaza() {
     let identidad = puerta::identidad_nueva().unwrap();

@@ -59,6 +59,9 @@ fn transporte() -> Arc<TransportConfig> {
     t.max_concurrent_bidi_streams(VarInt::from_u32(1));
     t.max_concurrent_uni_streams(VarInt::from_u32(0));
     t.datagram_receive_buffer_size(Some(64 * 1024));
+    // Con la red atascada se tira lo más viejo: el sonido atrasado no sirve, y
+    // con el megabyte de fábrica la música quedaría un minuto por detrás.
+    t.datagram_send_buffer_size(8 * 1024);
     t.keep_alive_interval(Some(Duration::from_secs(2)));
     t.max_idle_timeout(Some(VarInt::from_u32(10_000).into()));
     Arc::new(t)
@@ -303,6 +306,13 @@ impl Servidor {
         self.punto.close(VarInt::from_u32(CIERRE_SALIO), b"salio");
     }
 
+    /// Corta las sesiones y suelta la lista de confianza, aunque alguien
+    /// retenga todavía el servidor.
+    pub fn cerrar(&self) {
+        self.punto.close(VarInt::from_u32(0), b"cerrado");
+        cerrojo(&self.estado).confianza.soltar();
+    }
+
     /// Deja de confiar en un equipo, corta sus sesiones y anula la invitación.
     pub fn olvidar(&self, huella: &Huella) -> Result<(), Error> {
         let mut estado = cerrojo(&self.estado);
@@ -320,8 +330,7 @@ impl Servidor {
 
 impl Drop for Servidor {
     fn drop(&mut self) {
-        self.punto.close(VarInt::from_u32(0), b"cerrado");
-        cerrojo(&self.estado).confianza.soltar();
+        self.cerrar();
     }
 }
 

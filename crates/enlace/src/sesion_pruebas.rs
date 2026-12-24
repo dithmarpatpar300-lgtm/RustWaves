@@ -78,6 +78,22 @@ async fn lo_que_llega_mientras_se_autoriza_se_descarta() {
     limpiar("carrera");
 }
 
+// Con un solo hilo nada sale mientras se llena la cola: es un atasco.
+#[tokio::test(flavor = "current_thread")]
+async fn un_atasco_no_acumula_sonido_viejo() {
+    let s = servidor("atasco", Identidad::nueva().unwrap());
+    let i = s.invitar().unwrap();
+    let yo = Identidad::nueva().unwrap();
+    let cliente = conectar(&yo, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+    let pc = timeout(PLAZO, s.aceptar()).await.unwrap().unwrap();
+    for n in 0..200u8 {
+        pc.enviar(Bytes::from(vec![n; 200])).unwrap();
+    }
+    let primero = timeout(PLAZO, cliente.recibir()).await.unwrap().unwrap()[0];
+    assert!(primero >= 150, "llegó el {primero}: se guardó de más");
+    limpiar("atasco");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn m5_la_sesion_no_cambia_de_direccion() {
     let s = servidor("migrar", Identidad::nueva().unwrap());

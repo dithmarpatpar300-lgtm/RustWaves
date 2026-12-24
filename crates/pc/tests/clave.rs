@@ -23,6 +23,8 @@ fn la_segunda_vez_es_el_mismo_equipo() {
     assert_eq!(pc::clave::cargar_o_crear(&c.0).unwrap().huella(), primera);
 }
 
+/// Solo en Windows: en Linux la protege el permiso del archivo.
+#[cfg(windows)]
 #[test]
 fn en_el_disco_no_queda_la_clave_en_claro() {
     let c = Carpeta::nueva("cifrada");
@@ -30,6 +32,17 @@ fn en_el_disco_no_queda_la_clave_en_claro() {
     let guardado = std::fs::read(c.0.join("identidad.bin")).unwrap();
     let claro = identidad.a_bytes();
     assert!(!guardado.windows(32).any(|trozo| claro.windows(32).any(|otro| otro == trozo)));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn la_clave_solo_la_puede_leer_su_usuario() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let c = Carpeta::nueva("permisos");
+    pc::clave::cargar_o_crear(&c.0).unwrap();
+    let permisos = std::fs::metadata(c.0.join("identidad.bin")).unwrap().permissions();
+    assert_eq!(permisos.mode() & 0o777, 0o600);
 }
 
 #[test]

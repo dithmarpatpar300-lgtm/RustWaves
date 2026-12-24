@@ -1,18 +1,19 @@
-//! `rustwaves [--salida NOMBRE] [--ip DIRECCIÓN]`: la ventana. Con
-//! `--instalar` o `--desinstalar`, la de instalar o quitar.
+//! `rustwaves [--salida NOMBRE] [--ip DIRECCIÓN]`: la ventana. En Windows,
+//! con `--instalar` o `--desinstalar`, la de instalar o quitar.
 
 // Sin consola detrás de la ventana.
 #![windows_subsystem = "windows"]
 
-use pc::instalar::{abrir_desinstalador, abrir_instalador};
-use pc::ventana::{abrir, avisar_fallo, opciones};
+use pc::ventana::{Idioma, abrir, avisar_fallo, opciones};
 
 fn main() {
-    let es = paquete::en_espanol();
+    let es = Idioma::del_sistema() == Idioma::Es;
     let mut args = std::env::args().skip(1).peekable();
     let resultado = match args.peek().map(String::as_str) {
-        Some("--instalar") => abrir_instalador(),
-        Some("--desinstalar") => abrir_desinstalador(),
+        #[cfg(windows)]
+        Some("--instalar") => pc::instalar::abrir_instalador(),
+        #[cfg(windows)]
+        Some("--desinstalar") => pc::instalar::abrir_desinstalador(),
         _ => opciones(args)
             .ok_or_else(|| {
                 let (uso, nombre, ip) =

@@ -47,7 +47,7 @@ fn el_celular_sabe_si_lo_reemplazaron_o_lo_olvidaron() {
         let servidor =
             Arc::new(Servidor::abrir(Identidad::nueva().unwrap(), confianza, "127.0.0.1:0".parse().unwrap()).unwrap());
         let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));
-        tokio::spawn(pc::recepcion::atender(servidor.clone(), mezcla, |_| {}));
+        tokio::spawn(pc::recepcion::atender(servidor.clone(), mezcla, None, |_| {}));
 
         let primero = emparejar(&servidor).await;
         let segundo = emparejar(&servidor).await;
@@ -71,7 +71,7 @@ fn suena_lo_que_manda_un_celular_emparejado_y_tambien_al_volver() {
             Arc::new(Servidor::abrir(Identidad::nueva().unwrap(), confianza, "127.0.0.1:0".parse().unwrap()).unwrap());
         let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));
         let _salida = abrir(&mezcla, Destino::Muda, None).unwrap();
-        tokio::spawn(pc::recepcion::atender(servidor.clone(), mezcla.clone(), |_| {}));
+        tokio::spawn(pc::recepcion::atender(servidor.clone(), mezcla.clone(), None, |_| {}));
 
         // Lo que iría en el QR.
         let texto = servidor.invitar().unwrap().to_texto();

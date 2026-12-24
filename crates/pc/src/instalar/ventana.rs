@@ -12,7 +12,7 @@ use super::{Cable, Fallo, Hecho, Motivo, Paso};
 use crate::ventana::piezas::{
     self, BUENA, FILO, SUAVE, TEXTO, Tono, VOZ, boton, enlace, letra, negrita, parrafo, texto, velo,
 };
-use crate::ventana::sistema;
+use crate::plataforma;
 use crate::ventana::textos::Idioma;
 
 pub const TAMANO: [f32; 2] = [480.0, 400.0];
@@ -65,7 +65,7 @@ impl Ventana {
         piezas::letras(&cc.egui_ctx);
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         cc.egui_ctx.all_styles_mut(|s| s.interaction.selectable_labels = false);
-        Ventana::con(obra, idioma, sistema::mica())
+        Ventana::con(obra, idioma, plataforma::mica())
     }
 
     pub(super) fn con(obra: Box<dyn Obra>, idioma: Idioma, mica: bool) -> Ventana {

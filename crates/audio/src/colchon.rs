@@ -21,6 +21,18 @@ const SALTO: u32 = 500;
 const DESFASE: u8 = 50;
 /// Llegadas que se miran para medir la irregularidad (2 s).
 const VENTANA: usize = 200;
+/// Con margen adaptable: hasta cuánto crece por un atraso (200 ms).
+const PICO_MAXIMO: usize = 20;
+/// Llegadas sin un atraso así de grande antes de empezar a olvidarlo (2 min):
+/// los atascos del wifi suelen repetirse.
+const CALMA: u32 = 12_000;
+/// Pasada la calma, cada cuántas llegadas se baja una trama (10 s).
+const OLVIDO: u32 = 1_000;
+/// Con margen adaptable, cuánto puede sobrar antes de tirar: una ráfaga se
+/// gasta poco a poco con el ajuste de reloj.
+const MARGEN_ADAPTABLE: usize = 20;
+/// Más atraso que este no es la red que titubea sino un corte: no se aprende.
+const CORTE_MS: f64 = 1000.0;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Paso {
@@ -52,6 +64,13 @@ pub struct Colchon {
     fuera: u8,
     /// Lo mínimo que se guarda, aunque la red vaya bien.
     suelo: usize,
+    /// Si el margen crece con los atrasos grandes y sueltos, que la medida
+    /// corriente no ve.
+    adaptable: bool,
+    /// Tramas que pide el peor atraso reciente.
+    pico: usize,
+    /// Llegadas desde el último atraso del tamaño de `pico`.
+    calma: u32,
 }
 
 impl Colchon {
@@ -67,6 +86,9 @@ impl Colchon {
             bloque: 1,
             fuera: 0,
             suelo: MINIMO,
+            adaptable: false,
+            pico: 0,
+            calma: 0,
         }
     }
 
@@ -79,6 +101,12 @@ impl Colchon {
             // Al bajar, la siguiente medida lo acomoda.
             self.objetivo = self.objetivo.max(tramas + self.bloque - 1);
         }
+    }
+
+    /// Para la música: el margen crece cuando la red se atasca, baja despacio
+    /// cuando se calma, y lo que sobra tras una ráfaga no se salta.
+    pub fn adaptar(&mut self) {
+        self.adaptable = true;
     }
 
     /// Cuántas tramas pide la salida de una vez: el colchón tiene que
@@ -104,6 +132,8 @@ impl Colchon {
                 objetivo: self.objetivo,
                 bloque: self.bloque,
                 suelo: self.suelo,
+                adaptable: self.adaptable,
+                pico: self.pico,
                 ..Colchon::nuevo()
             };
         }
@@ -115,7 +145,8 @@ impl Colchon {
             return;
         }
         self.tramas.insert(seq, t.carga);
-        if self.tramas.len() > self.objetivo + MARGEN + self.bloque - 1 {
+        let margen = if self.adaptable { MARGEN_ADAPTABLE } else { MARGEN };
+        if self.tramas.len() > self.objetivo + margen + self.bloque - 1 {
             while self.tramas.len() > self.objetivo {
                 if let Some((viejo, _)) = self.tramas.pop_first() {
                     self.siguiente = viejo + 1;
@@ -197,7 +228,28 @@ impl Colchon {
         }
         let (_, &mut p95, _) = desvios[..n].select_nth_unstable_by((n - 1) * 95 / 100, f64::total_cmp);
         let red = ((p95 / TRAMA_MS).ceil() as usize + 1).clamp(self.suelo, MAXIMO);
-        self.objetivo = red + self.bloque - 1;
+        if self.adaptable {
+            self.recordar(self.viajes[n - 1] - mejor);
+        }
+        self.objetivo = red.max(self.pico) + self.bloque - 1;
+    }
+
+    /// Guarda el peor atraso reciente y lo va olvidando.
+    fn recordar(&mut self, atraso_ms: f64) {
+        if atraso_ms >= CORTE_MS {
+            return;
+        }
+        let pide = ((atraso_ms / TRAMA_MS).ceil() as usize + 1).min(PICO_MAXIMO);
+        if pide >= self.pico {
+            self.pico = pide;
+            self.calma = 0;
+        } else {
+            self.calma += 1;
+            if self.calma == CALMA {
+                self.pico -= 1;
+                self.calma -= OLVIDO;
+            }
+        }
     }
 }
 

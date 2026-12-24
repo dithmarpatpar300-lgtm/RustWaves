@@ -2,7 +2,7 @@
 //! sonido se estira o se encoge muy poco para que el colchón no crezca ni se
 //! vacíe.
 
-use rubato::audioadapter_buffers::direct::SequentialSlice;
+use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Adjustable, Async, FixedAsync, PolynomialDegree, Resampler};
 
 use crate::{Error, FRECUENCIA, MUESTRAS};
@@ -27,6 +27,8 @@ pub struct Reloj {
     desvio: f64,
     acumulado: f64,
     factor: f64,
+    /// 1 para la voz; 2, entrelazados, para la música.
+    canales: usize,
     /// Se reservan una vez: corregir corre en el hilo de sonido.
     entrada: Vec<f32>,
     salida: Vec<f32>,
@@ -39,12 +41,22 @@ impl Reloj {
 
     /// Para una salida que funciona a `frecuencia` muestras por segundo.
     pub fn para(frecuencia: u32) -> Result<Reloj, Error> {
+        Reloj::con(frecuencia, 1)
+    }
+
+    /// Para tramas de dos lados entrelazados.
+    pub fn musica() -> Result<Reloj, Error> {
+        Reloj::con(FRECUENCIA, 2)
+    }
+
+    fn con(frecuencia: u32, canales: usize) -> Result<Reloj, Error> {
         let base = f64::from(frecuencia) / f64::from(FRECUENCIA);
-        let remuestreo = Async::new_poly(base, 1.02, PolynomialDegree::Cubic, MUESTRAS, 1, FixedAsync::Input)
-            .map_err(libreria)?;
-        let salida = vec![0.0; remuestreo.output_frames_max()];
-        let entrada = vec![0.0; MUESTRAS];
-        Ok(Reloj { remuestreo, base, desvio: 0.0, acumulado: 0.0, factor: 1.0, entrada, salida })
+        let remuestreo =
+            Async::new_poly(base, 1.02, PolynomialDegree::Cubic, MUESTRAS, canales, FixedAsync::Input)
+                .map_err(libreria)?;
+        let salida = vec![0.0; remuestreo.output_frames_max() * canales];
+        let entrada = vec![0.0; MUESTRAS * canales];
+        Ok(Reloj { remuestreo, base, desvio: 0.0, acumulado: 0.0, factor: 1.0, canales, entrada, salida })
     }
 
     /// Calcula el factor a partir del nivel del colchón **antes** de sacar la
@@ -59,7 +71,7 @@ impl Reloj {
     /// Ajusta el factor y devuelve la trama con la velocidad corregida: unas
     /// pocas muestras más o menos que las que entraron.
     pub fn corregir(&mut self, nivel: usize, objetivo: usize, pcm: &[i16]) -> Result<&[f32], Error> {
-        if pcm.len() != MUESTRAS {
+        if pcm.len() != self.entrada.len() {
             return Err(Error::Formato);
         }
         let factor = self.ajustar(nivel, objetivo);
@@ -69,14 +81,14 @@ impl Reloj {
         for (destino, m) in self.entrada.iter_mut().zip(pcm) {
             *destino = f32::from(*m) / 32_768.0;
         }
-        let cabe = self.salida.len();
-        let origen = SequentialSlice::new(&self.entrada, 1, MUESTRAS).map_err(libreria)?;
-        let mut destino = SequentialSlice::new_mut(&mut self.salida, 1, cabe).map_err(libreria)?;
+        let cabe = self.salida.len() / self.canales;
+        let origen = InterleavedSlice::new(&self.entrada, self.canales, MUESTRAS).map_err(libreria)?;
+        let mut destino = InterleavedSlice::new_mut(&mut self.salida, self.canales, cabe).map_err(libreria)?;
         let (_, escritas) = self
             .remuestreo
             .process_into_buffer(&origen, &mut destino, None)
             .map_err(libreria)?;
-        Ok(&self.salida[..escritas])
+        Ok(&self.salida[..escritas * self.canales])
     }
 
     pub fn factor(&self) -> f64 {

@@ -8,14 +8,13 @@ use eframe::egui::{
     TextureHandle, TextureId, TextureOptions, Ui, Vec2, pos2, vec2,
 };
 
+use super::ondas::{HAZ, en_boton, hilo};
 use super::piezas::{con_alfa, letra, texto, velo};
-use super::senal::{BANDAS, Desde, F0, F1, PUNTOS, Voz};
+use super::senal::{BANDAS, Desde, Estela, F0, F1, Voz};
 use crate::EN_PANTALLA;
 
 const TONOS: [Color32; 3] =
     [Color32::from_rgb(206, 48, 30), Color32::from_rgb(247, 76, 0), Color32::from_rgb(255, 150, 40)];
-/// Trozos de curva entre dos puntos de un hilo.
-const SUAVIDAD: usize = 4;
 
 /// El degradado de Rust en `x` (0 a 1).
 fn tono(x: f32) -> Color32 {
@@ -59,6 +58,13 @@ fn foco(ui: &Ui, dentro: Rect, redondez: u8, centro: Pos2, radios: (f32, f32), c
     let forma = RectShape::filled(dentro, CornerRadius::same(redondez), con_alfa(color, alfa))
         .with_texture(halo(ui.ctx()), Rect::from_min_max(uv(dentro.min), uv(dentro.max)));
     ui.painter().add(forma);
+}
+
+/// La luz blanca de abajo mientras el celular oye la PC.
+pub fn luz_sonido(ui: &Ui, rect: Rect) {
+    let centro = pos2(rect.center().x, rect.min.y + rect.height() * 1.1);
+    let radios = (rect.width() * 0.84, rect.height() * 0.5);
+    foco(ui, rect, 7, centro, radios, Color32::from_rgb(0xe8, 0xe8, 0xe8), 0.16);
 }
 
 /// La luz que responde a la voz. `parte` la atenúa (detrás de las cifras).
@@ -156,46 +162,40 @@ pub fn hilos(ui: &Ui, rect: Rect, voz: &Voz, desde: Desde, sin_senal: bool) {
     }
 }
 
-/// Los cuatro hilos de `a` (el celular) a `b`. Lo nuevo entra por `a` y viaja
-/// hacia `b`. Cortada la voz, se limpian desde el lado que cortó.
+/// El haz de la voz, de `a` (el celular) a `b`. Lo nuevo entra por `a` y viaja
+/// hacia `b`. Cortada la voz, se limpia desde el lado que cortó.
 #[allow(clippy::too_many_arguments)]
 pub fn trazar(ui: &Ui, a: Pos2, b: Pos2, alto: f32, voz: &Voz, desde: Desde, fuerte: f32) {
     let apagado = voz.apagado;
-    let rizo = 0.45 + 0.8 * voz.agudos;
+    let color = move |x: f32| con_alfa(tono(x), apagado.en_punto(x, desde) * fuerte);
+    haz(ui, a, b, alto, &voz.estela, |u| apagado.en_punto(u, desde), color);
+    if let Some((x, brillo)) = apagado.llegada() {
+        punto_de_luz(ui, a + (b - a) * x, 16.0, CHISPA, brillo * fuerte);
+    }
+}
+
+/// Los tres hilos de un haz, de `a` (donde suena) a `b`, cada uno con su halo.
+/// `color` va según el punto del camino, de 0 a 1.
+pub fn haz(
+    ui: &Ui,
+    a: Pos2,
+    b: Pos2,
+    alto: f32,
+    estela: &Estela,
+    cuanto: impl Fn(f32) -> f32,
+    color: impl Fn(f32) -> Color32 + Copy + Send + Sync + 'static,
+) {
     let largo = b - a;
     let cuadrado = largo.length_sq().max(1.0);
-    let normal = vec2(-largo.y, largo.x) / cuadrado.sqrt();
-    let color_en = move |x: f32| con_alfa(tono(x), apagado.en_punto(x, desde));
-    for (k, (escala, desfase, alfa, grosor)) in
-        [(1.0, 0.0, 1.0, 2.2), (0.75, 1.7, 0.6, 1.4), (0.55, 3.4, 0.38, 1.2), (0.9, 5.1, 0.2, 1.0)].into_iter().enumerate()
-    {
-        let punto = |i: usize| {
-            let x = i as f32 / (PUNTOS - 1) as f32;
-            let amplitud = voz.pico(PUNTOS - 1 - i) * alto * escala * (PI * x).sin() * apagado.en_punto(x, desde);
-            let signo = if k % 2 == 1 { -1.0 } else { 1.0 };
-            let onda = (i as f32 * rizo + desfase - voz.cuadro as f32 * 0.12).sin();
-            a + largo * x + normal * (signo * amplitud * onda)
-        };
-        // Curvas suaves que pasan por los puntos medios, como en la maqueta.
-        let mut curva = vec![punto(0)];
-        for i in 1..PUNTOS - 1 {
-            let (desde_p, control) = (*curva.last().unwrap_or(&punto(0)), punto(i));
-            let hasta = control.lerp(punto(i + 1), 0.5);
-            for paso in 1..=SUAVIDAD {
-                let t = paso as f32 / SUAVIDAD as f32;
-                curva.push(desde_p.lerp(control, t).lerp(control.lerp(hasta, t), t));
-            }
-        }
-        curva.push(punto(PUNTOS - 1));
-        for (ancho, fuerza) in [(grosor * 4.0, alfa * 0.18), (grosor, alfa)] {
+    // Primero los finos: el de graves queda encima.
+    for (k, (grosor, alfa)) in HAZ.into_iter().enumerate().rev() {
+        let puntos = hilo(a, b, alto, |u| estela.cuerda(k, u), &cuanto);
+        for (ancho, fuerza) in [(grosor * 3.5, alfa * 0.14), (grosor, alfa)] {
             let trazo = PathStroke::new_uv(ancho, move |_, p| {
-                color_en(((p - a).dot(largo) / cuadrado).clamp(0.0, 1.0)).gamma_multiply(fuerza * fuerte)
+                color(((p - a).dot(largo) / cuadrado).clamp(0.0, 1.0)).gamma_multiply(fuerza)
             });
-            ui.painter().add(PathShape::line(curva.clone(), trazo));
+            ui.painter().add(PathShape::line(puntos.clone(), trazo));
         }
-    }
-    if let Some((x, brillo)) = apagado.llegada() {
-        punto_de_luz(ui, a + largo * x, 16.0, CHISPA, brillo * fuerte);
     }
 }
 
@@ -243,9 +243,10 @@ fn contorno(m: f32, r: f32, s: f32) -> (Vec2, Vec2) {
 
 /// El recuadro de un extremo del enlace. No se mueve: baila su borde, quieto
 /// justo donde se une al hilo (`a_la_izquierda` si el hilo sale por ese lado).
-pub fn recuadro(ui: &Ui, centro: Pos2, a_la_izquierda: bool, amplitud: f32, voz: &Voz, baila: bool) {
+pub fn recuadro(ui: &Ui, centro: Pos2, a_la_izquierda: bool, bandas: [f32; 3], voz: &Voz, baila: bool) {
     const MEDIO: f32 = 32.0;
     const RADIO: f32 = 16.0;
+    let amplitud = bandas.into_iter().fold(0.0, f32::max);
     let caja = Rect::from_center_size(centro, vec2(MEDIO * 2.0, MEDIO * 2.0));
     let borde = Stroke::new(1.0, velo(0.14));
     ui.painter().rect(caja, CornerRadius::same(RADIO as u8), velo(0.05), borde, StrokeKind::Inside);
@@ -254,15 +255,15 @@ pub fn recuadro(ui: &Ui, centro: Pos2, a_la_izquierda: bool, amplitud: f32, voz:
         return;
     }
     let giro = if a_la_izquierda { -1.0 } else { 1.0 };
-    let ondula = if baila { amplitud * 6.0 } else { 0.0 };
+    let ondula = if baila { 6.0 } else { 0.0 };
     // Una línea nítida y su eco: con más, el borde se emborrona.
-    for (vueltas, desfase, alfa, grosor, sentido) in [(6.0, 0.0, 1.0, 1.6, -1.0), (4.0, 2.1, 0.4, 1.0, 1.0)] {
+    for (desfase, alfa, grosor, sentido) in [(0.0, 1.0, 1.6, -1.0), (2.1, 0.4, 1.0, 1.0)] {
         let puntos: Vec<Pos2> = (0..192)
             .map(|i| {
                 let u = i as f32 / 192.0;
                 let (en, normal) = contorno(MEDIO, RADIO, u);
-                let fase = TAU * vueltas * u + desfase + sentido * voz.cuadro as f32 * 0.14;
-                let en = en + normal * (ondula * (PI * u).sin() * fase.sin());
+                let fase = desfase + sentido * voz.cuadro as f32 * 0.14;
+                let en = en + normal * (ondula * (PI * u).sin() * en_boton(bandas, u, fase));
                 centro + vec2(en.x * giro, en.y)
             })
             .collect();

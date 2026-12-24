@@ -4,17 +4,21 @@
 mod ajustes;
 mod caras;
 mod celulares;
+mod configurar;
 mod guia;
+mod guia_textos;
 mod lado;
+mod ondas;
 mod panel;
+mod parlante;
 pub(crate) mod piezas;
 mod senal;
-pub(crate) mod sistema;
 pub(crate) mod textos;
 #[cfg(test)]
 mod toques;
 mod voz;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -30,10 +34,10 @@ use self::piezas::{Icono, SUAVE, TEXTO, VOZ, letra, texto, velo};
 use self::senal::{Desde, Medida, Voz, analizar};
 use self::textos::Textos;
 use crate::motor::{Conexion, Motor, Opciones, Orden, Oyente, Vista};
-use crate::{EN_PANTALLA, Mezcla, cerrojo};
+use crate::{EN_PANTALLA, Mezcla, captura, cerrojo, plataforma};
 
-pub use self::sistema::avisar_fallo;
 pub use self::textos::Idioma;
+pub use crate::plataforma::avisar_fallo;
 
 const TAMANO: [f32; 2] = [768.0, 496.0];
 /// Unos 30 cuadros por segundo mientras algo se mueve.
@@ -159,6 +163,7 @@ impl Momento {
 pub enum Pestana {
     #[default]
     Voz,
+    Parlante,
     Senal,
 }
 
@@ -180,11 +185,29 @@ pub struct Ventana {
     /// Milisegundos que enseña el muestrario.
     zoom: u32,
     voz: Voz,
+    /// Lo que dibuja cada onda del parlante, suavizado: la de todo y la de
+    /// cada app.
+    /// Lo que sonó de la PC y cuándo se anotó por última vez.
+    estela_pc: senal::Estela,
+    empujada: Instant,
+    ondas_apps: BTreeMap<u16, [f32; 3]>,
+    /// El icono de cada app; `None` si no tiene y va su letra.
+    iconos: BTreeMap<u16, Option<egui::TextureHandle>>,
     onda: Box<[f32; EN_PANTALLA]>,
     frecuencia: u32,
     avanzado: Instant,
-    /// Se abrió «Cómo se usa».
+    /// Se abrió «Cómo configurarlo».
     ayuda: bool,
+    /// Lo elegido allí; sin elegir, manda lo que esté encendido.
+    tema: Option<configurar::Tema>,
+    /// Allí mismo, «Acerca de RustWaves» en lugar de la cadena.
+    acerca: bool,
+    /// La guía ya se abrió sola porque faltaba el cable.
+    avisado_cable: bool,
+    /// Al emparejar, se está mirando qué revisar.
+    no_conecta: bool,
+    /// Al emparejar, se abrieron los ajustes.
+    ajustar_emparejando: bool,
     sitio: Sitio,
     /// Dónde se estaba al abrir «Ajustes»; allí se vuelve.
     antes: Sitio,
@@ -206,7 +229,7 @@ impl Ventana {
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         cc.egui_ctx.all_styles_mut(|s| s.interaction.selectable_labels = false);
         let ajustes = Ajustes::cargar(&carpeta);
-        Ventana::con(fuente, carpeta, pestana, ajustes, sistema::mica(), sistema::inicia_con_windows())
+        Ventana::con(fuente, carpeta, pestana, ajustes, plataforma::mica(), plataforma::inicia_con_la_sesion())
     }
 
     fn con(
@@ -225,10 +248,19 @@ impl Ventana {
             pestana,
             zoom: 10,
             voz: Voz::default(),
+            estela_pc: senal::Estela::default(),
+            empujada: Instant::now(),
+            ondas_apps: BTreeMap::new(),
+            iconos: BTreeMap::new(),
             onda: Box::new([0.0; EN_PANTALLA]),
             frecuencia: audio::FRECUENCIA,
             avanzado: Instant::now(),
             ayuda: false,
+            tema: None,
+            acerca: false,
+            avisado_cable: false,
+            no_conecta: false,
+            ajustar_emparejando: false,
             sitio: Sitio::Voz,
             antes: Sitio::Voz,
             elegido: None,
@@ -320,7 +352,41 @@ impl Ventana {
         }
     }
 
-    fn barra(&mut self, ui: &mut Ui, rect: Rect, t: &Textos, guiando: bool, emparejando: bool) {
+    /// Las pestañas de arriba, con un punto en lo que está encendido.
+    fn pestanas(&mut self, ui: &mut Ui, centro: eframe::egui::Pos2, t: &Textos, v: &Vista) {
+        let habla = v.conexion == Conexion::Conectado && v.mic == Mic::Encendido;
+        let mut sitios = vec![
+            (Some(Pestana::Voz), t.microfono, habla.then_some(VOZ)),
+            (Some(Pestana::Parlante), t.parlante, parlante::suena(v).then_some(parlante::SONIDO)),
+            (Some(Pestana::Senal), t.senal, None),
+            (None, t.celulares, None),
+        ];
+        // Donde aún no se sabe capturar el sonido, no se ofrece.
+        if captura::CAPTURAR.is_none() {
+            sitios.remove(1);
+        }
+        let opciones: Vec<piezas::Opcion> = sitios
+            .iter()
+            .map(|&(_, texto, punto)| piezas::Opcion { texto, icono: punto.map(Icono::Punto) })
+            .collect();
+        let zona = Rect::from_center_size(centro, vec2(94.0 * sitios.len() as f32, 32.0));
+        let elegida = match self.sitio {
+            Sitio::Voz => sitios.iter().position(|s| s.0 == Some(self.pestana)),
+            Sitio::Celulares => Some(sitios.len() - 1),
+            Sitio::Ajustes => None,
+        };
+        if let Some(n) = piezas::selector(ui, "pestana", zona, &opciones, elegida, true) {
+            match sitios[n].0 {
+                Some(pestana) => {
+                    self.pestana = pestana;
+                    self.ir(Sitio::Voz);
+                }
+                None => self.ir(Sitio::Celulares),
+            }
+        }
+    }
+
+    fn barra(&mut self, ui: &mut Ui, rect: Rect, t: &Textos, v: &Vista, guiando: bool, emparejando: bool) {
         let mover = ui.interact(rect, egui::Id::unique("barra"), Sense::drag());
         if mover.drag_started() {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
@@ -329,21 +395,9 @@ impl Ventana {
         piezas::hilo_min(ui, pos2(rect.min.x + 22.0, medio), 16.0, VOZ);
         texto(ui, pos2(rect.min.x + 38.0, medio), Align2::LEFT_CENTER, "RustWaves", letra(12.0), TEXTO);
         if !guiando {
-            let zona = Rect::from_center_size(rect.center(), vec2(276.0, 32.0));
-            let opciones = [t.voz, t.senal, t.celulares].map(|texto| piezas::Opcion { texto, icono: None });
-            let elegida = match self.sitio {
-                Sitio::Voz => Some(usize::from(self.pestana == Pestana::Senal)),
-                Sitio::Celulares => Some(2),
-                Sitio::Ajustes => None,
-            };
-            match piezas::selector(ui, "pestana", zona, &opciones, elegida, true) {
-                Some(2) => self.ir(Sitio::Celulares),
-                Some(n) => {
-                    self.pestana = if n == 0 { Pestana::Voz } else { Pestana::Senal };
-                    self.ir(Sitio::Voz);
-                }
-                None => {}
-            }
+            self.pestanas(ui, rect.center(), t, v);
+        } else if emparejando && !self.ajustar_emparejando {
+            self.momentos(ui, rect.min.x + 200.0, medio, t, v);
         }
         let cerrar = Rect::from_center_size(pos2(rect.max.x - 25.0, medio), vec2(38.0, 30.0));
         let achicar = cerrar.translate(vec2(-40.0, 0.0));
@@ -368,14 +422,15 @@ impl Ventana {
                 }
             }
         }
-        if emparejando {
-            return;
-        }
         let tuerca = pos2(achicar.min.x - 16.0, medio);
-        let ajustando = self.sitio == Sitio::Ajustes && !guiando;
+        let ajustando = self.sitio == Sitio::Ajustes && (!guiando || self.ajustar_emparejando);
         for (id, que, en, puesto) in
             [("tuerca", Icono::Tuerca, tuerca, ajustando), ("como", Icono::Ayuda, tuerca - vec2(30.0, 0.0), self.ayuda)]
         {
+            // Al emparejar, los pasos ya están delante: no hay «?».
+            if emparejando && id == "como" {
+                continue;
+            }
             let (tocado, encima) = piezas::zona(ui, id, Rect::from_center_size(en, vec2(28.0, 28.0)));
             if puesto || encima {
                 ui.painter().circle_filled(en, 14.0, velo(if puesto { 0.12 } else { 0.08 }));
@@ -385,9 +440,10 @@ impl Ventana {
                 continue;
             }
             if id == "como" {
-                self.ayuda = true;
+                (self.ayuda, self.acerca, self.tema) = (true, false, None);
             } else {
                 self.ayuda = false;
+                self.ajustar_emparejando = emparejando && !ajustando;
                 self.ir(if ajustando { self.antes } else { Sitio::Ajustes });
             }
         }
@@ -420,9 +476,18 @@ impl Ventana {
         ui.painter().rect(todo, CornerRadius::same(8), fondo, Stroke::new(1.0, velo(0.12)), StrokeKind::Inside);
 
         let emparejando = (vista.invitacion.is_some() || vista.codigo_fallido.is_some()) && !vista.recien;
+        if !emparejando {
+            (self.no_conecta, self.ajustar_emparejando) = (false, false);
+        }
+        // Con el celular dentro y sin cable, la voz no llega a ningún sitio:
+        // la guía se abre sola, una vez.
+        let sin_cable = vista.conexion == Conexion::Conectado && !vista.cable && !vista.sin_salida;
+        if sin_cable && !self.avisado_cable && !emparejando {
+            (self.ayuda, self.avisado_cable) = (true, true);
+        }
         let guiando = emparejando || vista.recien || self.ayuda;
         let barra = Rect::from_min_size(todo.min, vec2(todo.width(), 48.0));
-        self.barra(ui, barra, t, guiando, emparejando);
+        self.barra(ui, barra, t, &vista, guiando, emparejando);
         let cuerpo = Rect::from_min_max(pos2(todo.min.x + 8.0, barra.max.y + 8.0), todo.max - vec2(8.0, 8.0));
         // El olvido se ordena aunque ya se haya dejado la vista.
         if let Some((huella, desde)) = self.olvidando {
@@ -433,10 +498,10 @@ impl Ventana {
                 ctx.request_repaint_after(CUADRO);
             }
         }
-        if emparejando {
+        if emparejando && !self.ajustar_emparejando {
             self.emparejar(ui, cuerpo, t, &vista);
-        } else if guiando {
-            self.listo(ui, cuerpo, t, &vista);
+        } else if guiando && !emparejando {
+            self.configurar(ui, cuerpo, t, &vista);
         } else {
             match self.sitio {
                 Sitio::Celulares => self.celulares(ui, cuerpo, t, &vista, momento),
@@ -444,15 +509,23 @@ impl Ventana {
                 Sitio::Voz => {
                     let lado = Rect::from_min_max(pos2(cuerpo.max.x - 280.0, cuerpo.min.y), cuerpo.max);
                     let escena = Rect::from_min_max(cuerpo.min, pos2(lado.min.x - 8.0, cuerpo.max.y));
-                    let redes = momento == Momento::Esperando && vista.varias_redes;
-                    self.escena(ui, escena, t, momento, if redes { t.redes } else { momento.pista(t) });
-                    self.lado(ui, lado, t, &vista, momento);
+                    if self.pestana == Pestana::Parlante {
+                        self.escena_parlante(ui, escena, t, &vista, momento);
+                        self.lado_parlante(ui, lado, t, &vista, momento);
+                    } else {
+                        let redes = momento == Momento::Esperando && vista.varias_redes;
+                        self.escena(ui, escena, t, momento, if redes { t.redes } else { momento.pista(t) });
+                        self.lado(ui, lado, t, &vista, momento);
+                    }
                 }
             }
         }
 
         // Sin nada que se mueva no se vuelve a dibujar hasta que pase algo.
-        if (momento.vivo() || self.voz.se_mueve()) && !ctx.input(|i| i.viewport().minimized == Some(true)) {
+        // Las ondas del parlante también se mueven, si se están viendo.
+        let se_ve = self.sitio == Sitio::Voz && self.pestana == Pestana::Parlante && vista.conexion == Conexion::Conectado;
+        let ondas = se_ve && vista.parlante;
+        if (momento.vivo() || self.voz.se_mueve() || ondas) && !ctx.input(|i| i.viewport().minimized == Some(true)) {
             ctx.request_repaint_after(CUADRO);
         }
     }
@@ -498,6 +571,7 @@ pub fn abrir(mut opciones: Opciones) -> Result<(), String> {
             let ctx = cc.egui_ctx.clone();
             let oyente = Oyente { cambio: Box::new(move || ctx.request_repaint()), decir: Box::new(|_| {}) };
             let motor = Motor::arrancar(opciones, oyente)?;
+            crate::al_apagar(motor.despedida());
             Ok(Box::new(Ventana::nueva(cc, Box::new(motor), carpeta, Pestana::Voz)))
         }),
     )

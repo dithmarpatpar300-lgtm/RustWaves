@@ -1,87 +1,43 @@
 //! El motor de la PC: recibe, ordena y hace sonar.
 
 pub mod acople;
+pub mod captura;
 pub mod clave;
 pub mod consola;
 pub mod fichas;
 pub mod filtros;
+#[cfg(windows)]
 pub mod instalar;
 pub mod motor;
+mod plataforma;
+mod porapp;
 pub mod prioridad;
 pub mod recepcion;
 pub mod red;
 mod reproductor;
 mod salida;
+mod silencio;
 pub mod ventana;
 
-/// Lo que hay que elegir como micrófono en las aplicaciones.
-pub const CABLE_SALIDA: &str = "CABLE Output";
-
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use audio::colchon::Colchon;
-use enlace::estado::{Escucha, Modo};
+use enlace::estado::{App, Escucha, Modo};
 use enlace::voz::{Campos, Voz};
+use tokio::sync::Notify;
 
+use crate::captura::{Fuente, Toma};
+
+pub use crate::plataforma::{CABLE_SALIDA, al_apagar, carpeta};
 pub use crate::reproductor::{Reproductor, Testigo};
 pub use crate::salida::{CABLE, Destino, Salida, abrir, por_defecto, salidas};
 
 /// Cada cuánto sale una trama.
 pub const TRAMA: Duration = Duration::from_millis(10);
-
-/// Donde viven la clave, la lista de confianza y los ajustes.
-pub fn carpeta() -> Result<PathBuf, &'static str> {
-    let programa = std::env::current_exe().ok();
-    let variable = |nombre| std::env::var_os(nombre);
-    carpeta_de(programa.as_deref(), variable("LOCALAPPDATA"), variable("COMPUTERNAME"), variable("USERNAME"))
-}
-
-/// Con `portable.txt` junto al programa todo queda en `datos\`, a su lado, en
-/// una subcarpeta por PC y usuario: la clave va cifrada para un usuario de
-/// Windows y en otra PC no se podría abrir.
-fn carpeta_de(
-    programa: Option<&Path>,
-    local: Option<OsString>,
-    equipo: Option<OsString>,
-    usuario: Option<OsString>,
-) -> Result<PathBuf, &'static str> {
-    let junto = programa.and_then(Path::parent);
-    if let Some(junto) = junto.filter(|c| c.join("portable.txt").is_file()) {
-        let mut de_quien = equipo.ok_or("falta COMPUTERNAME")?;
-        de_quien.push("-");
-        de_quien.push(usuario.ok_or("falta USERNAME")?);
-        return Ok(junto.join("datos").join(de_quien));
-    }
-    Ok(PathBuf::from(local.ok_or("falta LOCALAPPDATA")?).join("RustWaves"))
-}
-
-#[cfg(test)]
-mod pruebas {
-    use super::*;
-
-    fn de(programa: &Path, equipo: &str) -> PathBuf {
-        carpeta_de(Some(programa), Some("local".into()), Some(equipo.into()), Some("ana".into())).unwrap()
-    }
-
-    #[test]
-    fn la_portable_guarda_junto_al_programa_y_cada_pc_lo_suyo() {
-        let raiz = std::env::temp_dir().join(format!("rustwaves-portable-{}", std::process::id()));
-        std::fs::create_dir_all(&raiz).unwrap();
-        let programa = raiz.join("rustwaves.exe");
-
-        assert_eq!(de(&programa, "CASA"), Path::new("local").join("RustWaves"), "instalada");
-
-        std::fs::write(raiz.join("portable.txt"), "").unwrap();
-        assert_eq!(de(&programa, "CASA"), raiz.join("datos").join("CASA-ana"));
-        assert_ne!(de(&programa, "OTRA"), de(&programa, "CASA"));
-        std::fs::remove_dir_all(&raiz).unwrap();
-    }
-}
 
 /// Cifras del sonido. El hilo de sonido las escribe sin cerrojos.
 #[derive(Default)]
@@ -127,11 +83,57 @@ pub struct Mezcla {
     voz: AtomicU32,
     /// La salida es el cable virtual: la voz llega a las aplicaciones.
     cable: AtomicBool,
+    /// Se quiere mandar al celular lo que suena en la PC.
+    parlante: AtomicBool,
+    /// Cómo suena lo que se le manda, para dibujarlo.
+    ondas: Mutex<Ondas>,
+    /// Cuándo miró la ventana los medidores de las apps por última vez.
+    mirada: Mutex<Option<Instant>>,
+    /// Cambió qué apps se quieren: se aplica en el momento.
+    pub eleccion: Notify,
+    /// Mientras el celular la oiga, la PC se queda en silencio.
+    solo_celular: AtomicBool,
+    /// Lo de «Por app».
+    apps: Mutex<Apps>,
     /// Lo último que sonó, para dibujarlo.
     pub muestras: Mutex<Muestras>,
     /// Lo que pase antes no se cuenta.
     calentamiento: Duration,
     cifras: Cifras,
+}
+
+/// Graves, medios y agudos del último trozo mandado, entero y por app.
+#[derive(Default)]
+struct Ondas {
+    cuando: Option<Instant>,
+    todo: [f32; 3],
+    /// A qué ritmo vibra cada banda al dibujarla.
+    ritmos: [f32; 3],
+    apps: Vec<(u16, [f32; 3])>,
+}
+
+impl Ondas {
+    /// Sin trozos nuevos no hay sonido: lo viejo no se dibuja.
+    fn vigentes(&self) -> bool {
+        self.cuando.is_some_and(|t| t.elapsed() < VIGENTE)
+    }
+}
+
+/// Lo que vale una medida del sonido.
+const VIGENTE: Duration = Duration::from_millis(150);
+/// Lo que se sigue midiendo tras la última mirada de la ventana.
+const MIRANDO: Duration = Duration::from_millis(500);
+
+/// Qué se manda «Por app»: lo que se quiere, y lo que hay ahora.
+#[derive(Default)]
+struct Apps {
+    por_app: bool,
+    elegidas: BTreeSet<u16>,
+    /// Las que suenan, con lo fuerte que suena cada una.
+    lista: Vec<(App, f32)>,
+    tomas: Vec<Toma>,
+    /// El programa de cada una, para su icono. No sale de esta PC.
+    rutas: BTreeMap<u16, String>,
 }
 
 /// Muestras que se guardan para la ventana: algo más de 170 ms.
@@ -182,6 +184,12 @@ impl Mezcla {
             senal: AtomicU8::new(0),
             voz: AtomicU32::new(Voz::default().empacar()),
             cable: AtomicBool::new(false),
+            parlante: AtomicBool::new(false),
+            ondas: Mutex::default(),
+            mirada: Mutex::default(),
+            eleccion: Notify::new(),
+            solo_celular: AtomicBool::new(false),
+            apps: Mutex::default(),
             muestras: Mutex::default(),
             calentamiento,
             cifras: Cifras::default(),
@@ -222,6 +230,122 @@ impl Mezcla {
         let cambiar = |n| Voz::desempacar(n).unwrap_or_default().aplicar(pedida, campos);
         let antes = self.voz.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(cambiar(n).empacar()));
         cambiar(antes.unwrap_or_else(|n| n))
+    }
+
+    pub fn parlante(&self) -> bool {
+        self.parlante.load(Ordering::Relaxed)
+    }
+
+    pub fn fijar_parlante(&self, parlante: bool) {
+        self.parlante.store(parlante, Ordering::Relaxed);
+    }
+
+    pub fn solo_celular(&self) -> bool {
+        self.solo_celular.load(Ordering::Relaxed)
+    }
+
+    pub fn fijar_solo_celular(&self, solo: bool) {
+        self.solo_celular.store(solo, Ordering::Relaxed);
+    }
+
+    /// Si se manda «Por app» en lugar de todo.
+    pub fn por_app(&self) -> bool {
+        cerrojo(&self.apps).por_app
+    }
+
+    pub fn fijar_por_app(&self, por_app: bool) {
+        cerrojo(&self.apps).por_app = por_app;
+        self.eleccion.notify_one();
+    }
+
+    /// Manda esa app al celular, o la deja en la PC.
+    pub fn elegir_app(&self, id: u16, al_celular: bool) {
+        let mut apps = cerrojo(&self.apps);
+        if al_celular {
+            apps.elegidas.insert(id);
+        } else {
+            apps.elegidas.remove(&id);
+        }
+        self.eleccion.notify_one();
+    }
+
+    /// Lo que pide el celular, de una vez.
+    pub fn elegir(&self, por_app: bool, ids: &[u16]) {
+        let mut apps = cerrojo(&self.apps);
+        (apps.por_app, apps.elegidas) = (por_app, ids.iter().copied().collect());
+        self.eleccion.notify_one();
+    }
+
+    pub fn elegidas(&self) -> BTreeSet<u16> {
+        cerrojo(&self.apps).elegidas.clone()
+    }
+
+    /// Las apps que hay, marcadas como se quieren ahora, y lo fuerte que suenan.
+    pub fn lista_de_apps(&self) -> Vec<(App, f32)> {
+        let apps = cerrojo(&self.apps);
+        let marcar = |(app, nivel): &(App, f32)| {
+            (App { elegida: apps.elegidas.contains(&app.id), ..app.clone() }, *nivel)
+        };
+        apps.lista.iter().map(marcar).collect()
+    }
+
+    /// Lo que la última mirada al mezclador dejó listo.
+    pub fn publicar_apps(&self, lista: Vec<(App, f32)>, tomas: Vec<Toma>) {
+        let mut apps = cerrojo(&self.apps);
+        (apps.lista, apps.tomas) = (lista, tomas);
+    }
+
+    pub fn publicar_rutas(&self, rutas: BTreeMap<u16, String>) {
+        cerrojo(&self.apps).rutas = rutas;
+    }
+
+    pub fn ruta_de(&self, id: u16) -> Option<String> {
+        cerrojo(&self.apps).rutas.get(&id).cloned()
+    }
+
+    /// Qué hay que capturar.
+    pub fn fuente(&self) -> Fuente {
+        let apps = cerrojo(&self.apps);
+        if apps.por_app { Fuente::Apps(apps.tomas.clone()) } else { Fuente::Todo }
+    }
+
+    /// Lo que se acaba de mandar: entero y, en «Por app», cada una.
+    pub fn anotar_ondas(&self, todo: [f32; 3], ritmos: [f32; 3], apps: &[(u16, [f32; 3])]) {
+        let mut ondas = cerrojo(&self.ondas);
+        (ondas.cuando, ondas.todo, ondas.ritmos) = (Some(Instant::now()), todo, ritmos);
+        ondas.apps.clear();
+        ondas.apps.extend_from_slice(apps);
+    }
+
+    /// Graves, medios y agudos de lo que se está mandando, y sus ritmos.
+    pub fn onda_pc(&self) -> ([f32; 3], [f32; 3]) {
+        let ondas = cerrojo(&self.ondas);
+        if ondas.vigentes() { (ondas.todo, ondas.ritmos) } else { Default::default() }
+    }
+
+    /// Los de una app que se está capturando; `None` si no se captura.
+    pub fn onda_app(&self, id: u16) -> Option<[f32; 3]> {
+        let ondas = cerrojo(&self.ondas);
+        let suyas = ondas.apps.iter().filter(|(app, _)| *app == id && ondas.vigentes()).map(|(_, b)| *b);
+        suyas.reduce(|a, b| std::array::from_fn(|i| a[i].max(b[i])))
+    }
+
+    /// La ventana está dibujando los medidores de las apps.
+    pub fn mirar(&self) {
+        *cerrojo(&self.mirada) = Some(Instant::now());
+    }
+
+    pub fn mirando(&self) -> bool {
+        cerrojo(&self.mirada).is_some_and(|t| t.elapsed() < MIRANDO)
+    }
+
+    /// Lo fuerte que suena ahora cada una, sin volver a mirar la lista.
+    pub fn publicar_niveles(&self, niveles: &[(u16, f32)]) {
+        for (app, nivel) in &mut cerrojo(&self.apps).lista {
+            if let Some((_, nuevo)) = niveles.iter().find(|(id, _)| *id == app.id) {
+                *nivel = *nuevo;
+            }
+        }
     }
 
     pub fn fijar_cable(&self, cable: bool) {

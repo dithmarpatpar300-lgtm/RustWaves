@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use audio::colchon::{Colchon, Paso};
+use audio::reloj::Reloj;
 use audio::trama::Trama;
 
 const TICK: Duration = Duration::from_millis(10);
@@ -131,6 +132,107 @@ fn el_suelo_guarda_de_mas_aunque_la_red_vaya_bien() {
     c.fijar_suelo(2);
     meter(&mut c, 1_000_200);
     assert!(c.objetivo() < 8, "{}", c.objetivo());
+}
+
+/// Lo que oye la persona en un tramo: cuántos ratos de 10 ms sin sonido y
+/// cuántas tramas se saltaron.
+#[derive(Debug, Default, PartialEq)]
+struct Cortes {
+    mudas: u32,
+    saltadas: u32,
+}
+
+/// El celular entero, sin sonido: una red que cada `cada_ms` se atasca
+/// `atasco_ms` y suelta todo junto, y una salida que pide al paso que marca el
+/// ajuste de reloj. Cuenta los cortes desde `desde_ms`.
+struct Celular {
+    c: Colchon,
+    reloj: Reloj,
+    ahora_ms: u64,
+    enviada: u32,
+    tocada: Option<u32>,
+    sale: f64,
+}
+
+impl Celular {
+    fn nuevo() -> Celular {
+        let mut c = Colchon::nuevo();
+        c.fijar_suelo(4);
+        c.adaptar();
+        Celular { c, reloj: Reloj::musica().unwrap(), ahora_ms: 0, enviada: 0, tocada: None, sale: 0.0 }
+    }
+
+    fn correr(&mut self, hasta_ms: u64, atasco_ms: u64, cada_ms: u64, desde_ms: u64) -> Cortes {
+        let mut cortes = Cortes::default();
+        while self.ahora_ms < hasta_ms {
+            let ahora = self.ahora_ms;
+            let atascada = ahora >= cada_ms && ahora % cada_ms < atasco_ms;
+            while !atascada && u64::from(self.enviada) * 10 <= ahora {
+                self.c.meter(trama(self.enviada), Duration::from_millis(ahora));
+                self.enviada += 1;
+            }
+            while self.sale < 1.0 {
+                let nivel = self.c.nivel();
+                let paso = self.c.sacar();
+                if paso == Paso::Esperar {
+                    if self.tocada.is_some() && ahora >= desde_ms {
+                        cortes.mudas += 1;
+                    }
+                    self.sale += 1.0;
+                    continue;
+                }
+                match paso {
+                    Paso::Sonar(carga) => {
+                        let seq = u32::from_be_bytes(carga.try_into().unwrap());
+                        if let Some(antes) = self.tocada.filter(|_| ahora >= desde_ms) {
+                            cortes.saltadas += seq - antes - 1;
+                        }
+                        self.tocada = Some(seq);
+                    }
+                    _ if ahora >= desde_ms => cortes.mudas += 1,
+                    _ => {}
+                }
+                self.sale += self.reloj.ajustar(nivel, self.c.objetivo());
+            }
+            self.sale -= 1.0;            self.ahora_ms += 10;
+        }
+        cortes
+    }
+}
+
+#[test]
+fn tras_los_primeros_atascos_de_la_red_ya_no_hay_cortes() {
+    for (atasco, cada) in [(150, 20_000), (120, 90_000)] {
+        let cortes = Celular::nuevo().correr(8 * cada, atasco, cada, 2 * cada + atasco);
+        assert_eq!(cortes, Cortes::default(), "atasco de {atasco} ms cada {cada}");
+    }
+}
+
+#[test]
+fn con_buena_red_el_margen_adaptable_no_agrega_retraso() {
+    let mut celular = Celular::nuevo();
+    let cortes = celular.correr(120_000, 0, 1_000_000, 0);
+    assert_eq!(cortes, Cortes::default());
+    assert_eq!(celular.c.objetivo(), 4);
+}
+
+#[test]
+fn cuando_la_red_se_calma_el_retraso_vuelve_al_de_antes() {
+    let mut celular = Celular::nuevo();
+    celular.correr(100_000, 150, 20_000, 0);
+    assert!(celular.c.objetivo() > 4, "{}", celular.c.objetivo());
+    let cortes = celular.correr(1_000_000, 0, 10_000_000, 110_000);
+    assert_eq!(cortes, Cortes::default());
+    assert_eq!(celular.c.objetivo(), 4);
+    assert!(celular.c.nivel() <= 6, "{}", celular.c.nivel());
+}
+
+#[test]
+fn con_margen_adaptable_un_corte_largo_tampoco_deja_retraso() {
+    let mut celular = Celular::nuevo();
+    celular.correr(3_000, 0, 1_000_000, 0);
+    celular.correr(9_000, 3_000, 4_000, 0);
+    assert!(celular.c.nivel() <= celular.c.objetivo() + 20, "{}", celular.c.nivel());
 }
 
 #[test]

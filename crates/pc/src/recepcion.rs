@@ -1,22 +1,32 @@
-//! Acepta al celular emparejado, mete lo que manda en el colchón y le cuenta
-//! qué hace la PC con su voz.
+//! Acepta al celular emparejado, mete lo que manda en el colchón, le cuenta
+//! qué hace la PC con su voz y le manda el sonido de la PC si se lo piden.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use audio::MAX_CARGA;
+use audio::bandas::Bandas;
+use audio::codec::CodificadorMusica;
 use audio::colchon::Colchon;
 use audio::trama::Trama;
 use enlace::Error;
-use enlace::estado::{Clase, Mensaje, Mic, SILENCIO};
+use enlace::estado::{App, Clase, Mensaje, Mic, SILENCIO};
 use enlace::identidad::Huella;
 use enlace::sesion::{Corte, Servidor, Sesion};
 use enlace::voz::Voz;
+use tokio::task::JoinHandle;
 
+use crate::captura::{Capturar, Entrega, Fuente, Guardia};
 use crate::{Mezcla, cerrojo};
 
 const ENTRE_SESIONES: Duration = Duration::from_millis(500);
 /// Cada cuánto se mira si hay algo nuevo que contarle al celular.
 const REVISION: Duration = Duration::from_millis(100);
+/// Si la captura muere dos veces en este tiempo, no se reabre más.
+const REPETIDA: Duration = Duration::from_secs(10);
+/// Lo más seguido que se cambia de apps: cada cambio recorre el mezclador.
+const ENTRE_ELECCIONES: Duration = Duration::from_millis(100);
 
 pub enum Aviso {
     /// Con `true` si acaba de entrar canjeando el código.
@@ -28,6 +38,11 @@ pub enum Aviso {
     Microfono(Clase, bool, String),
     /// El celular cambió sus ajustes de voz: así quedaron.
     Voz(Voz),
+    /// Si se le está mandando al celular el sonido de la PC y si él ha dicho
+    /// que lo oye (con la app en segundo plano Android no le deja empezar).
+    Parlante(bool, bool),
+    /// Se pidió, pero no se pudo capturar el sonido de la PC.
+    SinCaptura(String),
     /// La sesión sigue abierta, pero hace rato que no se oye nada.
     SinNoticias,
     /// El emparejamiento era válido pero no se pudo guardar.
@@ -37,7 +52,12 @@ pub enum Aviso {
 /// Atiende un celular a la vez: el que llega reemplaza al anterior. Termina
 /// cuando el servidor se cierra o la red falla. `avisar` no debe esperar: se
 /// llama desde la tarea que recibe.
-pub async fn atender(servidor: Arc<Servidor>, mezcla: Arc<Mezcla>, avisar: impl Fn(Aviso) + Send + Sync + 'static) {
+pub async fn atender(
+    servidor: Arc<Servidor>,
+    mezcla: Arc<Mezcla>,
+    capturar: Option<Capturar>,
+    avisar: impl Fn(Aviso) + Send + Sync + 'static,
+) {
     let avisar = Arc::new(avisar);
     let mut actual: Option<(Arc<Sesion>, tokio::task::JoinHandle<()>)> = None;
     let mut ultimo: Option<Instant> = None;
@@ -61,12 +81,13 @@ pub async fn atender(servidor: Arc<Servidor>, mezcla: Arc<Mezcla>, avisar: impl 
             // Que no meta nada en el colchón nuevo ni avise después.
             let _ = anterior.await;
         }
-        // Cada sesión cuenta sus tramas desde cero.
+        // Cada sesión cuenta sus tramas desde cero y empieza sin mandar sonido.
         *cerrojo(&mezcla.colchon) = Colchon::nuevo();
+        mezcla.fijar_parlante(false);
         let (mezcla, avisar) = (mezcla.clone(), avisar.clone());
         let sesion = Arc::new(sesion);
         let suya = sesion.clone();
-        let tarea = tokio::spawn(async move { conversar(&suya, &mezcla, &*avisar).await });
+        let tarea = tokio::spawn(async move { conversar(suya, mezcla, capturar, &*avisar).await });
         actual = Some((sesion, tarea));
     }
 }
@@ -77,7 +98,175 @@ fn es_posterior(n: u16, visto: u16) -> bool {
     visto == 0 || (1..32768).contains(&n.wrapping_sub(visto))
 }
 
-async fn conversar(sesion: &Sesion, mezcla: &Mezcla, avisar: &(impl Fn(Aviso) + Send + Sync)) {
+/// Lo que recibe la captura: cada trozo sale ya comprimido hacia el celular.
+fn hacia(sesion: Arc<Sesion>, mezcla: Arc<Mezcla>, seq: Arc<AtomicU32>) -> Result<Entrega, String> {
+    let mut codificador = CodificadorMusica::nuevo().map_err(|e| e.to_string())?;
+    // Lo que el celular admite.
+    let mut carga = [0u8; MAX_CARGA];
+    let mut bandas = Bandas::default();
+    Ok(Box::new(move |pcm, apps| {
+        let uno = pcm.as_chunks::<2>().0.iter().map(|[i, d]| (f32::from(*i) + f32::from(*d)) / 65_536.0);
+        let niveles = bandas.medir(uno);
+        mezcla.anotar_ondas(niveles, bandas.ritmos(), apps);
+        let Ok(n) = codificador.codificar_en(pcm, &mut carga) else { return };
+        let cabecera = Trama::cabecera_musica(seq.fetch_add(1, Ordering::Relaxed));
+        // Si no sale, ese trozo se pierde y el celular lo disimula.
+        let _ = sesion.enviar([&cabecera[..], &carga[..n]].concat().into());
+    }))
+}
+
+/// El sonido de la PC hacia el celular de esta sesión.
+struct Parlante {
+    sesion: Arc<Sesion>,
+    capturar: Option<Capturar>,
+    guardia: Option<Guardia>,
+    /// La cuenta de tramas sigue aunque se pare y se vuelva a empezar.
+    seq: Arc<AtomicU32>,
+    /// El último pedido del celular aplicado, y si era para oír.
+    visto: u16,
+    lo_pide: bool,
+    /// El último `Callar` del celular aplicado, y lo último que se le dijo de
+    /// los altavoces.
+    callar_visto: u16,
+    solo_dicho: bool,
+    /// Qué se le pidió capturar a la que está abierta o abriéndose.
+    fuente: Fuente,
+    /// El último `Elegir` aplicado y cuándo, y las apps que se le dijeron.
+    elegir_visto: u16,
+    elegido: Option<Instant>,
+    /// Cuándo murió sola la captura por última vez.
+    cortada: Option<Instant>,
+    apps_dichas: (bool, Vec<App>),
+    /// Lo último que se avisó hacia fuera.
+    dicho: (bool, bool),
+    /// El celular dejó de dar señales: no se captura hasta que vuelva.
+    callado: bool,
+    /// La captura que Windows está abriendo, fuera del hilo que recibe la voz.
+    abriendo: Option<JoinHandle<Result<Guardia, String>>>,
+}
+
+impl Parlante {
+    /// Una PC que no sabe capturar no dice nada, y el celular no lo ofrece.
+    /// Tampoco se contesta mientras se abre la captura ni con el celular
+    /// callado: un «no suena» le apagaría el parlante.
+    fn contar(&mut self, mezcla: &Mezcla) {
+        if self.capturar.is_some() && self.abriendo.is_none() && !self.callado {
+            let aviso = Mensaje::Parlante { suena: self.guardia.is_some(), visto: self.visto };
+            let _ = self.sesion.enviar(aviso.codificar().into());
+            self.solo_dicho = mezcla.solo_celular();
+            let aviso = Mensaje::Altavoces { solo_celular: self.solo_dicho, visto: self.callar_visto };
+            let _ = self.sesion.enviar(aviso.codificar().into());
+            self.apps_dichas = apps(mezcla);
+            let (por_app, lista) = self.apps_dichas.clone();
+            let aviso = Mensaje::Apps { visto: self.elegir_visto, por_app, apps: lista };
+            let _ = self.sesion.enviar(aviso.codificar().into());
+        }
+    }
+
+    /// Si hay algo nuevo que contarle que no cambie la captura.
+    fn atrasado(&self, mezcla: &Mezcla) -> bool {
+        mezcla.solo_celular() != self.solo_dicho || apps(mezcla) != self.apps_dichas
+    }
+
+    /// Abre o suelta la captura según lo que se quiera; `true` si algo cambió.
+    fn seguir(&mut self, mezcla: &Arc<Mezcla>, avisar: &impl Fn(Aviso)) -> bool {
+        // La que murió sola se reabre; si vuelve a morir, se apaga el parlante,
+        // y con eso Windows y las apps vuelven a oírse en la PC.
+        let rota = self.guardia.as_ref().is_some_and(|g| g.caida());
+        if rota {
+            self.guardia = None;
+            if self.cortada.replace(Instant::now()).is_some_and(|t| t.elapsed() < REPETIDA) {
+                self.cortada = None;
+                mezcla.fijar_parlante(false);
+                avisar(Aviso::SinCaptura("la captura se cortó dos veces".into()));
+            }
+        }
+        let cambio = self.abrir_o_soltar(mezcla) || rota;
+        // Mientras se reabre por un cambio de apps sigue sonando: si no, las
+        // apps recuperarían su volumen y volvería a cambiar.
+        let reabriendo = self.abriendo.is_some() && self.dicho.0 && mezcla.parlante() && !self.callado;
+        let suena = self.guardia.is_some() || reabriendo;
+        if (suena, suena && self.lo_pide) != self.dicho {
+            self.dicho = (suena, suena && self.lo_pide);
+            avisar(Aviso::Parlante(self.dicho.0, self.dicho.1));
+        }
+        cambio
+    }
+
+    /// Manda a abrir la captura, o la suelta; `true` si se soltó.
+    fn abrir_o_soltar(&mut self, mezcla: &Arc<Mezcla>) -> bool {
+        let Some(capturar) = self.capturar else { return false };
+        if !mezcla.parlante() {
+            // La próxima vez el celular tendrá que volver a decir que lo oye.
+            self.lo_pide = false;
+        }
+        if !mezcla.parlante() || self.callado {
+            return self.guardia.take().is_some();
+        }
+        // Cambió qué se manda: se suelta y se abre de nuevo.
+        if self.abriendo.is_none() && self.fuente != mezcla.fuente() {
+            self.guardia = None;
+        }
+        if self.guardia.is_none() && self.abriendo.is_none() {
+            let (sesion, mezcla, seq) = (self.sesion.clone(), mezcla.clone(), self.seq.clone());
+            self.fuente = mezcla.fuente();
+            let fuente = self.fuente.clone();
+            let abrir = move || hacia(sesion, mezcla, seq).and_then(|entrega| capturar(&fuente, entrega));
+            self.abriendo = Some(tokio::task::spawn_blocking(abrir));
+        }
+        false
+    }
+
+    /// Lo que contestó Windows. Si entretanto dejó de quererse, se suelta.
+    fn abierta(&mut self, captura: Result<Guardia, String>, mezcla: &Arc<Mezcla>, avisar: &impl Fn(Aviso)) {
+        self.abriendo = None;
+        match captura {
+            Ok(guardia) => {
+                // La que no abrió quedaría muda en los dos lados: vuelve a la PC.
+                for &id in guardia.sin_abrir() {
+                    mezcla.elegir_app(id, false);
+                }
+                self.guardia = (mezcla.parlante() && !self.callado).then_some(guardia);
+            }
+            Err(motivo) => {
+                mezcla.fijar_parlante(false);
+                avisar(Aviso::SinCaptura(motivo));
+            }
+        }
+        self.seguir(mezcla, avisar);
+        self.contar(mezcla);
+    }
+}
+
+/// Lo que el celular tiene que saber de «Por app».
+fn apps(mezcla: &Mezcla) -> (bool, Vec<App>) {
+    (mezcla.por_app(), mezcla.lista_de_apps().into_iter().map(|(app, _)| app).collect())
+}
+
+async fn conversar(
+    sesion: Arc<Sesion>,
+    mezcla: Arc<Mezcla>,
+    capturar: Option<Capturar>,
+    avisar: &(impl Fn(Aviso) + Send + Sync),
+) {
+    let mut parlante = Parlante {
+        sesion: sesion.clone(),
+        capturar,
+        guardia: None,
+        seq: Arc::default(),
+        visto: 0,
+        lo_pide: false,
+        callar_visto: 0,
+        solo_dicho: false,
+        fuente: Fuente::Todo,
+        elegir_visto: 0,
+        elegido: None,
+        cortada: None,
+        apps_dichas: (false, Vec::new()),
+        dicho: (false, false),
+        callado: false,
+        abriendo: None,
+    };
     let par = sesion.par();
     avisar(Aviso::Conectado(par, sesion.por_codigo()));
     // Lo que, si cambia, se cuenta sin esperar al latido.
@@ -93,7 +282,6 @@ async fn conversar(sesion: &Sesion, mezcla: &Mezcla, avisar: &(impl Fn(Aviso) + 
     };
     let mut dicho = contar(visto);
     let mut oido = Instant::now();
-    let mut callado = false;
     let mut revision = tokio::time::interval(REVISION);
     loop {
         tokio::select! {
@@ -102,8 +290,10 @@ async fn conversar(sesion: &Sesion, mezcla: &Mezcla, avisar: &(impl Fn(Aviso) + 
                 if let Ok(trama) = Trama::leer(&datos) {
                     cerrojo(&mezcla.colchon).meter(trama, mezcla.inicio.elapsed());
                 } else if let Some(Mensaje::Celular { mic, pedido, nombre }) = Mensaje::leer(&datos) {
-                    (oido, callado) = (Instant::now(), false);
+                    (oido, parlante.callado) = (Instant::now(), false);
                     avisar(Aviso::Celular(mic, nombre));
+                    // Lo soltado mientras callaba se retoma.
+                    parlante.seguir(&mezcla, avisar);
                     // Cada pedido se aplica una vez, aunque llegue repetido.
                     if let Some(p) = pedido.filter(|p| es_posterior(p.n, visto)) {
                         visto = p.n;
@@ -111,6 +301,30 @@ async fn conversar(sesion: &Sesion, mezcla: &Mezcla, avisar: &(impl Fn(Aviso) + 
                     }
                     // Se contesta cada aviso: el celular marca el ritmo.
                     dicho = contar(visto);
+                    parlante.contar(&mezcla);
+                } else if let Some(Mensaje::Callar { n, quiere }) = Mensaje::leer(&datos) {
+                    if es_posterior(n, parlante.callar_visto) {
+                        parlante.callar_visto = n;
+                        mezcla.fijar_solo_celular(quiere);
+                    }
+                    // También el repetido: así deja de repetirlo.
+                    parlante.contar(&mezcla);
+                } else if let Some(Mensaje::Elegir { n, por_app, ids }) = Mensaje::leer(&datos) {
+                    let pronto = parlante.elegido.is_some_and(|t| t.elapsed() < ENTRE_ELECCIONES);
+                    if es_posterior(n, parlante.elegir_visto) && !pronto {
+                        (parlante.elegir_visto, parlante.elegido) = (n, Some(Instant::now()));
+                        mezcla.elegir(por_app, &ids);
+                    }
+                    parlante.seguir(&mezcla, avisar);
+                    parlante.contar(&mezcla);
+                } else if let Some(Mensaje::Oir { n, quiere }) = Mensaje::leer(&datos) {
+                    if es_posterior(n, parlante.visto) {
+                        (parlante.visto, parlante.lo_pide) = (n, quiere);
+                        mezcla.fijar_parlante(quiere);
+                    }
+                    parlante.seguir(&mezcla, avisar);
+                    // Se contesta también el repetido: así deja de repetirlo.
+                    parlante.contar(&mezcla);
                 } else if let Some(Mensaje::Microfono { clase, respaldo, nombre }) = Mensaje::leer(&datos) {
                     // Acompaña al latido: no se contesta.
                     avisar(Aviso::Microfono(clase, respaldo, nombre));
@@ -120,10 +334,20 @@ async fn conversar(sesion: &Sesion, mezcla: &Mezcla, avisar: &(impl Fn(Aviso) + 
                 if ahora() != dicho {
                     dicho = contar(visto);
                 }
-                if !callado && oido.elapsed() >= SILENCIO {
-                    callado = true;
+                if !parlante.callado && oido.elapsed() >= SILENCIO {
+                    parlante.callado = true;
                     avisar(Aviso::SinNoticias);
                 }
+                // La ventana también puede encenderlo o apagarlo.
+                if parlante.seguir(&mezcla, avisar) || parlante.atrasado(&mezcla) {
+                    parlante.contar(&mezcla);
+                }
+            }
+            captura = async { parlante.abriendo.as_mut().expect("solo si se está abriendo").await },
+                if parlante.abriendo.is_some() =>
+            {
+                let captura = captura.unwrap_or_else(|_| Err("la captura no arrancó".into()));
+                parlante.abierta(captura, &mezcla, avisar);
             }
         }
     }

@@ -1,8 +1,10 @@
 //! Qué dirección de esta PC va en el QR.
 
-use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 
 use enlace::red::es_local;
+
+use crate::plataforma::direcciones;
 
 /// Fijo, para que el celular vuelva a encontrar la PC sin otro QR.
 pub const PUERTO: u16 = 47_800;
@@ -11,14 +13,8 @@ pub const PUERTO: u16 = 47_800;
 /// avisar si hay varias (cable, wifi, VPN). Las redes internas de máquinas
 /// virtuales (WSL, Hyper-V) no tienen salida y no cuentan.
 pub fn direcciones_privadas() -> Vec<IpAddr> {
-    let Ok(nombre) = std::env::var("COMPUTERNAME") else {
-        return Vec::new();
-    };
-    let Ok(halladas) = (nombre.as_str(), 0).to_socket_addrs() else {
-        return Vec::new();
-    };
-    let mut lista: Vec<IpAddr> = halladas
-        .map(|d| d.ip())
+    let mut lista: Vec<IpAddr> = direcciones()
+        .into_iter()
         .filter(|ip| matches!(ip, IpAddr::V4(v4) if v4.is_private()))
         .filter(|&ip| sale_desde(ip).is_some())
         .collect();
@@ -34,7 +30,7 @@ pub fn direccion_local() -> Option<IpAddr> {
 }
 
 /// Con qué dirección saldría un paquete mandado desde `desde`; `None` si desde
-/// ahí no se sale. No se envía nada: solo se pregunta a Windows la ruta.
+/// ahí no se sale. No se envía nada: solo se pregunta al sistema la ruta.
 fn sale_desde(desde: IpAddr) -> Option<IpAddr> {
     let zocalo = UdpSocket::bind((desde, 0)).ok()?;
     zocalo.connect("192.0.2.1:9").ok()?;

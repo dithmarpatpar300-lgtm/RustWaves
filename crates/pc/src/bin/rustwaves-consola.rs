@@ -13,7 +13,7 @@ use std::time::Duration;
 use enlace::estado::Mic;
 use pc::consola::Consola;
 use pc::motor::{Conexion, Motor, Opciones, Orden, Oyente};
-use pc::{CABLE, salidas};
+use pc::{CABLE, CABLE_SALIDA, salidas};
 use qrcode::QrCode;
 use qrcode::render::unicode::Dense1x2;
 
@@ -127,10 +127,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let suya = consola.clone();
     let oyente = Oyente { cambio: Box::new(|| {}), decir: Box::new(move |l| suya.decir(l)) };
     let motor = Arc::new(Motor::arrancar(opciones, oyente)?);
+    pc::al_apagar(motor.despedida());
     if al_cable && motor.vista().cable {
-        consola.decir(format!("La voz va al cable virtual ({CABLE}): en tus aplicaciones elige «CABLE Output»."));
+        let que = if cfg!(windows) { format!("cable virtual ({CABLE})") } else { "micrófono virtual".to_string() };
+        consola.decir(format!("La voz va al {que}: en tus aplicaciones elige «{CABLE_SALIDA}»."));
     }
-    consola.decir("Si Windows pregunta por el firewall, permite solo redes privadas.");
+    consola.decir(if cfg!(windows) {
+        "Si Windows pregunta por el firewall, permite solo redes privadas."
+    } else {
+        "Si usas cortafuegos, deja pasar el puerto UDP 47800 solo en tu red local."
+    });
     consola.decir(AYUDA);
 
     let (suyo, suya) = (motor.clone(), consola.clone());
@@ -140,7 +146,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             break;
         }
     }
-    motor.ordenar(Orden::Salir);
-    thread::sleep(Duration::from_millis(400));
+    // Vuelve cuando ya devolvió volúmenes y silencio.
+    (motor.despedida())();
     Ok(())
 }

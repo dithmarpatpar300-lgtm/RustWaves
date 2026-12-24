@@ -4,6 +4,7 @@ mod cliente;
 #[cfg(target_os = "android")]
 mod jni_android;
 pub mod microfono;
+mod musica;
 pub mod puerta;
 
 pub use crate::cliente::{Cliente, EnPc, Estado, PcGuardada};

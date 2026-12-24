@@ -1,6 +1,8 @@
 //! Lo que se calcula de la voz para dibujarla, sin dibujar nada.
 
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
+
+use audio::bandas::Bandas;
 
 use crate::EN_PANTALLA;
 
@@ -200,6 +202,10 @@ pub struct Medida {
     pub bandas: [f32; BANDAS],
     pub graves: f32,
     pub agudos: f32,
+    /// Graves, medios y agudos, medidos como en el celular.
+    pub tres: [f32; 3],
+    /// Y a qué ritmo vibra cada una al dibujarla.
+    pub ritmos: [f32; 3],
 }
 
 fn corte(banda: usize) -> f32 {
@@ -237,15 +243,79 @@ pub fn analizar(onda: &[f32; EN_PANTALLA], frecuencia: u32) -> Medida {
         *valor = acota((db(mayor / (NF / 4) as f32) + 72.0) / 62.0);
     }
     let mayor = |a: f32, z: f32| (0..BANDAS).filter(|b| corte(*b) >= a && corte(*b) < z).fold(0.0f32, |m, b| m.max(bandas[b]));
-    Medida { pico, nivel: rms(ultimas), cambio, graves: mayor(F0, 300.0), agudos: mayor(3000.0, F1), bandas }
+    // Los filtros arrancan de cero en cada cuadro: en 2048 muestras ya asentaron.
+    let mut separadas = Bandas::default();
+    let tres = separadas.medir(onda[n - NF..].iter().copied());
+    let ritmos = separadas.ritmos();
+    Medida { pico, nivel: rms(ultimas), cambio, graves: mayor(F0, 300.0), agudos: mayor(3000.0, F1), bandas, tres, ritmos }
+}
+
+/// Muestras de cada cuerda por cuadro y en total: 36 cuadros, 1,2 segundos a 30.
+const POR_CUADRO: usize = 16;
+pub const CUERDA: usize = 36 * POR_CUADRO;
+
+/// Lo que sonó en graves, medios y agudos. Cada banda es una cuerda: su origen
+/// vibra con la altura que tiene y al ritmo de su tono, y la onda viaja hasta
+/// el final de la línea. La voz y el sonido de la PC se dibujan con esto, igual
+/// aquí y en el celular.
+#[derive(Debug, Clone, Copy)]
+pub struct Estela {
+    puntos: [[f32; 3]; PUNTOS],
+    escribir: usize,
+    cuerdas: [[f32; CUERDA]; 3],
+    fases: [f32; 3],
+    cabeza: usize,
+}
+
+impl Default for Estela {
+    // A mano: la biblioteca solo trae el valor inicial hasta 32 puntos.
+    fn default() -> Estela {
+        Estela { puntos: [[0.0; 3]; PUNTOS], escribir: 0, cuerdas: [[0.0; CUERDA]; 3], fases: [0.0; 3], cabeza: 0 }
+    }
+}
+
+impl Estela {
+    /// Un cuadro: la altura se acerca a `nueva` según la reacción y cada cuerda
+    /// vibra `ritmos` veces por segundo.
+    pub fn empujar(&mut self, nueva: [f32; 3], ritmos: [f32; 3], reaccion: Reaccion) {
+        let (sube, baja) = reaccion.pasos();
+        let antes = self.punto(PUNTOS - 1);
+        let ahora: [f32; 3] = std::array::from_fn(|i| {
+            let valor = antes[i] + (nueva[i] - antes[i]) * if nueva[i] > antes[i] { sube } else { baja };
+            if valor < 0.002 { 0.0 } else { valor }
+        });
+        self.puntos[self.escribir] = ahora;
+        self.escribir = (self.escribir + 1) % PUNTOS;
+        for j in 1..=POR_CUADRO {
+            let parte = j as f32 / POR_CUADRO as f32;
+            for k in 0..3 {
+                self.fases[k] = (self.fases[k] + TAU * ritmos[k] / (30 * POR_CUADRO) as f32) % TAU;
+                let alto = antes[k] + (ahora[k] - antes[k]) * parte;
+                self.cuerdas[k][self.cabeza] = alto * self.fases[k].sin();
+            }
+            self.cabeza = (self.cabeza + 1) % CUERDA;
+        }
+    }
+
+    /// Las alturas del cuadro `i`; 0 es el más viejo.
+    pub fn punto(&self, i: usize) -> [f32; 3] {
+        self.puntos[(self.escribir + i) % PUNTOS]
+    }
+
+    /// Cuánto se aparta la cuerda de la banda `k` en `u` del camino, de −1 a 1:
+    /// 0 es el origen (lo nuevo) y 1 el final.
+    pub fn cuerda(&self, k: usize, u: f32) -> f32 {
+        let i = (1.0 - acota(u)) * (CUERDA - 1) as f32;
+        let antes = (i as usize).min(CUERDA - 2);
+        let en = |i: usize| self.cuerdas[k][(self.cabeza + i) % CUERDA];
+        en(antes) + (en(antes + 1) - en(antes)) * (i - antes as f32)
+    }
 }
 
 impl Default for Voz {
-    // A mano: la biblioteca solo trae el valor inicial hasta 32 puntos.
     fn default() -> Voz {
         Voz {
-            picos: [0.0; PUNTOS],
-            escribir: 0,
+            estela: Estela::default(),
             cuadro: 0,
             fuerza: 0.0,
             graves: 0.0,
@@ -261,9 +331,8 @@ impl Default for Voz {
 
 /// Lo que se recuerda entre cuadros para que la onda se mueva con suavidad.
 pub struct Voz {
-    /// Altura de cada punto de los hilos, del más viejo al más nuevo.
-    picos: [f32; PUNTOS],
-    escribir: usize,
+    /// Las bandas que dibujan los hilos.
+    pub estela: Estela,
     pub cuadro: u32,
     pub fuerza: f32,
     pub graves: f32,
@@ -277,10 +346,6 @@ pub struct Voz {
 }
 
 impl Voz {
-    pub fn pico(&self, punto: usize) -> f32 {
-        self.picos[(self.escribir + punto) % PUNTOS]
-    }
-
     /// Un cuadro. Sin voz (`nueva` es `None`) lo último queda quieto y solo se
     /// va apagando.
     pub fn avanzar(&mut self, nueva: Option<Medida>, reaccion: Reaccion, dt: f32, duracion: f32) {
@@ -292,8 +357,7 @@ impl Voz {
         let (sube, baja) = reaccion.pasos();
         let seguir = |antes: f32, meta: f32| antes + (meta - antes) * if meta > antes { sube } else { baja };
         let meta = acota((db(m.nivel) + 48.0) / 40.0);
-        self.picos[self.escribir] = acota((db(m.pico) + 42.0) / 40.0);
-        self.escribir = (self.escribir + 1) % PUNTOS;
+        self.estela.empujar(m.tres, m.ritmos, reaccion);
         self.fuerza = seguir(self.fuerza, meta);
         self.graves = seguir(self.graves, m.graves * meta);
         self.agudos = seguir(self.agudos, m.agudos * meta);
@@ -328,6 +392,67 @@ mod pruebas {
         assert!(corte(mayor) <= 1000.0 && 1000.0 < corte(mayor + 1), "banda {mayor}");
         assert!((db(m.pico) + 6.0).abs() < 0.1 && (db(m.nivel) + 9.0).abs() < 0.1, "{m:?}");
         assert!(m.cambio.abs() < 1.0);
+    }
+
+    /// Lo más que se aparta la cuerda de la banda `k` entre `de` y `hasta`.
+    fn mayor(estela: &Estela, k: usize, de: f32, hasta: f32) -> f32 {
+        (0..200).map(|i| estela.cuerda(k, de + (hasta - de) * i as f32 / 199.0).abs()).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn lo_nuevo_entra_por_el_origen_y_viaja() {
+        let mut estela = Estela::default();
+        for _ in 0..6 {
+            estela.empujar([1.0, 0.0, 0.0], [10.0; 3], Reaccion::Viva);
+        }
+        // Recién dicho: solo junto al origen y solo en su banda.
+        assert!(mayor(&estela, 0, 0.0, 0.1) > 0.7);
+        assert!(mayor(&estela, 0, 0.5, 1.0) == 0.0 && mayor(&estela, 2, 0.0, 1.0) == 0.0);
+        for _ in 0..18 {
+            estela.empujar([0.0; 3], [10.0; 3], Reaccion::Viva);
+        }
+        // Después va por el medio y en el origen casi no queda.
+        assert!(mayor(&estela, 0, 0.45, 0.65) > 0.5 && mayor(&estela, 0, 0.0, 0.1) < 0.05);
+        // Sube según la reacción: la viva llega antes que la suave.
+        let (mut viva, mut suave) = (Estela::default(), Estela::default());
+        viva.empujar([1.0; 3], [10.0; 3], Reaccion::Viva);
+        suave.empujar([1.0; 3], [10.0; 3], Reaccion::Suave);
+        assert!(viva.punto(PUNTOS - 1)[1] > 3.0 * suave.punto(PUNTOS - 1)[1]);
+    }
+
+    #[test]
+    fn un_tono_mas_agudo_junta_las_ondas() {
+        let cruces = |ritmo: f32| {
+            let mut estela = Estela::default();
+            for _ in 0..PUNTOS {
+                estela.empujar([1.0; 3], [ritmo; 3], Reaccion::Viva);
+            }
+            let lados: Vec<f32> = (0..2000).map(|i| estela.cuerda(1, i as f32 / 1999.0)).collect();
+            lados.windows(2).filter(|p| p[0] * p[1] < 0.0).count()
+        };
+        let (grave, agudo) = (cruces(2.0), cruces(30.0));
+        // La línea guarda algo más de un segundo: dos cruces por vaivén.
+        assert!((3..=6).contains(&grave) && agudo >= 60, "{grave} {agudo}");
+    }
+
+    #[test]
+    fn sin_sonido_la_cuerda_es_una_raya() {
+        let mut estela = Estela::default();
+        for _ in 0..PUNTOS {
+            estela.empujar([0.0; 3], [12.0; 3], Reaccion::Viva);
+        }
+        assert!((0..3).all(|k| mayor(&estela, k, 0.0, 1.0) == 0.0));
+    }
+
+    #[test]
+    fn los_graves_y_los_agudos_de_la_voz_se_distinguen() {
+        for (hz, fuerte, flojo) in [(100.0, 0, 2), (8_000.0, 2, 0)] {
+            let mut v = Voz::default();
+            v.avanzar(Some(analizar(&tono(hz, 0.3), 48_000)), Reaccion::Viva, 0.033, 1.4);
+            let ahora = v.estela.punto(PUNTOS - 1);
+            assert!(ahora[fuerte] > 0.5 && ahora[flojo] < 0.15, "{hz}: {ahora:?}");
+            assert!(v.medida.ritmos[fuerte] > 1.0, "{hz}: {:?}", v.medida.ritmos);
+        }
     }
 
     #[test]
@@ -410,13 +535,13 @@ mod pruebas {
     fn sin_voz_la_onda_queda_quieta_y_termina() {
         let mut v = Voz::default();
         v.avanzar(Some(analizar(&tono(200.0, 0.8), 48_000)), Reaccion::Viva, 0.033, 1.4);
-        let alto = v.pico(PUNTOS - 1);
+        let alto = v.estela.punto(PUNTOS - 1)[0];
         assert!(alto > 0.5 && v.se_mueve());
         // La limpieza y, después, la vuelta de la línea.
         for _ in 0..70 {
             v.avanzar(None, Reaccion::Viva, 0.033, 1.4);
         }
-        assert_eq!(v.pico(PUNTOS - 1), alto);
+        assert_eq!(v.estela.punto(PUNTOS - 1)[0], alto);
         assert!(!v.se_mueve());
     }
 }

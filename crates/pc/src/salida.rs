@@ -1,4 +1,4 @@
-//! A dónde va el sonido: a una salida de Windows o a ninguna parte pero al
+//! A dónde va el sonido: a una salida del sistema o a ninguna parte pero al
 //! mismo compás.
 
 use std::error::Error;
@@ -10,23 +10,21 @@ use audio::{FRECUENCIA, MUESTRAS};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 
+pub use crate::plataforma::CABLE;
+use crate::plataforma::{anfitrion, formato, nombre, se_oye};
 use crate::{Mezcla, Reproductor, TRAMA, Testigo, a_compas, prioridad};
 
 #[derive(Debug, PartialEq)]
 pub enum Destino {
     /// Para medir sin sonido.
     Muda,
-    /// La salida por defecto de Windows.
+    /// La salida por defecto del sistema.
     Altavoz,
     /// La primera cuyo nombre contenga este texto.
     Nombrada(String),
 }
 
-/// La entrada del cable virtual (VB-CABLE): lo que llega sale por «CABLE
-/// Output», que las demás aplicaciones usan como micrófono.
-pub const CABLE: &str = "CABLE Input";
-
-/// Sin `--salida`: el cable si está instalado; si no, la salida de Windows.
+/// Sin `--salida`: el cable si lo hay; si no, la salida del sistema.
 pub fn por_defecto(nombres: &[String]) -> Destino {
     let cable = CABLE.to_lowercase();
     if nombres.iter().any(|n| n.to_lowercase().contains(&cable)) {
@@ -36,23 +34,31 @@ pub fn por_defecto(nombres: &[String]) -> Destino {
     }
 }
 
-fn nombre(d: &cpal::Device) -> String {
-    d.description().map(|x| x.name().to_string()).unwrap_or_default()
+/// Si es una de las entradas del cable: lo que suene ahí entra al micrófono
+/// virtual.
+pub fn es_el_cable(nombre: &str) -> bool {
+    nombre.to_lowercase().starts_with("cable in")
 }
 
-/// Los nombres de las salidas de sonido de Windows.
+/// Si el sonido del sistema está saliendo ahora por el cable.
+pub fn suena_por_el_cable() -> bool {
+    let por_defecto = anfitrion().ok().and_then(|h| h.default_output_device());
+    por_defecto.is_some_and(|d| es_el_cable(&nombre(&d)))
+}
+
+/// Los nombres de las salidas de sonido.
 pub fn salidas() -> Result<Vec<String>, Box<dyn Error>> {
-    Ok(cpal::default_host().output_devices()?.map(|d| nombre(&d)).collect())
+    Ok(anfitrion()?.output_devices()?.map(|d| nombre(&d)).collect())
 }
 
 fn dispositivo(destino: &Destino) -> Result<cpal::Device, Box<dyn Error>> {
-    let host = cpal::default_host();
+    let host = anfitrion()?;
     let hallado = match destino {
         Destino::Nombrada(texto) => {
             let texto = texto.to_lowercase();
             host.output_devices()?.find(|d| nombre(d).to_lowercase().contains(&texto))
         }
-        _ => host.default_output_device(),
+        _ => host.default_output_device().filter(se_oye),
     };
     Ok(hallado.ok_or("no se encontró la salida de sonido")?)
 }
@@ -75,10 +81,11 @@ pub fn abrir(mezcla: &Arc<Mezcla>, destino: Destino, testigo: Option<Testigo>) -
         return Ok(Salida::Muda);
     }
     let dispositivo = dispositivo(&destino)?;
-    let config = dispositivo.default_output_config()?;    let reproductor = Reproductor::nuevo(mezcla.clone(), config.sample_rate(), testigo)?;
-    let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => emitir_en::<f32>(&dispositivo, config.into(), reproductor)?,
-        cpal::SampleFormat::I16 => emitir_en::<i16>(&dispositivo, config.into(), reproductor)?,
+    let (config, formato) = formato(&dispositivo)?;
+    let reproductor = Reproductor::nuevo(mezcla.clone(), config.sample_rate, testigo)?;
+    let stream = match formato {
+        cpal::SampleFormat::F32 => emitir_en::<f32>(&dispositivo, config, reproductor)?,
+        cpal::SampleFormat::I16 => emitir_en::<i16>(&dispositivo, config, reproductor)?,
         otro => return Err(format!("formato de salida no previsto: {otro}").into()),
     };
     stream.play()?;
@@ -129,6 +136,15 @@ mod pruebas {
     use super::{Destino, mata_la_salida, por_defecto};
     use cpal::ErrorKind;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn con_el_microfono_puesto_la_voz_va_a_su_salida() {
+        let nombres = ["alsa_output.pci-0000.analog-stereo".to_string(), "rustwaves_interno".to_string()];
+        assert_eq!(por_defecto(&nombres), Destino::Nombrada("rustwaves_interno".to_string()));
+        assert_eq!(por_defecto(&nombres[..1]), Destino::Altavoz);
+    }
+
+    #[cfg(windows)]
     #[test]
     fn con_vb_cable_instalado_la_voz_va_al_cable() {
         let nombres = [
@@ -138,6 +154,16 @@ mod pruebas {
         ];
         assert_eq!(por_defecto(&nombres), Destino::Nombrada("CABLE Input".to_string()));
         assert_eq!(por_defecto(&nombres[..1]), Destino::Altavoz);
+    }
+
+    #[test]
+    fn cualquiera_de_las_entradas_del_cable_cuenta_como_cable() {
+        for n in ["CABLE Input (VB-Audio Virtual Cable)", "CABLE In 16ch (VB-Audio Virtual Cable)", "cable input"] {
+            assert!(super::es_el_cable(n), "{n}");
+        }
+        for n in ["Speakers (Realtek(R) Audio)", "Cableado (USB Audio)", ""] {
+            assert!(!super::es_el_cable(n), "{n}");
+        }
     }
 
     #[test]

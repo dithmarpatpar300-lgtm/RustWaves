@@ -7,7 +7,7 @@ use std::f32::consts::TAU;
 use audio::{FRECUENCIA, MUESTRAS};
 use enlace::voz::Acople;
 
-use crate::filtros::Paso;
+use audio::filtro::Filtro;
 
 /// Lo que se mira cada vez: 21 ms, con bandas de 47 Hz.
 const N: usize = 1024;
@@ -25,7 +25,7 @@ const HASTA_LA_VOZ: f32 = 4_000.0;
 
 #[derive(Clone, Copy)]
 struct Muesca {
-    filtro: Paso,
+    filtro: Filtro,
     banda: usize,
     /// Tramas seguidas sin oír su tono.
     sola: u32,
@@ -117,9 +117,10 @@ impl AntiAcople {
             return false;
         }
         let (mut suma, mut cuantas) = (0.0, 0);
-        for j in k.saturating_sub(20)..(k + 21).min(N / 2) {
+        let desde = k.saturating_sub(20);
+        for (j, &otra) in self.potencia.iter().enumerate().take((k + 21).min(N / 2)).skip(desde) {
             if j.abs_diff(k) > 3 {
-                suma += self.potencia[j];
+                suma += otra;
                 cuantas += 1;
             }
         }
@@ -165,7 +166,7 @@ impl AntiAcople {
         // La frecuencia exacta está entre bandas: se afina con las de al lado.
         let [a, b, c] = [k - 1, k, k + 1].map(|k| self.potencia[k].max(1e-12).ln());
         let resto = (0.5 * (a - c) / (a - 2.0 * b + c)).clamp(-0.5, 0.5);
-        let nueva = Muesca { filtro: Paso::muesca((k as f32 + resto) * BANDA), banda: k, sola: 0 };
+        let nueva = Muesca { filtro: Filtro::muesca((k as f32 + resto) * BANDA), banda: k, sola: 0 };
         // Un hueco libre o, si no queda, la que más tiempo lleva callada.
         let i = (0..MUESCAS)
             .max_by_key(|&i| self.muescas[i].map_or(u32::MAX, |m| m.sola))

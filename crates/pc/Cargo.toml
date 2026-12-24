@@ -7,26 +7,47 @@ publish.workspace = true
 [dependencies]
 audio = { path = "../audio" }
 enlace = { path = "../enlace" }
-paquete = { path = "../paquete" }
 audio_thread_priority = { version = "0.35", default-features = false }
 cpal = { version = "0.18", features = ["realtime"] }
 qrcode = { version = "0.15", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+eframe = { version = "=0.38.1", default-features = false, features = ["glow", "default_fonts"] }
+
+# Solo en Windows: `paquete` es del instalador y no se compila en Linux.
+[target.'cfg(windows)'.dependencies]
+paquete = { path = "../paquete" }
+# La pide la macro `implement` de `windows`; ya se compilaba como parte de ella.
+windows-core = "0.62"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
     "Win32_Security",
     "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Console",
+    "Win32_System_DataExchange",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_Variant",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-eframe = { version = "=0.38.1", default-features = false, features = ["glow", "default_fonts"] }
+
+# Solo en Linux: sonar por PulseAudio o PipeWire, abrir la ventana en X11 y
+# preguntar la hora al sistema.
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { version = "0.18", features = ["pulseaudio"] }
+eframe = { version = "=0.38.1", default-features = false, features = ["x11"] }
+libc = "0.2"
 
 [dev-dependencies]
 bytes = "1"

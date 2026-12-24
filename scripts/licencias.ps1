@@ -7,7 +7,7 @@ $raiz = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $raiz
 
 $paquetes = @{}
-foreach ($destino in 'x86_64-pc-windows-msvc', 'aarch64-linux-android') {
+foreach ($destino in 'x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu', 'aarch64-linux-android') {
     $m = cargo metadata --format-version 1 --locked --offline --filter-platform $destino | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'cargo metadata fallo' }
     $usados = @{}

@@ -55,10 +55,7 @@ pub struct Fecha {
 
 impl Fecha {
     pub fn ahora() -> Fecha {
-        // SAFETY: no recibe nada y devuelve una estructura por valor.
-        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-        let corto = |n: u16| u8::try_from(n).unwrap_or_default();
-        Fecha { anio: t.wYear, mes: corto(t.wMonth), dia: corto(t.wDay), hora: corto(t.wHour), minuto: corto(t.wMinute) }
+        crate::plataforma::ahora()
     }
 
     /// Días desde una fecha fija, para saber si fue hoy o ayer.

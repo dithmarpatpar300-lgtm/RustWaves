@@ -10,9 +10,9 @@ use enlace::estado::Clase;
 use super::ajustes::Ajustes;
 use super::piezas::{self, BAJA, BUENA, Icono, MEDIA, NADA, Opcion, SUAVE, TEXTO, Tono, VOZ, letra, negrita, raya, texto};
 use super::textos::{Idioma, Textos};
-use super::{Momento, Sitio, Ventana, sistema};
-use crate::CABLE_SALIDA;
+use super::{Momento, Sitio, Ventana};
 use crate::motor::{Conexion, Orden, Vista};
+use crate::{CABLE_SALIDA, plataforma};
 
 /// El comienzo de la huella basta para reconocer un celular.
 pub(super) fn huella_corta(v: &Vista) -> Option<String> {
@@ -28,13 +28,19 @@ pub(super) fn nombre<'a>(v: &'a Vista, t: &Textos) -> &'a str {
 }
 
 impl Ventana {
-    pub(super) fn lado(&mut self, ui: &mut Ui, rect: Rect, t: &Textos, v: &Vista, momento: Momento) {
+    /// El celular y cómo llega su señal, en una tarjeta de `alto` en lo alto de
+    /// `rect`. Devuelve la tarjeta.
+    pub(super) fn tarjeta_celular(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        alto: f32,
+        t: &Textos,
+        v: &Vista,
+        momento: Momento,
+    ) -> Rect {
         let x = rect.min.x + 12.0..=rect.max.x - 12.0;
         let (izq, der) = (*x.start(), *x.end());
-
-        // El celular, cómo llega su señal y con qué micrófono escucha.
-        let usado = v.usado.as_ref().filter(|_| v.conexion == Conexion::Conectado);
-        let alto = if usado.is_some() { 126.0 } else { 96.0 };
         let caja = Rect::from_min_size(rect.min, vec2(rect.width(), alto));
         piezas::tarjeta(ui, caja);
         let y = caja.min.y + 26.0;
@@ -73,6 +79,17 @@ impl Ventana {
         if piezas::enlace(ui, "celulares", pos2(der, y), Align2::RIGHT_CENTER, t.celulares) {
             self.ir(Sitio::Celulares);
         }
+        caja
+    }
+
+    pub(super) fn lado(&mut self, ui: &mut Ui, rect: Rect, t: &Textos, v: &Vista, momento: Momento) {
+        let x = rect.min.x + 12.0..=rect.max.x - 12.0;
+        let (izq, der) = (*x.start(), *x.end());
+
+        // El celular, cómo llega su señal y con qué micrófono escucha.
+        let usado = v.usado.as_ref().filter(|_| v.conexion == Conexion::Conectado);
+        let alto = if usado.is_some() { 126.0 } else { 96.0 };
+        let caja = self.tarjeta_celular(ui, rect, alto, t, v, momento);
 
         // El micrófono se elige en el celular: aquí solo se lee.
         if let Some((clase, respaldo, bluetooth)) = usado {
@@ -107,8 +124,11 @@ impl Ventana {
             texto(ui, pos2(izq, y), Align2::LEFT_CENTER, CABLE_SALIDA, negrita(17.0), TEXTO);
             let copiado = self.copiado.is_some_and(|c| c.elapsed() < Duration::from_millis(1500));
             let que = if copiado { t.copiado } else { t.copiar };
-            if piezas::enlace(ui, "copiar", pos2(der, y), Align2::RIGHT_CENTER, que) {
-                ui.ctx().copy_text(CABLE_SALIDA.into());
+            // «Copiado» solo si de verdad llegó al portapapeles.
+            if plataforma::COPIA
+                && piezas::enlace(ui, "copiar", pos2(der, y), Align2::RIGHT_CENTER, que)
+                && plataforma::copiar(CABLE_SALIDA)
+            {
                 self.copiado = Some(Instant::now());
                 // Para que la palabra vuelva sola.
                 ui.ctx().request_repaint_after(Duration::from_millis(1600));
@@ -117,8 +137,42 @@ impl Ventana {
             texto(ui, pos2(izq, y), Align2::LEFT_CENTER, t.sin_cable, negrita(17.0), MEDIA);
         }
 
-        // Ajustes.
-        let caja = Rect::from_min_size(pos2(rect.min.x, caja.max.y + 8.0), vec2(rect.width(), 132.0));
+        // Con el aviso del cable no caben los ajustes: quedan en la tuerca.
+        if v.por_cable {
+            self.aviso_cable(ui, rect, caja.max.y + 8.0, t);
+        } else {
+            self.ajustes_a_mano(ui, rect, caja.max.y + 8.0, t);
+        }
+
+        let zona = Rect::from_min_max(pos2(rect.min.x, rect.max.y - 36.0), rect.max);
+        if piezas::boton(ui, "otro", zona, t.otro, Tono::Normal) {
+            self.fuente.ordenar(Orden::Invitar);
+        }
+    }
+
+    /// Que Windows suena por el cable, y cómo arreglarlo. En `arriba`, a lo
+    /// ancho de `rect`. Devuelve la tarjeta.
+    pub(super) fn aviso_cable(&mut self, ui: &mut Ui, rect: Rect, arriba: f32, t: &Textos) -> Rect {
+        let (titulo, explica, boton) = t.por_cable;
+        let ancho = rect.width() - 24.0;
+        let galera = ui.painter().layout(explica.into(), letra(12.0), MEDIA, ancho);
+        let caja = Rect::from_min_size(pos2(rect.min.x, arriba), vec2(rect.width(), galera.size().y + 76.0));
+        piezas::tarjeta(ui, caja);
+        let izq = caja.min.x + 12.0;
+        texto(ui, pos2(izq, caja.min.y + 17.0), Align2::LEFT_CENTER, titulo, negrita(12.5), MEDIA);
+        ui.painter().galley(pos2(izq, caja.min.y + 30.0), galera, MEDIA);
+        let zona = Rect::from_min_size(pos2(izq, caja.max.y - 40.0), vec2(ancho, 30.0));
+        if piezas::boton(ui, "sonido", zona, boton, Tono::Normal) {
+            super::guia::abrir_web("ms-settings:sound");
+        }
+        caja
+    }
+
+    /// Iniciar con Windows, la luz y el idioma.
+    fn ajustes_a_mano(&mut self, ui: &mut Ui, rect: Rect, arriba: f32, t: &Textos) {
+        let x = rect.min.x + 12.0..=rect.max.x - 12.0;
+        let (izq, der) = (*x.start(), *x.end());
+        let caja = Rect::from_min_size(pos2(rect.min.x, arriba), vec2(rect.width(), 132.0));
         piezas::tarjeta(ui, caja);
         let fila = |i: usize| Rect::from_min_size(pos2(izq, caja.min.y + 44.0 * i as f32), vec2(der - izq, 44.0));
         for (i, nombre) in [t.inicio, t.luz, t.idioma].into_iter().enumerate() {
@@ -129,9 +183,9 @@ impl Ventana {
             texto(ui, f.left_center(), Align2::LEFT_CENTER, nombre, letra(13.5), TEXTO);
         }
         if piezas::interruptor(ui, "inicio", fila(0), self.inicio) {
-            sistema::iniciar_con_windows(!self.inicio);
+            plataforma::iniciar_con_la_sesion(!self.inicio);
             // Se vuelve a leer: se enseña lo que quedó, no lo que se pidió.
-            self.inicio = sistema::inicia_con_windows();
+            self.inicio = plataforma::inicia_con_la_sesion();
         }
         if piezas::interruptor(ui, "luz", fila(1), self.ajustes.luz) {
             self.guardar(Ajustes { luz: !self.ajustes.luz, ..self.ajustes });
@@ -142,11 +196,6 @@ impl Ventana {
         if let Some(n) = piezas::selector(ui, "idioma", zona, &opciones, Some(elegida), true) {
             let idioma = if n == 0 { Idioma::Es } else { Idioma::En };
             self.guardar(Ajustes { idioma, ..self.ajustes });
-        }
-
-        let zona = Rect::from_min_max(pos2(rect.min.x, rect.max.y - 36.0), rect.max);
-        if piezas::boton(ui, "otro", zona, t.otro, Tono::Normal) {
-            self.fuente.ordenar(Orden::Invitar);
         }
     }
 }

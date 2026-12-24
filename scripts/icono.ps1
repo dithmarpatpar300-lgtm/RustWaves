@@ -120,4 +120,12 @@ foreach ($y in 0..63) {
 }
 $mapa.Dispose()
 [System.IO.File]::WriteAllBytes((Join-Path $pc 'icono.rgba'), $rgba)
+
+# --- Los del paquete de Linux. ---
+$linux = Join-Path $PSScriptRoot 'paquete\linux'
+foreach ($lado in 64, 256) {
+    $mapa = New-Dibujo $lado
+    $mapa.Save((Join-Path $linux "rustwaves-$lado.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+    $mapa.Dispose()
+}
 Get-Item (Join-Path $pc 'icono.res'), (Join-Path $pc 'icono.rgba') | ForEach-Object { '{0}  {1} bytes' -f $_.Name, $_.Length }

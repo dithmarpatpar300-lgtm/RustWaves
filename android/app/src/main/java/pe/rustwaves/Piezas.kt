@@ -2,11 +2,14 @@ package pe.rustwaves
 
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.view.MotionEvent
 import android.view.View
 import android.widget.TextView
@@ -20,6 +23,18 @@ const val CLARO = 0xFFE6E6E6.toInt()
 
 /** Algo que conviene mirar, sin ser un fallo. */
 const val OJO = 0xFFFFB347.toInt()
+
+/** Los enlaces y lo que se ofrece volver a tocar. */
+const val NARANJA_CLARO = 0xFFFF8A4D.toInt()
+
+/** Abre una dirección en el navegador. */
+fun Context.abrirWeb(direccion: String) {
+    try {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(direccion)))
+    } catch (_: ActivityNotFoundException) {
+        // Sin navegador no hay a dónde ir.
+    }
+}
 
 fun Context.dp(n: Float) = n * resources.displayMetrics.density
 

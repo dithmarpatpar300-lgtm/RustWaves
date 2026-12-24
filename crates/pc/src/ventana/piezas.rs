@@ -97,6 +97,8 @@ pub enum Tono {
     Normal,
     /// Lo que se espera que se toque.
     Principal,
+    /// Lo mismo, en blanco: el naranja queda para la voz.
+    Claro,
 }
 
 pub fn boton(ui: &Ui, id: &str, rect: Rect, que: &str, tono: Tono) -> bool {
@@ -104,6 +106,7 @@ pub fn boton(ui: &Ui, id: &str, rect: Rect, que: &str, tono: Tono) -> bool {
     let (fondo, color) = match tono {
         Tono::Normal => (velo(if encima { 0.09 } else { 0.045 }), TEXTO),
         Tono::Principal => (if encima { ENLACE } else { VOZ }, Color32::BLACK),
+        Tono::Claro => (if encima { TEXTO } else { CLARO }, Color32::BLACK),
     };
     let borde = Stroke::new(1.0, if matches!(tono, Tono::Normal) { FILO } else { velo(0.09) });
     ui.painter().rect(rect, CornerRadius::same(6), fondo, borde, StrokeKind::Inside);
@@ -213,10 +216,15 @@ pub fn selector_desde(
         let tam = if rect.height() < 34.0 { 12.0 } else { 13.5 };
         let fuente = if esta { negrita(tam) } else { letra(tam) };
         let galera = pintor.layout_no_wrap(o.texto.to_string(), fuente, color);
-        let hueco = if o.icono.is_some() { 22.0 } else { 0.0 };
+        // El punto ocupa menos que un dibujo.
+        let (hueco, medio) = match o.icono {
+            Some(Icono::Punto(_)) => (12.0, 3.0),
+            Some(_) => (22.0, 8.0),
+            None => (0.0, 0.0),
+        };
         let mut x = celda.center().x - (galera.size().x + hueco) / 2.0;
         if let Some(que) = o.icono {
-            icono(ui, que, pos2(x + 8.0, celda.center().y), 16.0, color);
+            icono(ui, que, pos2(x + medio, celda.center().y), 16.0, color);
             x += hueco;
         }
         pintor.galley(pos2(x, celda.center().y - galera.size().y / 2.0), galera, color);
@@ -243,8 +251,11 @@ pub enum Icono {
     Ayuda,
     Altavoz,
     Tuerca,
+    Enchufe,
     /// Ida y vuelta: lo que se comparte con el otro equipo.
     Compartido,
+    /// El punto de «encendido» de una pestaña, del color que se diga.
+    Punto(Color32),
 }
 
 /// El signo «Hilos» en su versión pequeña: dos hilos cruzados.
@@ -350,11 +361,20 @@ pub fn icono(ui: &Ui, que: Icono, centro: Pos2, lado: f32, color: Color32) {
             });
             pintor.add(PathShape::closed_line(dientes.collect(), trazo));
         }
+        Icono::Enchufe => {
+            linea(&[(9.0, 3.0), (9.0, 8.0)]);
+            linea(&[(15.0, 3.0), (15.0, 8.0)]);
+            linea(&[(7.0, 8.0), (17.0, 8.0), (17.0, 12.0), (15.5, 15.5), (12.0, 17.0), (8.5, 15.5), (7.0, 12.0), (7.0, 8.0)]);
+            linea(&[(12.0, 17.0), (12.0, 21.0)]);
+        }
         Icono::Compartido => {
             linea(&[(7.0, 4.0), (3.0, 8.0), (7.0, 12.0)]);
             linea(&[(3.0, 8.0), (17.0, 8.0)]);
             linea(&[(17.0, 12.0), (21.0, 16.0), (17.0, 20.0)]);
             linea(&[(21.0, 16.0), (7.0, 16.0)]);
+        }
+        Icono::Punto(propio) => {
+            pintor.circle_filled(centro, 3.0, propio);
         }
     }
 }

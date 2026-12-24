@@ -1,13 +1,15 @@
 //! La ventana con datos de mentira, para revisar el dibujo sin celular ni red:
 //! `cargo run -p pc --example muestra -- [ESTADO] [voz|senal] [es|en] [cruda]`
 //!
-//! Las ventanas del instalador, con `i-elegir`, `i-bajando`, `i-cable`,
-//! `i-listo`, `i-falta` e `i-quitar`: no instalan ni quitan nada.
+//! Las ventanas del instalador (solo en Windows), con `i-elegir`, `i-bajando`,
+//! `i-cable`, `i-listo`, `i-falta` e `i-quitar`: no instalan ni quitan nada.
 //!
 //! Siempre empieza hablando y a los 2 s pasa al estado pedido, así se ve
-//! también el apagado de la onda. Los estados `celulares`, `preguntar`,
+//! también el apagado de la onda. `emparejar` y `emparejarsinred` son la
+//! primera vez; `ayuda`, `ayudapar` y `ayudados`, «Cómo configurarlo» (con
+//! `cable` se abre sola). Los estados `celulares`, `preguntar`,
 //! `noguardo` y `ninguno` abren la lista de celulares; `sonido`, `filtros`,
-//! `efectos`, `enlace` y `aspecto`, los ajustes; `ayuda`, la de «?». Con
+//! `efectos`, `enlace` y `aspecto`, los ajustes. Con
 //! `cruda`, el celular captura «Sin tratar». `cablemic`, `bluetooth` y
 //! `respaldo` cambian el micrófono que dice usar.
 
@@ -16,13 +18,16 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use enlace::estado::{Clase, Mic, Modo};
+use audio::bandas::Bandas;
+use enlace::estado::{App, Clase, Mic, Modo};
 use enlace::identidad::Identidad;
 use enlace::voz::{CAPTURA, Captura, Voz};
 use pc::fichas::{self, Fecha, Ficha};
 use pc::motor::{Conexion, FalloCodigo, Orden, VIGENCIA_QR, Vista};
-use pc::ventana::{Fuente, Idioma, Pestana, Ventana, como_abrir};
-use pc::{Mezcla, cerrojo, instalar};
+use pc::ventana::{Fuente, Pestana, Ventana, como_abrir};
+use pc::{Mezcla, cerrojo};
+#[cfg(windows)]
+use pc::{instalar, ventana::Idioma};
 
 struct Mentira {
     vista: Arc<Mutex<Vista>>,
@@ -41,6 +46,13 @@ impl Fuente for Mentira {
     fn ordenar(&self, orden: Orden) {
         match orden {
             Orden::Modo(modo) => self.mezcla.fijar_modo(modo),
+            Orden::Parlante(si) => {
+                self.mezcla.fijar_parlante(si);
+                cerrojo(&self.vista).parlante = si;
+            }
+            Orden::SoloCelular(solo) => self.mezcla.fijar_solo_celular(solo),
+            Orden::PorApp(si) => self.mezcla.fijar_por_app(si),
+            Orden::ElegirApp(id, si) => self.mezcla.elegir_app(id, si),
             Orden::Entendido => {
                 let mut v = cerrojo(&self.vista);
                 (v.invitacion, v.recien) = (None, false);
@@ -103,6 +115,23 @@ fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
         "noolvido" => v.no_se_olvido = true,
         "sinescucha" => (v.sin_escucha, v.conexion) = (true, Conexion::Esperando),
         "ninguno" => (v.conocidos, v.huella, v.conexion) = (Vec::new(), None, Conexion::Esperando),
+        // El parlante: sonando, o pedido sin que el celular lo confirme.
+        "suena" => (v.parlante, v.oido) = (true, true),
+        "abre" => (v.parlante, v.mic) = (true, Mic::Apagado),
+        // «Por app»: con una elegida, sin elegir y sin nada sonando.
+        "porapp" | "porappsin" | "porappnada" => {
+            (v.parlante, v.oido) = (true, true);
+            let app = |id, nombre: &str, nivel| (App { id, elegida: false, nombre: nombre.into() }, nivel);
+            let apps = vec![app(1, "foobar2000", 0.4), app(2, "Google Chrome", 0.15), app(3, "Discord", 0.0)];
+            let programas = [r"C:\Windows\explorer.exe", r"C:\Program Files\Google\Chrome\Application\chrome.exe"];
+            mezcla.publicar_rutas((1..).zip(programas.map(String::from)).collect());
+            mezcla.publicar_apps(if estado == "porappnada" { Vec::new() } else { apps }, Vec::new());
+            mezcla.elegir(true, if estado == "porapp" { &[2] } else { &[] });
+        }
+        // La primera vez, y «Cómo configurarlo» en sus otras dos caras.
+        "emparejarsinred" => (v.invitacion, v.sin_red) = (Some(invitacion()), true),
+        "ayudapar" => (v.parlante, v.oido, v.mic) = (true, true, Mic::Apagado),
+        "ayudados" => (v.parlante, v.oido) = (true, true),
         _ => {}
     }
 }
@@ -110,6 +139,7 @@ fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
 /// Algo parecido a una voz: un tono con armónicos que sube y baja.
 fn sonar(mezcla: &Mezcla) {
     let mut n = 0u64;
+    let mut bandas = Bandas::default();
     loop {
         let trozo: [f32; 480] = std::array::from_fn(|i| {
             let s = (n + i as u64) as f32 / 48_000.0;
@@ -117,14 +147,19 @@ fn sonar(mezcla: &Mezcla) {
             fuerza * ((140.0 * TAU * s).sin() + 0.5 * (420.0 * TAU * s).sin() + 0.2 * (2600.0 * TAU * s).sin())
         });
         n += 480;
+        // Las ondas del parlante, medidas de este mismo sonido; la app 2 es la elegida.
+        let medida = bandas.medir(trozo);
+        mezcla.anotar_ondas(medida, bandas.ritmos(), &[(2, medida)]);
         cerrojo(&mezcla.muestras).anotar(&trozo, audio::FRECUENCIA);
         thread::sleep(Duration::from_millis(10));
     }
 }
 
 /// Una pantalla del instalador quieta, para mirarla.
+#[cfg(windows)]
 struct Foto(instalar::Estado);
 
+#[cfg(windows)]
 impl instalar::Obra for Foto {
     fn hay_cable(&self) -> bool {
         false
@@ -135,6 +170,7 @@ impl instalar::Obra for Foto {
     fn ordenar(&self, _: instalar::Orden) {}
 }
 
+#[cfg(windows)]
 fn instalador(cual: &str, idioma: &str) -> Result<(), eframe::Error> {
     use instalar::{Cable, Estado, Hecho, Motivo, Paso};
     let hecho = |cable| Estado::Hecho(Hecho { cable, cortafuegos: true });
@@ -159,8 +195,13 @@ fn instalador(cual: &str, idioma: &str) -> Result<(), eframe::Error> {
 fn main() -> Result<(), eframe::Error> {
     let mut args = std::env::args().skip(1);
     let estado = args.next().unwrap_or_else(|| "hablando".into());
-    let pestana = if args.next().as_deref() == Some("senal") { Pestana::Senal } else { Pestana::Voz };
+    let pestana = match args.next().as_deref() {
+        Some("senal") => Pestana::Senal,
+        Some("parlante") => Pestana::Parlante,
+        _ => Pestana::Voz,
+    };
     let idioma = args.next().unwrap_or_else(|| "es".into());
+    #[cfg(windows)]
     if let Some(cual) = estado.strip_prefix("i-") {
         return instalador(cual, &idioma);
     }
@@ -216,7 +257,7 @@ fn main() -> Result<(), eframe::Error> {
                 ctx.request_repaint();
             });
             let mut ventana = Ventana::nueva(cc, fuente, carpeta, pestana);
-            if estado_inicial == "ayuda" {
+            if estado_inicial.starts_with("ayuda") {
                 ventana = ventana.en_ayuda();
             }
             Ok(Box::new(match (pest, lista) {

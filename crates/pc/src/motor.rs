@@ -16,10 +16,16 @@ use enlace::sesion::{Corte, Servidor};
 use enlace::voz::{Campos, Voz};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio::time::MissedTickBehavior;
 
+use crate::captura;
 use crate::fichas::{self, Fecha, Fichas};
+use crate::plataforma::Microfono;
+use crate::porapp::{PorApp, Sesiones, Turno};
 use crate::recepcion::{Aviso, atender};
 use crate::red::{PUERTO, direccion_local, direcciones_privadas};
+use crate::salida::suena_por_el_cable;
+use crate::silencio::{self, Salidas, Silencio};
 use crate::{CABLE, Destino, Estado, Mezcla, Salida, abrir, cerrojo, clave, por_defecto, prioridad, salidas};
 
 /// Lo que dura una prueba de micrófono.
@@ -28,6 +34,19 @@ pub const PRUEBA: Duration = Duration::from_secs(8);
 pub const VIGENCIA_QR: Duration = Duration::from_secs(120);
 /// Para que la despedida salga antes de cerrar.
 const DESPEDIDA: Duration = Duration::from_millis(150);
+/// Cada cuánto se mira si la PC debe quedar en silencio.
+const VIGIA: Duration = Duration::from_millis(250);
+/// Cada cuánto se leen los medidores de las apps mientras la ventana los mira.
+const MEDIDOR: Duration = Duration::from_millis(33);
+/// Cuántas vueltas del reloj pasan entre dos revisiones del micrófono propio.
+const REVISION: u32 = 2;
+
+/// Si tras revisar el micrófono propio hay que abrir la salida otra vez.
+/// `puesto` es si está y si se acaba de poner; `cable`, si la voz va a él, y
+/// `elegida`, si la salida la eligió la persona.
+fn toca_reabrir(puesto: Option<(bool, bool)>, cable: bool, elegida: bool) -> bool {
+    puesto.is_some_and(|(esta, recien)| recien || !elegida && esta != cable)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Conexion {
@@ -68,12 +87,20 @@ pub struct Vista {
     pub conocidos: Vec<Huella>,
     /// La voz va al cable virtual.
     pub cable: bool,
+    /// Windows saca su sonido por el cable: las llamadas lo oirían todo.
+    pub por_cable: bool,
     /// La PC no está en ninguna red.
     pub sin_red: bool,
     /// Hay red, pero no se puede atender al celular.
     pub sin_escucha: bool,
     /// No hay salida de sonido que abrir.
     pub sin_salida: bool,
+    /// Se le está mandando al celular el sonido de la PC.
+    pub parlante: bool,
+    /// El celular ha dicho que lo oye.
+    pub oido: bool,
+    /// Se pidió, pero no se pudo capturar.
+    pub sin_captura: bool,
     /// Hay más de una red: el código puede apuntar a la que no es.
     pub varias_redes: bool,
     pub codigo_fallido: Option<FalloCodigo>,
@@ -110,6 +137,7 @@ impl Vista {
                 }
                 (self.conexion, self.mic, self.huella) = (Conexion::Conectado, Mic::Apagado, Some(*huella));
                 (self.codigo_fallido, self.usado) = (None, None);
+                (self.parlante, self.oido, self.sin_captura) = (false, false, false);
                 self.visto(*huella);
                 // De quien ya estaba emparejado sin ficha no se inventa la fecha.
                 if *por_codigo {
@@ -131,11 +159,18 @@ impl Vista {
                     self.fichas.entry(huella).or_default().voz = *voz;
                 }
             }
+            Aviso::Parlante(suena, lo_oye) => {
+                let hay = self.huella.is_some();
+                (self.parlante, self.oido) = (*suena && hay, *lo_oye && hay);
+                self.sin_captura &= !suena;
+            }
+            Aviso::SinCaptura(_) => (self.parlante, self.oido, self.sin_captura) = (false, false, true),
             Aviso::SinNoticias => self.conexion = Conexion::Perdida,
             // De un celular olvidado no queda nada que mostrar.
             Aviso::Desconectado(huella, corte) if self.conocidos.contains(huella) => {
                 self.conexion = if *corte == Corte::Adios { Conexion::Fuera } else { Conexion::Perdida };
                 (self.mic, self.usado) = (Mic::Apagado, None);
+                (self.parlante, self.oido) = (false, false);
                 self.visto(*huella);
             }
             Aviso::Desconectado(..) => {}
@@ -196,6 +231,38 @@ fn ajustar(vista: &mut Vista, mezcla: &Mezcla, huella: Huella, pedida: Voz, camp
     true
 }
 
+/// La PC se calla solo con el celular oyéndola, y nunca durante una prueba, que
+/// suena en sus altavoces.
+fn toca_callar(vista: &Vista, mezcla: &Mezcla) -> bool {
+    let oida = vista.conexion == Conexion::Conectado && vista.oido;
+    // Con «Por app» la PC sigue sonando con lo que no se manda.
+    oida && mezcla.solo_celular() && !mezcla.por_app() && mezcla.modo() != Modo::Prueba
+}
+
+/// Si hay que mirar el mezclador, y si ahora se bajan las apps elegidas. Sin
+/// «Parlante» no se mira: no cuesta nada.
+fn toca_por_app(vista: &Vista, mezcla: &Mezcla, pendiente: bool) -> (bool, bool) {
+    let conectado = vista.conexion == Conexion::Conectado;
+    let mirar = conectado && vista.parlante || mezcla.por_app() || pendiente;
+    (mirar, conectado && vista.oido && mezcla.por_app())
+}
+
+/// Mira el mezclador, baja o devuelve lo que toque y publica la lista.
+fn mirar_apps(por_app: &mut PorApp<Sesiones>, mezcla: &Mezcla, compartido: &Compartido) {
+    let (mirar, activo) = toca_por_app(&cerrojo(&compartido.vista), mezcla, por_app.pendiente());
+    let turno = if mirar { por_app.seguir(activo, &mezcla.elegidas(), Instant::now()) } else { Turno::default() };
+    for id in turno.soltadas {
+        mezcla.elegir_app(id, false);
+    }
+    let antes = mezcla.lista_de_apps();
+    mezcla.publicar_rutas(por_app.rutas());
+    mezcla.publicar_apps(turno.apps, turno.tomas);
+    // Los niveles se mueven solos: la ventana solo se despierta con ellos.
+    if mezcla.lista_de_apps() != antes {
+        (compartido.oyente.cambio)();
+    }
+}
+
 /// De 1 (entrecortada) a 3 (buena) según lo que sonó y lo que faltó.
 pub fn calidad(sonadas: u64, fallos: u64) -> u8 {
     if sonadas + fallos == 0 {
@@ -210,6 +277,14 @@ pub fn calidad(sonadas: u64, fallos: u64) -> u8 {
 
 pub enum Orden {
     Modo(Modo),
+    /// Mandar al celular el sonido de la PC, o dejar de hacerlo.
+    Parlante(bool),
+    /// Si la PC se queda en silencio mientras el celular la oye.
+    SoloCelular(bool),
+    /// Mandar solo las apps elegidas, o todo.
+    PorApp(bool),
+    /// Mandar esa app al celular, o dejarla en la PC.
+    ElegirApp(u16, bool),
     /// Crear un código de emparejamiento nuevo.
     Invitar,
     /// Cerrar el aviso de recién emparejado o el código.
@@ -279,6 +354,8 @@ pub struct Motor {
     ordenes: mpsc::UnboundedSender<Orden>,
     pub mezcla: Arc<Mezcla>,
     hilo: Option<thread::JoinHandle<()>>,
+    /// Se corta cuando el hilo ya salió y lo devolvió todo.
+    fin: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl Motor {
@@ -289,7 +366,9 @@ impl Motor {
         let (ordenes, recibe) = mpsc::unbounded_channel();
         let (listo, arranque) = std::sync::mpsc::channel();
         let (suyo, suya) = (compartido.clone(), mezcla.clone());
+        let (terminado, fin) = std::sync::mpsc::channel::<()>();
         let hilo = thread::spawn(move || {
+            let _terminado = terminado;
             let resultado = prioridad::entorno()
                 .map_err(|e| e.to_string())
                 .and_then(|entorno| {
@@ -300,7 +379,18 @@ impl Motor {
             }
         });
         arranque.recv().map_err(|_| "no arrancó".to_string())??;
-        Ok(Motor { compartido, ordenes, mezcla, hilo: Some(hilo) })
+        Ok(Motor { compartido, ordenes, mezcla, hilo: Some(hilo), fin: Arc::new(Mutex::new(fin)) })
+    }
+
+    /// Lo que se llama cuando el programa se va a cerrar sin pasar por `Drop`:
+    /// pide salir y vuelve cuando los volúmenes y el silencio ya se devolvieron.
+    pub fn despedida(&self) -> impl Fn() + Send + Sync + 'static {
+        let (ordenes, fin) = (self.ordenes.clone(), self.fin.clone());
+        move || {
+            let _ = ordenes.send(Orden::Salir);
+            // Windows da pocos segundos.
+            let _ = cerrojo(&fin).recv_timeout(Duration::from_secs(4));
+        }
     }
 
     pub fn vista(&self) -> Vista {
@@ -349,12 +439,13 @@ impl Escucha {
         let suyo = compartido.clone();
         let sonido = mezcla.clone();
         let lista = servidor.clone();
-        let tarea = tokio::spawn(atender(servidor.clone(), mezcla.clone(), move |aviso| {
+        let tarea = tokio::spawn(atender(servidor.clone(), mezcla.clone(), captura::CAPTURAR, move |aviso| {
             match &aviso {
+                Aviso::SinCaptura(motivo) => suyo.decir(format!("No se pudo capturar el sonido: {motivo}")),
                 Aviso::Conectado(h, _) => suyo.decir(format!("Conectado: {h}")),
                 Aviso::Desconectado(h, _) => suyo.decir(format!("Se desconectó: {h}")),
                 Aviso::NoSeGuardo(e) => suyo.decir(format!("No se pudo guardar el emparejamiento: {e}")),
-                Aviso::Celular(..) | Aviso::Microfono(..) | Aviso::Voz(_) | Aviso::SinNoticias => {}
+                Aviso::Celular(..) | Aviso::Microfono(..) | Aviso::Voz(_) | Aviso::Parlante(..) | Aviso::SinNoticias => {}
             }
             // Uno que se olvidó mientras entraba ya no cuenta.
             if let Aviso::Conectado(huella, _) = &aviso
@@ -367,6 +458,7 @@ impl Escucha {
             let de = |v: &Vista| v.huella.and_then(|h| v.fichas.get(&h).cloned());
             let antes = (vista.conexion, vista.mic, vista.huella, vista.codigo_fallido);
             let usado = vista.usado.clone();
+            let parlante = (vista.parlante, vista.oido, vista.sin_captura);
             let ficha = de(&vista);
             // La voz se relee con el cerrojo: la ventana pudo cambiarla después.
             let aviso = match aviso {
@@ -384,6 +476,7 @@ impl Escucha {
             }
             let cambio = ficha != ahora
                 || usado != vista.usado
+                || parlante != (vista.parlante, vista.oido, vista.sin_captura)
                 || antes != (vista.conexion, vista.mic, vista.huella, vista.codigo_fallido);
             drop(vista);
             if cambio {
@@ -399,6 +492,8 @@ impl Escucha {
 
     /// Espera a que se suelten el puerto y el archivo de confianza.
     async fn cerrar(self) {
+        // La tarea de la sesión retiene al servidor: sin esto seguiría viva.
+        self.servidor.cerrar();
         self.tarea.abort();
         let _ = self.tarea.await;
     }
@@ -469,6 +564,14 @@ async fn correr(
     let fichas = fichas::cargar(&o.carpeta);
     compartido.cambiar(|v| v.fichas = fichas);
     let mut escucha = ip.map(|ip| Escucha::abrir(&o.carpeta, ip, &mezcla, &compartido)).transpose()?;
+    // Con el candado de la escucha ya tomado. Va antes que `salida`: al cerrar
+    // primero se corta el sonido y después se quita el micrófono.
+    let microfono = Arc::new(Microfono::nuevo(&o.carpeta));
+    microfono.asegurar();
+    // Las revisiones van aparte: si el servidor de sonido tarda, ni «Olvidar»
+    // ni «Salir» lo esperan.
+    let mut revision: Option<JoinHandle<Option<(bool, bool)>>> = None;
+    let mut sin_revisar = 0;
     let mut salida = abrir_salida(&mezcla, &o.salida, &compartido).ok();
     // Sin red la lista se puede ver y olvidar igual.
     if escucha.is_none() && let Ok(c) = confianza(&o.carpeta) {
@@ -483,6 +586,19 @@ async fn correr(
         }
     }
     let _ = listo.send(Ok(()));
+
+    // Después de escuchar: una segunda copia ya habrá salido y no devuelve el
+    // silencio que puso la primera.
+    let mut silencio = Silencio::nuevo(Salidas, &o.carpeta);
+    let mut recordado = silencio::recordado(&o.carpeta);
+    mezcla.fijar_solo_celular(recordado);
+    let mut vigia = tokio::time::interval(VIGIA);
+    let mut por_app = PorApp::nuevo(Sesiones::default(), &o.carpeta);
+    // El mezclador se mira una vuelta de cada dos.
+    let mut media = false;
+    let mut medidor = tokio::time::interval(MEDIDOR);
+    // Tras un rato sin mirar no se ponen al día las vueltas perdidas.
+    medidor.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
     let mut reloj = tokio::time::interval(Duration::from_secs(1));
     let mut antes = Estado::default();
@@ -511,6 +627,20 @@ async fn correr(
                     if modo == Modo::Prueba || previo == Modo::Prueba {
                         reabrir(&mut salida, &mezcla, &o.salida, &compartido);
                     }
+                    (compartido.oyente.cambio)();
+                }
+                // La sesión abierta lo recoge enseguida y avisa de cómo quedó.
+                (Some(Orden::Parlante(si)), _) => mezcla.fijar_parlante(si),
+                (Some(Orden::SoloCelular(solo)), _) => {
+                    mezcla.fijar_solo_celular(solo);
+                    (compartido.oyente.cambio)();
+                }
+                (Some(Orden::PorApp(si)), _) => {
+                    mezcla.fijar_por_app(si);
+                    (compartido.oyente.cambio)();
+                }
+                (Some(Orden::ElegirApp(id, si)), _) => {
+                    mezcla.elegir_app(id, si);
                     (compartido.oyente.cambio)();
                 }
                 (Some(Orden::Invitar), Some(e)) => e.invitar(&compartido),
@@ -586,6 +716,34 @@ async fn correr(
                     (compartido.oyente.cambio)();
                 }
             }
+            puesto = async { revision.as_mut().expect("revisión").await }, if revision.is_some() => {
+                (revision, sin_revisar) = (None, 0);
+                let cable = cerrojo(&compartido.vista).cable;
+                if toca_reabrir(puesto.ok().flatten(), cable, o.salida.is_some()) {
+                    reabrir(&mut salida, &mezcla, &o.salida, &compartido);
+                    (compartido.oyente.cambio)();
+                }
+            }
+            _ = vigia.tick() => {
+                let callar = toca_callar(&cerrojo(&compartido.vista), &mezcla);
+                // La persona quitó el silencio en Windows: se le hace caso.
+                if silencio.seguir(callar) {
+                    mezcla.fijar_solo_celular(false);
+                }
+                // La cambie quien la cambie (ventana, celular o Windows), aquí
+                // se anota y se enseña.
+                if mezcla.solo_celular() != recordado {
+                    recordado = mezcla.solo_celular();
+                    silencio::recordar(&o.carpeta, recordado);
+                    (compartido.oyente.cambio)();
+                }
+                media = !media;
+                if media {
+                    mirar_apps(&mut por_app, &mezcla, &compartido);
+                }
+            }
+            _ = mezcla.eleccion.notified() => mirar_apps(&mut por_app, &mezcla, &compartido),
+            _ = medidor.tick(), if mezcla.mirando() => mezcla.publicar_niveles(&por_app.niveles()),
             _ = reloj.tick() => {
                 // Red: se reabre si la escucha murió o si la PC cambió de dirección.
                 let nueva = o.ip.or_else(direccion_local);
@@ -638,8 +796,17 @@ async fn correr(
                         compartido.decir(format!("Falló la salida de sonido: {fallo}"));
                     }
                     salida = None;
+                    // El servidor de sonido pudo reiniciarse y olvidar el micrófono.
+                    sin_revisar = REVISION;
                 }
-                if salida.is_none() {
+                // Alguien pudo quitar el micrófono o dejarlo como salida.
+                sin_revisar += 1;
+                if microfono.propio() && revision.is_none() && sin_revisar >= REVISION {
+                    let suyo = microfono.clone();
+                    revision = Some(tokio::task::spawn_blocking(move || suyo.asegurar()));
+                }
+                // Con una revisión a medias se espera: la voz iría a los altavoces.
+                if salida.is_none() && revision.is_none() {
                     match abrir_salida(&mezcla, &o.salida, &compartido) {
                         Ok(abierta) => {
                             salida = Some(abierta);
@@ -654,6 +821,7 @@ async fn correr(
                     }
                 }
                 compartido.marcar(|v| &mut v.sin_salida, salida.is_none());
+                compartido.marcar(|v| &mut v.por_cable, suena_por_el_cable());
 
                 let ahora = mezcla.estado();
                 let vista = cerrojo(&compartido.vista);
@@ -686,6 +854,7 @@ async fn correr(
 mod pruebas {
     use super::*;
     use enlace::identidad::Identidad;
+    use enlace::protocolo::Saludo;
 
     fn huella() -> Huella {
         Identidad::nueva().unwrap().huella()
@@ -809,10 +978,69 @@ mod pruebas {
     }
 
     #[test]
+    fn al_cerrar_la_escucha_se_corta_al_celular() {
+        let carpeta = std::env::temp_dir().join(format!("rustwaves-cerrar-{}", std::process::id()));
+        std::fs::create_dir_all(&carpeta).unwrap();
+        prioridad::entorno().unwrap().block_on(async {
+            let oyente = Oyente { cambio: Box::new(|| {}), decir: Box::new(|_| {}) };
+            let compartido = Arc::new(Compartido { vista: Mutex::default(), oyente, sin_guardar: AtomicBool::new(false) });
+            let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));
+            let ip = "127.0.0.1".parse().unwrap();
+            let escucha = Escucha::abrir(&carpeta, ip, &mezcla, &compartido).unwrap();
+            let i = escucha.servidor.invitar().unwrap();
+            let celular = Identidad::nueva().unwrap();
+            let saludo = Saludo::Emparejar(i.codigo);
+            let sesion = enlace::sesion::conectar(&celular, i.huella, i.direccion, saludo).await.unwrap();
+            // Ya atendida: llega lo primero que cuenta la PC.
+            sesion.recibir().await.unwrap();
+
+            // Como al cambiar de red con el celular conectado.
+            escucha.cerrar().await;
+            let corte = async { while sesion.recibir().await.is_ok() {} };
+            assert!(tokio::time::timeout(Duration::from_secs(2), corte).await.is_ok(), "la sesión sigue viva");
+            // La lista quedó libre: se atiende enseguida en la dirección nueva.
+            let otra = "127.0.0.2".parse().unwrap();
+            Escucha::abrir(&carpeta, otra, &mezcla, &compartido).unwrap().cerrar().await;
+        });
+        let _ = std::fs::remove_dir_all(&carpeta);
+    }
+
+    #[test]
     fn el_puerto_ocupado_se_dice_como_otra_copia_abierta() {
         let ocupado = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let fallo = std::net::UdpSocket::bind(ocupado.local_addr().unwrap()).unwrap_err();
         assert_eq!(sin_puerto(enlace::Error::Disco(fallo)).to_string(), "ya hay un RustWaves abierto");
+    }
+
+    #[test]
+    fn la_pc_solo_se_calla_mientras_el_celular_la_oye() {
+        let mezcla = Mezcla::nueva(Duration::ZERO);
+        let mut v = Vista { conexion: Conexion::Conectado, oido: true, ..Vista::default() };
+        assert!(!toca_callar(&v, &mezcla), "de fábrica suena en los dos");
+        mezcla.fijar_solo_celular(true);
+        assert!(toca_callar(&v, &mezcla));
+        mezcla.fijar_modo(Modo::Prueba);
+        assert!(!toca_callar(&v, &mezcla));
+        mezcla.fijar_modo(Modo::Vivo);
+        v.conexion = Conexion::Perdida;
+        assert!(!toca_callar(&v, &mezcla), "sin el celular, vuelve a sonar");
+        (v.conexion, v.oido) = (Conexion::Conectado, false);
+        assert!(!toca_callar(&v, &mezcla));
+    }
+
+    #[test]
+    fn la_salida_se_reabre_solo_si_el_microfono_cambio() {
+        // Recién puesto: la que hubiera abierta ya no es la suya.
+        assert!(toca_reabrir(Some((true, true)), true, false));
+        assert!(toca_reabrir(Some((true, true)), true, true));
+        // Se abrió sin él, o ya no está y la ventana aún dice que sí.
+        assert!(toca_reabrir(Some((true, false)), false, false));
+        assert!(toca_reabrir(Some((false, false)), true, false));
+        // Como estaba, sin saber nada o con una salida elegida: no se corta.
+        assert!(!toca_reabrir(Some((true, false)), true, false));
+        assert!(!toca_reabrir(Some((false, false)), false, false));
+        assert!(!toca_reabrir(Some((false, false)), true, true));
+        assert!(!toca_reabrir(None, false, false));
     }
 
     #[test]

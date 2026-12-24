@@ -15,8 +15,9 @@ use super::piezas::{self, Icono, Opcion, SUAVE, TEXTO, letra, negrita, parrafo, 
 use super::senal::Reaccion;
 use super::textos::{Idioma, Textos};
 use super::voz::{linea, luz_enlace, trazar};
-use super::{Momento, Ventana, sistema};
+use super::{Momento, Ventana};
 use crate::motor::{Conexion, Orden, Vista};
+use crate::plataforma;
 
 /// El bloque de la derecha, fila a fila.
 struct Filas<'a> {
@@ -343,9 +344,9 @@ impl Ventana {
             self.guardar(Ajustes { idioma, ..a });
         }
         if filas.interruptor("arranque", t.inicio, self.inicio) {
-            sistema::iniciar_con_windows(!self.inicio);
+            plataforma::iniciar_con_la_sesion(!self.inicio);
             // Se vuelve a leer: se enseña lo que quedó, no lo que se pidió.
-            self.inicio = sistema::inicia_con_windows();
+            self.inicio = plataforma::inicia_con_la_sesion();
         }
     }
 }

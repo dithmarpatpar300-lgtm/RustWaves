@@ -18,9 +18,11 @@ impl Ventana {
             luz(ui, rect.shrink(1.0), &self.voz, parte);
         }
         ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, piezas::FILO), StrokeKind::Inside);
-        match self.pestana {
-            Pestana::Voz => self.cara_voz(ui, rect, t, momento, pista),
-            Pestana::Senal => self.cara_senal(ui, rect, t, momento),
+        // «Parlante» tiene la suya en `parlante.rs`.
+        if self.pestana == Pestana::Senal {
+            self.cara_senal(ui, rect, t, momento);
+        } else {
+            self.cara_voz(ui, rect, t, momento, pista);
         }
     }
 
