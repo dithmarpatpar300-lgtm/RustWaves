@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use audio::colchon::Colchon;
 use audio::trama::Trama;
 use enlace::Error;
-use enlace::estado::{Mensaje, Mic, SILENCIO};
+use enlace::estado::{Clase, Mensaje, Mic, SILENCIO};
 use enlace::identidad::Huella;
 use enlace::sesion::{Corte, Servidor, Sesion};
 use enlace::voz::Voz;
@@ -24,6 +24,8 @@ pub enum Aviso {
     Desconectado(Huella, Corte),
     /// Lo que el celular dice de su micrófono y cómo se llama.
     Celular(Mic, String),
+    /// Con qué micrófono escucha, si está de respaldo y cómo se llama.
+    Microfono(Clase, bool, String),
     /// El celular cambió sus ajustes de voz: así quedaron.
     Voz(Voz),
     /// La sesión sigue abierta, pero hace rato que no se oye nada.
@@ -109,6 +111,9 @@ async fn conversar(sesion: &Sesion, mezcla: &Mezcla, avisar: &(impl Fn(Aviso) + 
                     }
                     // Se contesta cada aviso: el celular marca el ritmo.
                     dicho = contar(visto);
+                } else if let Some(Mensaje::Microfono { clase, respaldo, nombre }) = Mensaje::leer(&datos) {
+                    // Acompaña al latido: no se contesta.
+                    avisar(Aviso::Microfono(clase, respaldo, nombre));
                 }
             }
             _ = revision.tick() => {

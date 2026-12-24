@@ -6,8 +6,9 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use eframe::egui::{
-    Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, ViewportEvent, ViewportId, pos2, vec2,
+    Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, ViewportEvent, ViewportId, pos2, vec2,
 };
+use enlace::estado::Clase;
 use enlace::identidad::Identidad;
 use enlace::voz::{Acople, Agudos, Captura, Efecto, Graves, Perfil, Voz as AjustesVoz};
 
@@ -47,8 +48,12 @@ struct Mesa {
 
 impl Mesa {
     fn nueva() -> (Mesa, Huella) {
+        Mesa::con(|_| {})
+    }
+
+    fn con(cambiar: impl FnOnce(&mut Vista)) -> (Mesa, Huella) {
         let huella = Identidad::nueva().expect("identidad").huella();
-        let vista = Vista {
+        let mut vista = Vista {
             conexion: Conexion::Conectado,
             mic: Mic::Encendido,
             huella: Some(huella),
@@ -57,6 +62,7 @@ impl Mesa {
             cable: true,
             ..Vista::default()
         };
+        cambiar(&mut vista);
         let ordenes = Rc::new(RefCell::new(Vec::new()));
         let fuente = Anota { vista, mezcla: Mezcla::nueva(Duration::ZERO), ordenes: ordenes.clone() };
         let ctx = Context::default();
@@ -96,6 +102,22 @@ impl Mesa {
         self.ctx.run_ui(entrada, |ui| ventana.dibujar(ui)).textures_delta.clear();
     }
 
+    /// Todo lo escrito en un cuadro, cada texto con su caja.
+    fn escrito(&mut self) -> Vec<(String, Rect)> {
+        let entrada = self.entrada(Vec::new());
+        let ventana = &mut self.ventana;
+        let mut salida = self.ctx.run_ui(entrada, |ui| ventana.dibujar(ui));
+        salida.textures_delta.clear();
+        salida
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect())),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn tocar(&mut self, x: f32, y: f32) {
         let pos = pos2(x, y);
         let boton = |pressed| Event::PointerButton {
@@ -121,6 +143,22 @@ impl Mesa {
             otras => panic!("se esperaba un ajuste y salió {}", otras.len()),
         }
     }
+}
+
+#[test]
+fn la_linea_del_microfono_dice_cual_y_no_se_sale() {
+    let largo = "Audífonos con un nombre larguísimo 3000";
+    let (mut mesa, _) = Mesa::con(|v| v.usado = Some((Clase::Bluetooth, true, largo.into())));
+    let escrito = mesa.escrito();
+    let caja = |que: &str| {
+        escrito.iter().find(|(t, _)| t == que).unwrap_or_else(|| panic!("no está «{que}»: {escrito:?}")).1
+    };
+    let (titulo, nombre, respaldo) = (caja("Micrófono"), caja(largo), caja("· de respaldo"));
+    assert!(titulo.max.x <= nombre.min.x && nombre.max.x <= respaldo.min.x, "{titulo:?} {nombre:?} {respaldo:?}");
+    assert!(respaldo.max.x <= TAMANO[0] - 8.0, "{respaldo:?}");
+    // Sin dato no hay línea.
+    let (mut mesa, _) = Mesa::nueva();
+    assert!(mesa.escrito().iter().all(|(t, _)| t != "Micrófono"));
 }
 
 #[test]

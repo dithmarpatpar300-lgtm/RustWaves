@@ -8,8 +8,13 @@ const BITS_POR_SEGUNDO: i32 = 32_000;
 /// De 0 a 10. En voz mono, 5 suena casi igual que el 9 de fábrica y el
 /// procesador del celular trabaja bastante menos.
 const ESFUERZO: i32 = 5;
-/// Pérdida para la que se prepara la corrección de errores, en porcentaje.
-const PERDIDA_PREVISTA: i32 = 5;
+
+/// Pérdida para la que se prepara la corrección de errores, en porcentaje. A
+/// 32 kbit/s, Opus solo mete la copia de reserva desde una pérdida alta; a 24,
+/// para meterla tendría que recortar los agudos; a 64 ya la mete con poca.
+fn perdida_prevista(bits: i32) -> i32 {
+    if bits == BITS_POR_SEGUNDO { 15 } else { 5 }
+}
 
 fn libreria(e: opus::Error) -> Error {
     Error::Libreria(e.to_string())
@@ -20,16 +25,18 @@ pub struct Codificador(Encoder);
 impl Codificador {
     pub fn nuevo() -> Result<Codificador, Error> {
         let mut c = Encoder::new(FRECUENCIA, Channels::Mono, Application::Voip).map_err(libreria)?;
-        c.set_bitrate(Bitrate::Bits(BITS_POR_SEGUNDO)).map_err(libreria)?;
         c.set_inband_fec(true).map_err(libreria)?;
-        c.set_packet_loss_perc(PERDIDA_PREVISTA).map_err(libreria)?;
         c.set_complexity(ESFUERZO).map_err(libreria)?;
-        Ok(Codificador(c))
+        let mut codificador = Codificador(c);
+        codificador.calidad(BITS_POR_SEGUNDO)?;
+        Ok(codificador)
     }
 
     /// Bits por segundo, de 16 000 a 64 000. A más, mejor suena y más ocupa.
     pub fn calidad(&mut self, bits: i32) -> Result<(), Error> {
-        self.0.set_bitrate(Bitrate::Bits(bits.clamp(16_000, 64_000))).map_err(libreria)
+        let bits = bits.clamp(16_000, 64_000);
+        self.0.set_bitrate(Bitrate::Bits(bits)).map_err(libreria)?;
+        self.0.set_packet_loss_perc(perdida_prevista(bits)).map_err(libreria)
     }
 
     pub fn codificar(&mut self, pcm: &[i16; MUESTRAS]) -> Result<Vec<u8>, Error> {
@@ -51,14 +58,26 @@ impl Decodificador {
 
     /// `None` disimula una trama perdida.
     pub fn decodificar(&mut self, carga: Option<&[u8]>) -> Result<[i16; MUESTRAS], Error> {
-        let mut pcm = [0i16; MUESTRAS];
         // Para Opus, una entrada vacía también significa "se perdió".
-        let entrada = match carga {
-            Some([]) => return Err(Error::Formato),
-            Some(c) => c,
-            None => &[],
-        };
-        let escritas = self.0.decode(entrada, &mut pcm, false).map_err(libreria)?;
+        match carga {
+            Some([]) => Err(Error::Formato),
+            Some(c) => self.leer(c, false),
+            None => self.leer(&[], false),
+        }
+    }
+
+    /// La trama perdida, sacada de la copia de reserva que trae `siguiente`. Si
+    /// no la trae, Opus la disimula. Después hay que decodificar `siguiente`.
+    pub fn recuperar(&mut self, siguiente: &[u8]) -> Result<[i16; MUESTRAS], Error> {
+        if siguiente.is_empty() {
+            return Err(Error::Formato);
+        }
+        self.leer(siguiente, true)
+    }
+
+    fn leer(&mut self, entrada: &[u8], reserva: bool) -> Result<[i16; MUESTRAS], Error> {
+        let mut pcm = [0i16; MUESTRAS];
+        let escritas = self.0.decode(entrada, &mut pcm, reserva).map_err(libreria)?;
         if escritas != MUESTRAS {
             return Err(Error::Formato);
         }

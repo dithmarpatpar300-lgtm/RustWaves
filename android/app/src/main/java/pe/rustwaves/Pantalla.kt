@@ -8,6 +8,7 @@ import android.content.res.ColorStateList
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -51,6 +52,21 @@ private data class Foto(
     val apps: Boolean,
     val perfil: Int,
     val ingles: Boolean,
+    val micro: Micro,
+)
+
+/** Lo que dice la pastilla del micrófono: el que entra o, en silencio, el que se usará. */
+private data class Micro(
+    val clase: Int,
+    val nombre: String,
+    val respaldo: Boolean,
+    val volver: Boolean,
+    val avisoBt: Boolean,
+    /** Lo caído ([Nativo.CABLE] o [Nativo.BLUETOOTH]); 0, nada. */
+    val caido: Int,
+    val sinSonido: Boolean,
+    /** El Bluetooth al que se puede volver. */
+    val vuelveA: String,
 )
 
 /** La única pantalla. */
@@ -73,8 +89,17 @@ class Pantalla : Activity(), Hoja.Acciones {
     private lateinit var pildora: TextView
     private lateinit var pista: TextView
     private lateinit var pie: FrameLayout
+    private lateinit var pastilla: LinearLayout
+    private lateinit var pastillaIcono: ImageView
+    private lateinit var pastillaNombre: TextView
+    private lateinit var pastillaNota: TextView
+    private lateinit var volver: LinearLayout
+    private lateinit var volverTexto: TextView
+    private lateinit var volverNombre: TextView
     private var modos: Segmento? = null
-    private var hoja: Hoja? = null
+
+    /** Lo que tapa la pantalla: los ajustes o la lista de micrófonos. */
+    private var encima: View? = null
     private var atras: Any? = null
 
     private val reloj = Handler(Looper.getMainLooper())
@@ -90,7 +115,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         override fun run() {
             val ahora = SystemClock.elapsedRealtime()
             if (ahora - mirado >= LENTO) mirar(ahora)
-            val moviendo = pulso.animando && hoja == null
+            val moviendo = pulso.animando && encima == null
             if (moviendo) {
                 pulso.avanzar(minOf(0.1f, (ahora - ultimoCuadro) / 1000f))
                 luz.invalidate()
@@ -186,21 +211,59 @@ class Pantalla : Activity(), Hoja.Acciones {
             Enlace.apps,
             Ajustes.voz.perfil,
             Ajustes.ingles,
+            micro(hablando),
         )
-        hoja?.mirar()
+        (encima as? Hoja)?.mirar()
+        (encima as? ListaMic)?.mirar()
         if (nueva == foto) return
         foto = nueva
         pintar(nueva)
     }
 
+    private fun micro(hablando: Boolean): Micro {
+        val audio = getSystemService(AudioManager::class.java)
+        val elegido = Enlace.eleccion(this)
+        val enUso = Enlace.enUso
+        val clase = if (hablando && enUso >= 0) enUso else elegido and 3
+        val respaldo = elegido and 4 != 0
+        val vuelve = elegido and 8 != 0
+        // Hablando lo cuenta el micrófono; en silencio, esta pantalla.
+        if (!hablando) {
+            val bluetooth = if (clase == Nativo.BLUETOOTH) Entradas.nombreBluetooth(audio) else ""
+            Enlace.contarMicrofono(clase, respaldo, bluetooth)
+        }
+        return Micro(
+            clase,
+            Entradas.nombre(clase, audio),
+            respaldo,
+            vuelve,
+            elegido and 16 != 0,
+            Enlace.caido,
+            hablando && Enlace.sinSonido,
+            if (vuelve) Entradas.nombre(Nativo.BLUETOOTH, audio) else "",
+        )
+    }
+
     private fun pintar(f: Foto) {
-        val (nombre, nota) = textos(f)
-        titulo.text = nombre
+        val (nombre, suNota) = textos(f)
+        // Con el micrófono abierto y la voz llegando, manda lo que pasa con él.
+        val mudo = f.cara == Cara.HABLANDO && f.micro.sinSonido
+        val deRespaldo = f.cara == Cara.HABLANDO && f.micro.respaldo
+        val nota = when {
+            mudo -> tx("Si hablas y no se mueve, cambia de micrófono.", "If you talk and it stays flat, switch mic.")
+            deRespaldo && f.micro.volver ->
+                tx("Volvió el Bluetooth. Sigue el celular.", "Bluetooth is back. Still on the phone.")
+            deRespaldo -> Entradas.caida(f.micro.caido)
+            else -> suNota
+        }
+        titulo.text = if (mudo) tx("No se oye nada", "No sound yet") else nombre
         // Durante la llamada manda el texto de la llamada; el aviso se ve al terminar.
         val aviso = f.aviso?.takeUnless { f.cara == Cara.LLAMADA && it == Aviso.LLAMADA }
         val punto = when (f.cara) {
             Cara.PERDIDA, Cara.SE_APAGO -> MALA
             else -> when {
+                mudo -> NADA
+                deRespaldo && !f.micro.volver -> OJO
                 !f.enlazado -> NADA
                 f.senal == 1 -> MALA
                 f.senal == 2 -> MEDIA
@@ -227,6 +290,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         nodo.setImageResource(if (f.apps) R.drawable.ic_apps else R.drawable.ic_altavoz)
         nodo.imageTintList = ColorStateList.valueOf(if (llega()) VOZ else GRIS)
         pintarBoton(f)
+        pintarMicro(f)
         pintarModos(f)
         ajustes.contentDescription = tx("Ajustes", "Settings")
     }
@@ -324,6 +388,31 @@ class Pantalla : Activity(), Hoja.Acciones {
         pista.text = accion
     }
 
+    /** La pastilla con el micrófono y, si hay a qué, el botón de volver. */
+    private fun pintarMicro(f: Foto) {
+        val m = f.micro
+        val (nota, alerta) = when {
+            // Con «Volver a …» a la vista la pastilla dice solo «Celular».
+            m.respaldo && !m.volver -> tx("de respaldo", "backup") to true
+            // Sin que llegue nada no se presume de calidad.
+            m.sinSonido -> "" to false
+            m.clase == Nativo.BLUETOOTH -> tx("calidad de llamada", "call quality") to true
+            m.avisoBt -> tx("no el Bluetooth", "not Bluetooth") to true
+            else -> "" to false
+        }
+        pastillaIcono.setImageResource(Entradas.icono(m.clase))
+        pastillaNombre.text = m.nombre
+        pastillaNota.text = nota
+        pastillaNota.setTextColor(if (alerta) OJO else SUAVE)
+        pastillaNota.visibility = if (nota.isEmpty()) View.GONE else View.VISIBLE
+        pastilla.background = fondo(0xFF141414.toInt(), 20f, if (alerta) 0x8CFFB347.toInt() else 0xFF2C2C2C.toInt())
+        pastilla.contentDescription = listOf(tx("Micrófono", "Microphone"), m.nombre, nota)
+            .filter { it.isNotEmpty() }.joinToString(", ")
+        volver.visibility = if (m.volver) View.VISIBLE else View.GONE
+        volverTexto.text = tx("Volver a", "Back to")
+        volverNombre.text = m.vuelveA
+    }
+
     /** Los perfiles de la voz, al pie. Sin conexión se ven apagados. */
     private fun pintarModos(f: Foto) {
         pie.visibility = if (Enlace.pc == null) View.INVISIBLE else View.VISIBLE
@@ -356,11 +445,21 @@ class Pantalla : Activity(), Hoja.Acciones {
 
     // --- La hoja de ajustes. ---
 
-    private fun abrirHoja() {
-        if (hoja != null) return
-        val nueva = Hoja(this, this)
+    private fun abrirHoja() = poner(Hoja(this, this))
+
+    private fun abrirLista() = poner(ListaMic(this, ::elegirMicrofono, ::cerrarHoja))
+
+    /** Elegir no enciende nada: si se está hablando, la captura se pasa sola. */
+    private fun elegirMicrofono(preferencia: Int) {
+        Ajustes.microfono = preferencia
+        Enlace.levantar()
+        cerrarHoja()
+    }
+
+    private fun poner(nueva: View) {
+        if (encima != null) return
         nueva.setPadding(columna.paddingLeft, columna.paddingTop, columna.paddingRight, columna.paddingBottom)
-        hoja = nueva
+        encima = nueva
         if (Build.VERSION.SDK_INT >= 31) {
             val radio = dp(28f)
             fondo.setRenderEffect(RenderEffect.createBlurEffect(radio, radio, Shader.TileMode.CLAMP))
@@ -374,8 +473,8 @@ class Pantalla : Activity(), Hoja.Acciones {
     }
 
     override fun cerrarHoja() {
-        val abierta = hoja ?: return
-        hoja = null
+        val abierta = encima ?: return
+        encima = null
         raiz.removeView(abierta)
         if (Build.VERSION.SDK_INT >= 31) fondo.setRenderEffect(null)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -389,7 +488,7 @@ class Pantalla : Activity(), Hoja.Acciones {
     @SuppressLint("GestureBackNavigation")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (hoja != null) cerrarHoja() else super.onBackPressed()
+        if (encima != null) cerrarHoja() else super.onBackPressed()
     }
 
     override fun olvidar() {
@@ -476,12 +575,57 @@ class Pantalla : Activity(), Hoja.Acciones {
             setOnClickListener { tocarMicrofono() }
         }
         pista = texto(12.5f, SUAVE).apply { gravity = Gravity.CENTER }
+
+        fun icono(recurso: Int, color: Int) = ImageView(this).apply {
+            setImageResource(recurso)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            imageTintList = ColorStateList.valueOf(color)
+        }
+        fun recortado(color: Int) = texto(13f, color).apply {
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        fun junto(separa: Int, peso: Float = 0f) =
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, peso).apply { marginStart = dp(separa) }
+        pastillaIcono = icono(R.drawable.ic_celular, 0xFFFFFFFF.toInt())
+        pastillaNombre = recortado(0xFFFFFFFF.toInt())
+        pastillaNota = texto(13f, SUAVE)
+        pastilla = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), 0, dp(12), 0)
+            addView(pastillaIcono, dp(17), dp(17))
+            addView(pastillaNombre, junto(8, 1f))
+            addView(pastillaNota, junto(8))
+            addView(icono(R.drawable.ic_abajo, 0xFFFFFFFF.toInt()), LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginStart = dp(8) })
+            setOnClickListener { abrirLista() }
+        }
+        volverTexto = texto(13f, NARANJA_CLARO)
+        volverNombre = recortado(NARANJA_CLARO)
+        volver = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(16), 0)
+            background = fondo(0xFF141414.toInt(), 20f, VOZ)
+            visibility = View.GONE
+            addView(icono(R.drawable.ic_bluetooth, NARANJA_CLARO), dp(17), dp(17))
+            addView(volverTexto, junto(6))
+            addView(volverNombre, junto(4, 1f))
+            setOnClickListener {
+                Enlace.levantar()
+                refrescar()
+            }
+        }
+        fun sobreElMicrofono(abajo: Int) =
+            FrameLayout.LayoutParams(WRAP_CONTENT, dp(40), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                .apply { setMargins(dp(20), 0, dp(20), dp(abajo)) }
+
         enlace = FrameLayout(this).apply {
             addView(vinculo, MATCH_PARENT, MATCH_PARENT)
             addView(quien, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
             addView(nodo, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(24) })
             addView(mic, FrameLayout.LayoutParams(dp(112), dp(112), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(32) })
             addView(pista, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+            addView(pastilla, sobreElMicrofono(164))
+            addView(volver, sobreElMicrofono(214))
         }
 
         hueco = ImageView(this).apply {
@@ -510,6 +654,8 @@ class Pantalla : Activity(), Hoja.Acciones {
         // Ningún toque vale con otra app dibujada encima.
         mic.filterTouchesWhenObscured = true
         pildora.filterTouchesWhenObscured = true
+        pastilla.filterTouchesWhenObscured = true
+        volver.filterTouchesWhenObscured = true
 
         pie = FrameLayout(this)
         val medio = FrameLayout(this).apply {
@@ -623,6 +769,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         const val GRACIA = 28
 
         const val GRIS = 0xFF8A8A8A.toInt()
+        const val NARANJA_CLARO = 0xFFFF8A4D.toInt()
         const val BUENA = 0xFF3DDC84.toInt()
         const val MEDIA = 0xFFFFC83D.toInt()
         const val MALA = 0xFFFF5252.toInt()

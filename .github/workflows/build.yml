@@ -1,0 +1,35 @@
+name: Build
+
+# Comprueba que lo publicado compila. No firma ni publica nada: las claves de
+# firma no salen de la PC del autor.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows
+    # Solo en el repositorio público, donde los minutos son gratis.
+    if: ${{ !github.event.repository.private }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cargo test --locked --workspace
+      - run: cargo build --locked --release -p pc
+
+  android:
+    name: Android
+    if: ${{ !github.event.repository.private }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # El NDK y Ninja, de las fuentes oficiales y con su huella comprobada.
+      - run: ./scripts/instalar-android.ps1
+      - run: ./scripts/compilar-movil.ps1 -Apk

@@ -75,11 +75,16 @@ impl Reproductor {
     }
 
     fn otra_trama(&mut self) -> bool {
-        let (paso, nivel, objetivo, seq) = {
+        let (paso, reserva, nivel, objetivo, seq) = {
             let mut colchon = cerrojo(&self.mezcla.colchon);
             let nivel = colchon.nivel();
             let paso = colchon.sacar();
-            (paso, nivel, colchon.objetivo(), colchon.ultima_sacada())
+            // Falta la que tocaba: la siguiente trae una copia de ella.
+            let reserva = match paso {
+                Paso::Perdida => colchon.proxima().map(<[u8]>::to_vec),
+                _ => None,
+            };
+            (paso, reserva, nivel, colchon.objetivo(), colchon.ultima_sacada())
         };
         let cuenta = self.mezcla.inicio.elapsed() >= self.mezcla.calentamiento;
         let cifras = &self.mezcla.cifras;
@@ -95,7 +100,10 @@ impl Reproductor {
             },
             Paso::Perdida => {
                 sumar(&cifras.perdidas);
-                (self.decodificador.decodificar(None), false)
+                match reserva.and_then(|c| self.decodificador.recuperar(&c).ok()) {
+                    Some(pcm) => (Ok(pcm), false),
+                    None => (self.decodificador.decodificar(None), false),
+                }
             }
             Paso::Vacio => {
                 sumar(&cifras.vacios);

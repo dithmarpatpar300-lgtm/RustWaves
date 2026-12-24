@@ -7,7 +7,9 @@ foreach ($s in 'cargo', 'gradle', 'android') { New-Item -ItemType Directory -For
 $env:CARGO_HOME = Join-Path $local 'cargo'
 $env:GRADLE_USER_HOME = Join-Path $local 'gradle'
 $env:ANDROID_USER_HOME = Join-Path $local 'android'
-$env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+# Si el SDK no esta ahi (otra maquina, compilacion automatica), se respeta el que venga.
+$sdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+if (Test-Path -LiteralPath $sdk) { $env:ANDROID_HOME = $sdk }
 $jbr = 'C:\Program Files\Android\Android Studio\jbr'
 if (Test-Path -LiteralPath $jbr) { $env:JAVA_HOME = $jbr }
 # Que rustup no descargue nada por su cuenta: instalar lo decide la persona.

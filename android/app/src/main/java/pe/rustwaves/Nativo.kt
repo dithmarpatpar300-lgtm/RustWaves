@@ -27,6 +27,34 @@ object Nativo {
     const val MIC_ENCENDIDO = 1
     const val MIC_LLAMADA = 2
 
+    /** De dónde entra la voz. */
+    const val CELULAR = 0
+    const val CABLE = 1
+    const val BLUETOOTH = 2
+
+    /**
+     * Qué micrófono toca. `preferencia`: 0 automático, 1 celular, 2 cable, 3
+     * Bluetooth. Bits 0-1 lo que hay que usar, 2 respaldo, 3 volver, 4 aviso
+     * del Bluetooth, 5-6 lo caído. `pendiente`: el Bluetooth elegido no estaba
+     * al empezar a hablar.
+     */
+    external fun elegirMicrofono(preferencia: Int, cable: Boolean, bluetooth: Boolean, caido: Int, pendiente: Boolean): Int
+
+    /**
+     * Si el micrófono pedido se dio por caído. `estado` es lo que devolvió la
+     * mirada anterior (0 al abrir): bit 4, cayó. `ruta`, la clase por la que
+     * entra la voz, o -1.
+     */
+    external fun vigilarMicrofono(
+        estado: Int,
+        pedido: Int,
+        presente: Boolean,
+        ruta: Int,
+        silenciado: Boolean,
+        llamada: Boolean,
+        desdeMs: Long,
+    ): Int
+
     external fun identidadNueva(): ByteArray
 
     /** Devuelve «número huella dirección». Espera a la PC. */
@@ -40,6 +68,9 @@ object Nativo {
 
     /** Cómo está el micrófono y cómo se llama este celular, para la PC. */
     external fun avisar(id: Long, mic: Int, nombre: String)
+
+    /** Con qué micrófono se escucha; `nombre`, el del Bluetooth. */
+    external fun avisarMicrofono(id: Long, clase: Int, respaldo: Boolean, nombre: String)
 
     /**
      * El modo de la PC (bits 0 a 3), la señal (4 a 7, de 0 a 3), [PC_APPS],

@@ -3,6 +3,7 @@ package pe.rustwaves
 import android.content.Context
 import android.media.AudioManager
 import android.os.Build
+import android.os.SystemClock
 import java.util.concurrent.Executors
 
 /** Algo que la pantalla debe contar. */
@@ -13,6 +14,9 @@ enum class Aviso { LLAMADA, MICROFONO, EMPAREJAR, LECTOR, PERMISO_RED, PERMISO_M
  * micrófono, y sobrevive a que la pantalla se cierre mientras se habla.
  */
 object Enlace {
+    /** Cuánto se ignora un micrófono caído que Android aún lista. */
+    private const val ESPERA = 15_000L
+
     /** Abrir y cerrar, de a uno y fuera del hilo de la pantalla. */
     private val turno = Executors.newSingleThreadExecutor()
 
@@ -54,6 +58,74 @@ object Enlace {
         private set
 
     private var mic = Nativo.MIC_APAGADO
+
+    /** Lo que se cayó mientras se hablaba ([Nativo.CABLE] o [Nativo.BLUETOOTH]); 0, nada. */
+    @Volatile var caido = 0
+        private set
+    private var caidoEn = 0L
+
+    /** Lo caído ya desapareció de la lista: si está, es que volvió. */
+    private var fuera = false
+
+    /** El Bluetooth elegido no estaba al empezar a hablar. */
+    private var pendiente = false
+
+    /** Por dónde entra la voz de verdad; -1 si no se habla. */
+    @Volatile var enUso = -1
+
+    /** Hace rato que no entra nada. */
+    @Volatile var sinSonido = false
+
+    /** Lo último contado a la PC del micrófono: clase, respaldo y nombre. */
+    private var microfono: Triple<Int, Boolean, String>? = null
+
+    /** Qué micrófono toca ahora, como lo da [Nativo.elegirMicrofono]. */
+    @Synchronized
+    fun eleccion(context: Context): Int {
+        val audio = context.getSystemService(AudioManager::class.java)
+        var cable = Entradas.buscar(audio, Nativo.CABLE) != null
+        var bluetooth = Entradas.buscar(audio, Nativo.BLUETOOTH) != null
+        if (caido != 0) {
+            if (!(if (caido == Nativo.CABLE) cable else bluetooth)) {
+                fuera = true
+            } else if (!fuera && SystemClock.elapsedRealtime() - caidoEn < ESPERA) {
+                // Recién caído, Android aún puede listarlo: no ha vuelto.
+                if (caido == Nativo.CABLE) cable = false else bluetooth = false
+            }
+        }
+        val elegido = Nativo.elegirMicrofono(Ajustes.microfono, cable, bluetooth, caido, pendiente)
+        caido = elegido shr 5 and 3
+        return elegido
+    }
+
+    @Synchronized
+    fun caer(clase: Int) {
+        caido = clase
+        caidoEn = SystemClock.elapsedRealtime()
+        fuera = false
+    }
+
+    /** El Bluetooth elegido no está: cuando llegue se ofrece, no entra solo. */
+    @Synchronized
+    fun aplazar() {
+        pendiente = true
+    }
+
+    /** La persona eligió o pidió volver: ya no hay nada caído ni aplazado. */
+    @Synchronized
+    fun levantar() {
+        caido = 0
+        pendiente = false
+    }
+
+    /** Le cuenta a la PC con qué micrófono se escucha, solo si cambió. */
+    @Synchronized
+    fun contarMicrofono(clase: Int, respaldo: Boolean, nombre: String) {
+        val nuevo = Triple(clase, respaldo, nombre)
+        if (nuevo == microfono) return
+        microfono = nuevo
+        if (id != 0L) Nativo.avisarMicrofono(id, clase, respaldo, nombre)
+    }
 
     /**
      * Llamada entrando o en curso, del teléfono o de otra app. Mientras dure no
@@ -165,6 +237,7 @@ object Enlace {
     private fun abrir(nuevo: Long) {
         id = nuevo
         Nativo.avisar(nuevo, mic, Build.MODEL)
+        microfono?.let { (clase, respaldo, nombre) -> Nativo.avisarMicrofono(nuevo, clase, respaldo, nombre) }
         calidad(Ajustes.voz.kbit)
     }
 

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use enlace::Error;
-use enlace::estado::{Escucha, Mic, Modo};
+use enlace::estado::{Clase, Escucha, Mic, Modo};
 use enlace::identidad::Identidad;
 use enlace::voz::Voz;
 
@@ -79,6 +79,18 @@ pub fn avisar(id: i64, mic: i32, nombre: &str) {
     };
     if let Some(cliente) = cliente(id) {
         cliente.avisar(mic, nombre);
+    }
+}
+
+/// `clase`: 0 celular, 1 cable, 2 Bluetooth.
+pub fn avisar_microfono(id: i64, clase: i32, respaldo: bool, nombre: &str) {
+    let clase = match clase {
+        1 => Clase::Cable,
+        2 => Clase::Bluetooth,
+        _ => Clase::Celular,
+    };
+    if let Some(cliente) = cliente(id) {
+        cliente.avisar_microfono(clase, respaldo, nombre);
     }
 }
 

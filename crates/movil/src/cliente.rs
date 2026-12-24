@@ -9,7 +9,7 @@ use audio::codec::Codificador;
 use audio::trama::{CABECERA, Trama};
 use bytes::{Bytes, BytesMut};
 use enlace::Error;
-use enlace::estado::{Escucha, LATIDO_HABLANDO, LATIDO_QUIETO, Mensaje, Mic, Modo, Pedido, SILENCIO};
+use enlace::estado::{Clase, Escucha,LATIDO_HABLANDO, LATIDO_QUIETO, Mensaje, Mic, Modo, Pedido, SILENCIO};
 use enlace::identidad::{Huella, Identidad};
 use enlace::invitacion::Invitacion;
 use enlace::protocolo::Saludo;
@@ -84,6 +84,8 @@ struct Enlace {
     ultima: Instant,
     mic: Mic,
     nombre: String,
+    /// Con qué micrófono se escucha; `None` hasta que la app lo diga.
+    microfono: Option<(Clase, bool, String)>,
 }
 
 pub struct Cliente {
@@ -149,6 +151,7 @@ impl Cliente {
             ultima: Instant::now(),
             mic: Mic::Apagado,
             nombre: String::new(),
+            microfono: None,
         }));
         let cambio = Arc::new(Notify::new());
         let tarea = entorno.spawn(mantener(identidad, pc, enlace.clone(), cambio.clone()));
@@ -198,6 +201,16 @@ impl Cliente {
         let mut e = cerrojo(&self.enlace);
         if e.mic != mic || e.nombre != nombre {
             (e.mic, e.nombre) = (mic, nombre.to_string());
+            self.cambio.notify_one();
+        }
+    }
+
+    /// Con qué micrófono se escucha, para que la PC lo muestre.
+    pub fn avisar_microfono(&self, clase: Clase, respaldo: bool, nombre: &str) {
+        let mut e = cerrojo(&self.enlace);
+        let nuevo = Some((clase, respaldo, nombre.to_string()));
+        if e.microfono != nuevo {
+            e.microfono = nuevo;
             self.cambio.notify_one();
         }
     }
@@ -271,14 +284,21 @@ async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify) {
             }
             _ = cambio.notified() => {}
         }
-        let aviso = {
+        let (aviso, microfono) = {
             let e = cerrojo(enlace);
             let ritmo = if e.mic == Mic::Encendido { LATIDO_HABLANDO } else { LATIDO_QUIETO };
             proximo = tokio::time::Instant::now() + ritmo;
-            Mensaje::Celular { mic: e.mic, pedido: e.pedido, nombre: e.nombre.clone() }
+            let microfono = e.microfono.clone().map(|(clase, respaldo, nombre)| Mensaje::Microfono {
+                clase,
+                respaldo,
+                nombre,
+            });
+            (Mensaje::Celular { mic: e.mic, pedido: e.pedido, nombre: e.nombre.clone() }, microfono)
         };
-        // Si no sale, el siguiente latido lo repite.
-        let _ = sesion.enviar(Bytes::from(aviso.codificar()));
+        // Si no salen, el siguiente latido los repite.
+        for aviso in std::iter::once(aviso).chain(microfono) {
+            let _ = sesion.enviar(Bytes::from(aviso.codificar()));
+        }
     }
 }
 

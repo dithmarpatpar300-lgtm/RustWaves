@@ -33,6 +33,41 @@ fn una_consola_congelada_no_detiene_a_quien_avisa() {
     assert!(antes.elapsed() < Duration::from_secs(1));
 }
 
+/// Energía de cada trozo de 10 ms que sale, con la trama `perdida` sin llegar.
+fn oido(perdida: Option<u32>) -> Vec<f32> {
+    let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));
+    let mut codificador = Codificador::nuevo().unwrap();
+    let mut reproductor = Reproductor::nuevo(mezcla.clone(), 48_000, None).unwrap();
+    let mut salida = Vec::new();
+    for seq in 0..10u32 {
+        // Silencio y, desde la trama 5, algo parecido a una voz.
+        let pcm: [i16; MUESTRAS] = std::array::from_fn(|n| {
+            let t = (seq as usize * MUESTRAS + n) as f32 / 48_000.0;
+            let armonico = |h: f32| (t * 150.0 * h * std::f32::consts::TAU).sin();
+            if seq < 5 { 0 } else { ([1.0, 2.0, 3.0, 4.0, 5.0f32].map(armonico).into_iter().sum::<f32>() * 3_000.0) as i16 }
+        });
+        let carga = codificador.codificar(&pcm).unwrap();
+        if Some(seq) != perdida {
+            cerrojo(&mezcla.colchon).meter(Trama { seq, carga }, Duration::from_millis(u64::from(seq) * 10));
+        }
+        // Dos tramas por delante: al faltar una, la siguiente ya está.
+        if seq >= 2 {
+            let mut bloque = [0.0; MUESTRAS];
+            reproductor.llenar(&mut bloque);
+            salida.push(bloque.iter().map(|m| m * m).sum());
+        }
+    }
+    salida
+}
+
+#[test]
+fn una_trama_perdida_se_recupera_con_la_siguiente() {
+    let (bien, con_perdida) = (oido(None), oido(Some(5)));
+    let trama = bien.iter().fold(0.0f32, |a, e| a.max(*e));
+    let falta: f32 = bien.iter().zip(&con_perdida).map(|(b, p)| (b - p).abs()).sum();
+    assert!(falta < trama / 4.0, "{falta} de {trama}: {bien:?} {con_perdida:?}");
+}
+
 #[test]
 fn lo_que_entra_al_colchon_sale_con_sonido() {
     let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));

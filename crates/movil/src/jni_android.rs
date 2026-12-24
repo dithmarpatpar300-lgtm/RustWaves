@@ -6,7 +6,7 @@ use jni::errors::{Error, ThrowRuntimeExAndDefault};
 use jni::objects::{JByteArray, JObject, JShortArray, JString};
 use jni::sys::{jboolean, jint, jlong};
 
-use crate::puerta;
+use crate::{microfono, puerta};
 
 fn fallo(e: enlace::Error) -> Error {
     Error::ParseFailed(e.to_string())
@@ -87,6 +87,50 @@ pub extern "system" fn Java_pe_rustwaves_Nativo_avisar<'a>(
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_avisarMicrofono<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    clase: jint,
+    respaldo: jboolean,
+    nombre: JString<'a>,
+) {
+    env.with_env(|env| -> Result<_, Error> {
+        puerta::avisar_microfono(id, clase, respaldo, &nombre.try_to_string(env)?);
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_elegirMicrofono<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    preferencia: jint,
+    cable: jboolean,
+    bluetooth: jboolean,
+    caido: jint,
+    pendiente: jboolean,
+) -> jint {
+    microfono::en_numeros(preferencia, cable, bluetooth, caido, pendiente)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_vigilarMicrofono<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    estado: jint,
+    pedido: jint,
+    presente: jboolean,
+    ruta: jint,
+    silenciado: jboolean,
+    llamada: jboolean,
+    desde_ms: jlong,
+) -> jint {
+    microfono::vigilar_en_numeros(estado, pedido, presente, ruta, silenciado, llamada, desde_ms)
 }
 
 #[unsafe(no_mangle)]

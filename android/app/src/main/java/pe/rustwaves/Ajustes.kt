@@ -34,6 +34,11 @@ object Ajustes {
             Enlace.ganancia = Math.pow(2.0, (valor.volumen - 50) / 25.0).toFloat()
         }
 
+    /** El micrófono elegido: 0 automático, 1 celular, 2 cable, 3 Bluetooth. */
+    var microfono: Int
+        get() = datos.getInt("microfono", 0)
+        set(valor) = datos.edit().putInt("microfono", valor).apply()
+
     var luz: Boolean
         get() = datos.getBoolean("luz", true)
         set(valor) = datos.edit().putBoolean("luz", valor).apply()

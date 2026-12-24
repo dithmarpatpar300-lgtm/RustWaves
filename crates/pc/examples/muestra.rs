@@ -8,14 +8,15 @@
 //! también el apagado de la onda. Los estados `celulares`, `preguntar`,
 //! `noguardo` y `ninguno` abren la lista de celulares; `sonido`, `filtros`,
 //! `efectos`, `enlace` y `aspecto`, los ajustes; `ayuda`, la de «?». Con
-//! `cruda`, el celular captura «Sin tratar».
+//! `cruda`, el celular captura «Sin tratar». `cablemic`, `bluetooth` y
+//! `respaldo` cambian el micrófono que dice usar.
 
 use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use enlace::estado::{Mic, Modo};
+use enlace::estado::{Clase, Mic, Modo};
 use enlace::identidad::Identidad;
 use enlace::voz::{CAPTURA, Captura, Voz};
 use pc::fichas::{self, Fecha, Ficha};
@@ -82,6 +83,9 @@ fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
         "mudo" => mezcla.fijar_modo(Modo::Silenciado),
         "prueba" => mezcla.fijar_modo(Modo::Prueba),
         "apagado" => v.mic = Mic::Apagado,
+        "cablemic" => v.usado = Some((Clase::Cable, false, String::new())),
+        "bluetooth" => v.usado = Some((Clase::Bluetooth, false, "Audífonos de sala de Ana María".into())),
+        "respaldo" => v.usado = Some((Clase::Celular, true, String::new())),
         "llamada" => v.mic = Mic::Llamada,
         "cable" => v.cable = false,
         "fuera" => (v.conexion, v.mic) = (Conexion::Fuera, Mic::Apagado),
@@ -171,6 +175,7 @@ fn main() -> Result<(), eframe::Error> {
     let vista = Arc::new(Mutex::new(Vista {
         conexion: Conexion::Conectado,
         mic: Mic::Encendido,
+        usado: Some((Clase::Celular, false, String::new())),
         fichas: [(huella, ficha("Pixel 8", 0)), (otro, ficha("Galaxy A55", 1))].into(),
         huella: Some(huella),
         conocidos: vec![huella, otro],

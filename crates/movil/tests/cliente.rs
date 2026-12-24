@@ -8,7 +8,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use enlace::confianza::Confianza;
-use enlace::estado::{Mic, Modo};
+use enlace::estado::{Clase, Mic, Modo};
 use enlace::identidad::Identidad;
 use enlace::sesion::Servidor;
 use enlace::voz::{RUIDO, VOLUMEN, Voz};
@@ -28,11 +28,15 @@ struct Pc {
     carpeta: PathBuf,
     identidad: Vec<u8>,
     /// Lo último que el celular dijo de sí.
-    oido: Oido,
+    oido: Arc<Oido>,
     _salida: Salida,
 }
 
-type Oido = Arc<Mutex<Option<(Mic, String)>>>;
+#[derive(Default)]
+struct Oido {
+    celular: Mutex<Option<(Mic, String)>>,
+    microfono: Mutex<Option<(Clase, bool, String)>>,
+}
 
 impl Pc {
     fn abrir(nombre: &str) -> Pc {
@@ -44,7 +48,7 @@ impl Pc {
         let salida = abrir(&mezcla, Destino::Muda, None).unwrap();
         let conexiones = Arc::new(AtomicUsize::new(0));
         let puerto = "127.0.0.1:0".parse().unwrap();
-        let oido = Oido::default();
+        let oido = Arc::<Oido>::default();
         let (servidor, tarea) = escuchar(&entorno, &carpeta, &identidad, puerto, &mezcla, &conexiones, &oido);
         Pc { entorno, servidor: Some(servidor), tarea, mezcla, conexiones, carpeta, identidad, oido, _salida: salida }
     }
@@ -95,7 +99,7 @@ fn escuchar(
     direccion: SocketAddr,
     mezcla: &Arc<Mezcla>,
     conexiones: &Arc<AtomicUsize>,
-    oido: &Oido,
+    oido: &Arc<Oido>,
 ) -> (Arc<Servidor>, JoinHandle<()>) {
     let _dentro = entorno.enter();
     let confianza = Confianza::cargar(&carpeta.join("confianza.txt")).unwrap();
@@ -111,8 +115,13 @@ fn escuchar(
             ADIOSES.fetch_add(1, Ordering::Relaxed);
         }
         Aviso::Celular(mic, nombre) => {
-            if let Ok(mut oido) = suyo.lock() {
+            if let Ok(mut oido) = suyo.celular.lock() {
                 *oido = Some((mic, nombre));
+            }
+        }
+        Aviso::Microfono(clase, respaldo, nombre) => {
+            if let Ok(mut oido) = suyo.microfono.lock() {
+                *oido = Some((clase, respaldo, nombre));
             }
         }
         Aviso::Voz(_) | Aviso::SinNoticias | Aviso::NoSeGuardo(_) => {}
@@ -193,8 +202,8 @@ fn cada_lado_se_entera_del_otro() {
     let (cliente, _) = emparejar(&pc);
     cliente.avisar(Mic::Encendido, "Prueba");
     let limite = Instant::now() + Duration::from_secs(2);
-    while pc.oido.lock().unwrap().as_ref() != Some(&(Mic::Encendido, "Prueba".to_string())) {
-        assert!(Instant::now() < limite, "la PC no se enteró: {:?}", pc.oido.lock().unwrap());
+    while pc.oido.celular.lock().unwrap().as_ref() != Some(&(Mic::Encendido, "Prueba".to_string())) {
+        assert!(Instant::now() < limite, "la PC no se enteró: {:?}", pc.oido.celular.lock().unwrap());
         sleep(Duration::from_millis(20));
     }
     pc.mezcla.fijar_modo(Modo::Silenciado);
@@ -214,6 +223,19 @@ fn hasta(que: &str, cumple: impl Fn() -> bool) {
         assert!(Instant::now() < limite, "no pasó: {que}");
         sleep(Duration::from_millis(20));
     }
+}
+
+/// Qué micrófono usa el celular llega a la PC, y se repite con los latidos.
+#[test]
+fn la_pc_sabe_que_microfono_se_usa() {
+    let pc = Pc::abrir("microfono");
+    let (cliente, _) = emparejar(&pc);
+    cliente.avisar_microfono(Clase::Bluetooth, false, "Buds");
+    let dicho = Some((Clase::Bluetooth, false, "Buds".to_string()));
+    hasta("la PC sabe el micrófono", || *pc.oido.microfono.lock().unwrap() == dicho);
+    // Si ese datagrama se pierde, llega con el siguiente latido.
+    *pc.oido.microfono.lock().unwrap() = None;
+    hasta("se repite", || *pc.oido.microfono.lock().unwrap() == dicho);
 }
 
 /// El celular pide, la PC guarda, y lo que se cambia en la PC no se deshace

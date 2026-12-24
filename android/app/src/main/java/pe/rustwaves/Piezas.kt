@@ -18,6 +18,9 @@ const val SUAVE = 0xFFA3A3A3.toInt()
 const val RAYA = 0x17FFFFFF
 const val CLARO = 0xFFE6E6E6.toInt()
 
+/** Algo que conviene mirar, sin ser un fallo. */
+const val OJO = 0xFFFFB347.toInt()
+
 fun Context.dp(n: Float) = n * resources.displayMetrics.density
 
 fun Context.dp(n: Int) = dp(n.toFloat()).toInt()

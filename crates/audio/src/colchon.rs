@@ -156,6 +156,11 @@ impl Colchon {
         }
     }
 
+    /// La trama que toca sonar, si ya llegó.
+    pub fn proxima(&self) -> Option<&[u8]> {
+        self.tramas.get(&self.siguiente).map(Vec::as_slice)
+    }
+
     /// Número de secuencia de lo último que se sacó (sonido o pérdida).
     pub fn ultima_sacada(&self) -> u32 {
         self.siguiente.wrapping_sub(1) as u32

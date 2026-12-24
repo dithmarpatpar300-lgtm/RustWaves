@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 220" width="960" height="220" role="img" aria-label="Your voice travels from the phone to the PC">
+  <style>
+    .a{animation:a 1.4s linear infinite}
+    .b{animation:b 1.9s linear infinite}
+    .c{animation:c 3.1s linear infinite}
+    .onda{transform-origin:480px 110px;animation:voz 3.6s ease-in-out infinite}
+    @keyframes a{to{transform:translateX(200px)}}
+    @keyframes b{to{transform:translateX(150px)}}
+    @keyframes c{to{transform:translateX(300px)}}
+    @keyframes voz{0%,100%{transform:scaleY(.45)}22%{transform:scaleY(1)}40%{transform:scaleY(.6)}63%{transform:scaleY(.95)}80%{transform:scaleY(.3)}}
+    @media (prefers-reduced-motion:reduce){.a,.b,.c,.onda{animation:none}}
+  </style>
+  <defs>
+    <linearGradient id="fundido" x1="190" x2="770" y1="0" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#000"/>
+      <stop offset=".22" stop-color="#fff"/>
+      <stop offset=".78" stop-color="#fff"/>
+      <stop offset="1" stop-color="#000"/>
+    </linearGradient>
+    <mask id="tramo" maskUnits="userSpaceOnUse" x="190" y="0" width="580" height="220">
+      <rect x="190" width="580" height="220" fill="url(#fundido)"/>
+    </mask>
+  </defs>
+
+  <rect width="960" height="220" rx="24" fill="#000"/>
+
+  <g mask="url(#tramo)" fill="none" stroke-linecap="round">
+    <g class="onda">
+      <path class="c" stroke="#ff9628" stroke-width="1.5" opacity=".35" d="M-120 110q75-150 150 0t150 0t150 0t150 0t150 0t150 0t150 0t150 0"/>
+      <path class="b" stroke="#ce301e" stroke-width="2.5" opacity=".75" d="M30 110q37.5-72 75 0t75 0t75 0t75 0t75 0t75 0t75 0t75 0t75 0t75 0t75 0t75 0"/>
+      <path class="a" stroke="#f74c00" stroke-width="4" d="M-20 110q50-108 100 0t100 0t100 0t100 0t100 0t100 0t100 0t100 0t100 0t100 0"/>
+    </g>
+  </g>
+
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="88" y="45" width="68" height="130" rx="14" stroke="#e6e6e6" stroke-width="3"/>
+    <path d="M112 57h20" stroke="#666" stroke-width="3"/>
+    <g stroke="#f74c00" stroke-width="3.5">
+      <rect x="115" y="88" width="14" height="28" rx="7"/>
+      <path d="M106 107a16 16 0 0 0 32 0M122 123v11"/>
+    </g>
+
+    <rect x="790" y="56" width="120" height="82" rx="10" stroke="#e6e6e6" stroke-width="3"/>
+    <path d="M850 138v20M826 162h48" stroke="#e6e6e6" stroke-width="3"/>
+    <g stroke="#f74c00" stroke-width="3.5">
+      <path d="M826 97h6l5-14 8 30 8-38 8 34 5-12h8"/>
+    </g>
+  </g>
+</svg>

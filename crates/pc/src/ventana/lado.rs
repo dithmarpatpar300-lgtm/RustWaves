@@ -3,7 +3,9 @@
 
 use std::time::{Duration, Instant};
 
+use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{Align2, Color32, CornerRadius, Rect, Ui, pos2, vec2};
+use enlace::estado::Clase;
 
 use super::ajustes::Ajustes;
 use super::piezas::{self, BAJA, BUENA, Icono, MEDIA, NADA, Opcion, SUAVE, TEXTO, Tono, VOZ, letra, negrita, raya, texto};
@@ -30,8 +32,10 @@ impl Ventana {
         let x = rect.min.x + 12.0..=rect.max.x - 12.0;
         let (izq, der) = (*x.start(), *x.end());
 
-        // El celular y cómo llega su señal.
-        let caja = Rect::from_min_size(rect.min, vec2(rect.width(), 96.0));
+        // El celular, cómo llega su señal y con qué micrófono escucha.
+        let usado = v.usado.as_ref().filter(|_| v.conexion == Conexion::Conectado);
+        let alto = if usado.is_some() { 126.0 } else { 96.0 };
+        let caja = Rect::from_min_size(rect.min, vec2(rect.width(), alto));
         piezas::tarjeta(ui, caja);
         let y = caja.min.y + 26.0;
         let avatar = Rect::from_center_size(pos2(izq + 17.0, y), vec2(34.0, 34.0));
@@ -68,6 +72,30 @@ impl Ventana {
         texto(ui, pos2(escrito.max.x + 8.0, y), Align2::LEFT_CENTER, nota, letra(12.5), SUAVE);
         if piezas::enlace(ui, "celulares", pos2(der, y), Align2::RIGHT_CENTER, t.celulares) {
             self.ir(Sitio::Celulares);
+        }
+
+        // El micrófono se elige en el celular: aquí solo se lee.
+        if let Some((clase, respaldo, bluetooth)) = usado {
+            raya(ui, x.clone(), caja.min.y + 96.0);
+            let y = caja.min.y + 110.0;
+            let titulo = texto(ui, pos2(izq, y), Align2::LEFT_CENTER, t.microfono, letra(12.5), SUAVE);
+            let mut fin = der;
+            if *respaldo {
+                let nota = format!("· {}", t.de_respaldo);
+                fin = texto(ui, pos2(fin, y), Align2::RIGHT_CENTER, &nota, letra(12.5), MEDIA).min.x - 4.0;
+            }
+            let cual = match clase {
+                Clase::Celular => t.celular,
+                Clase::Cable => t.con_cable,
+                Clase::Bluetooth if bluetooth.is_empty() => t.audifonos_bt,
+                Clase::Bluetooth => bluetooth,
+            };
+            // Un nombre largo se corta con puntos.
+            let mut trabajo = LayoutJob::simple_singleline(cual.into(), letra(12.5), TEXTO);
+            trabajo.wrap = TextWrapping::truncate_at_width(fin - titulo.max.x - 10.0);
+            let escrito = ui.painter().layout_job(trabajo);
+            let lugar = pos2(fin - escrito.size().x, y - escrito.size().y / 2.0);
+            ui.painter().galley(lugar, escrito, TEXTO);
         }
 
         // Lo que hay que elegir en las aplicaciones.

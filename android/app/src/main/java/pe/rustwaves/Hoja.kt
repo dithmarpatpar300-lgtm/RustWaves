@@ -79,7 +79,14 @@ class Hoja(context: Context, private val acciones: Acciones) : FrameLayout(conte
 
     /** Todo lo que cambia lo que se ve aquí. */
     private fun clave() =
-        listOf(Ajustes.voz, Enlace.estado == Nativo.CONECTADO, Enlace.pc, Ajustes.ingles, pestana, pregunta != 0L)
+        listOf(Ajustes.voz, Enlace.estado == Nativo.CONECTADO, Enlace.pc, Ajustes.ingles, pestana, pregunta != 0L, porBluetooth())
+
+    /** Si la voz entra, o entrará, por un Bluetooth. */
+    private fun porBluetooth(): Boolean {
+        val enUso = Enlace.enUso
+        val clase = if (Enlace.hablando && enUso >= 0) enUso else Enlace.eleccion(context) and 3
+        return clase == Nativo.BLUETOOTH
+    }
 
     /** Rearma si algo cambió, sin estorbar a un dedo ni cortar una animación. */
     fun mirar() {
@@ -138,13 +145,22 @@ class Hoja(context: Context, private val acciones: Acciones) : FrameLayout(conte
         barra(b, tx("Volumen", "Volume"), voz.volumen, { "$it%" }) { Enlace.pedir(Voz.VOLUMEN, Ajustes.voz.copy(volumen = it)) }
         val sinTratar = context.getSystemService(AudioManager::class.java)
             .getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+        // Por Bluetooth, «Sin tratar» entrega solo silencio: se usa «Natural».
+        val porBluetooth = porBluetooth()
         grupo(
             b,
             tx("Captura del celular", "Phone capture"),
             listOf(tx("Limpia", "Clean"), tx("Natural", "Natural"), tx("Sin tratar", "Raw")),
-            voz.captura,
-            { it != Voz.SIN_TRATAR || sinTratar },
+            if (porBluetooth && voz.captura == Voz.SIN_TRATAR) Voz.NATURAL else voz.captura,
+            { it != Voz.SIN_TRATAR || sinTratar && !porBluetooth },
         ) { Enlace.pedir(Voz.CAPTURA, Ajustes.voz.copy(captura = it)) }
+        if (porBluetooth) {
+            val nota = context.texto(12f, OJO).apply {
+                text = tx("«Sin tratar» no funciona con Bluetooth.", "«Raw» doesn't work over Bluetooth.")
+                gravity = Gravity.CENTER
+            }
+            b.addView(nota, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = context.dp(10) })
+        }
         llave(b, tx("Nivelar la voz", "Level the voice"), voz.nivelar) {
             Enlace.pedir(Voz.NIVELAR, Ajustes.voz.copy(nivelar = it))
         }

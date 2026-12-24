@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use enlace::confianza::Confianza;
-use enlace::estado::{Mic, Modo};
+use enlace::estado::{Clase, Mic, Modo};
 use enlace::identidad::Huella;
 use enlace::sesion::{Corte, Servidor};
 use enlace::voz::{Campos, Voz};
@@ -53,6 +53,9 @@ pub enum FalloCodigo {
 pub struct Vista {
     pub conexion: Conexion,
     pub mic: Mic,
+    /// Con qué micrófono escucha, si está de respaldo y el nombre del
+    /// Bluetooth; `None` si no lo dijo (una app de antes).
+    pub usado: Option<(Clase, bool, String)>,
     /// Lo que se sabe de cada celular.
     pub fichas: Fichas,
     pub huella: Option<Huella>,
@@ -106,7 +109,7 @@ impl Vista {
                     }
                 }
                 (self.conexion, self.mic, self.huella) = (Conexion::Conectado, Mic::Apagado, Some(*huella));
-                self.codigo_fallido = None;
+                (self.codigo_fallido, self.usado) = (None, None);
                 self.visto(*huella);
                 // De quien ya estaba emparejado sin ficha no se inventa la fecha.
                 if *por_codigo {
@@ -115,13 +118,14 @@ impl Vista {
                 }
             }
             // Lo último que manda un celular recién olvidado no cuenta.
-            Aviso::Celular(..) | Aviso::Voz(_) if self.huella.is_none() => {}
+            Aviso::Celular(..) | Aviso::Microfono(..) | Aviso::Voz(_) if self.huella.is_none() => {}
             Aviso::Celular(mic, nombre) => {
                 (self.conexion, self.mic) = (Conexion::Conectado, *mic);
                 if let Some(huella) = self.huella.filter(|_| !nombre.is_empty()) {
                     self.fichas.entry(huella).or_default().nombre.clone_from(nombre);
                 }
             }
+            Aviso::Microfono(clase, respaldo, nombre) => self.usado = Some((*clase, *respaldo, nombre.clone())),
             Aviso::Voz(voz) => {
                 if let Some(huella) = self.huella {
                     self.fichas.entry(huella).or_default().voz = *voz;
@@ -131,7 +135,7 @@ impl Vista {
             // De un celular olvidado no queda nada que mostrar.
             Aviso::Desconectado(huella, corte) if self.conocidos.contains(huella) => {
                 self.conexion = if *corte == Corte::Adios { Conexion::Fuera } else { Conexion::Perdida };
-                self.mic = Mic::Apagado;
+                (self.mic, self.usado) = (Mic::Apagado, None);
                 self.visto(*huella);
             }
             Aviso::Desconectado(..) => {}
@@ -340,7 +344,7 @@ impl Escucha {
                 Aviso::Conectado(h, _) => suyo.decir(format!("Conectado: {h}")),
                 Aviso::Desconectado(h, _) => suyo.decir(format!("Se desconectó: {h}")),
                 Aviso::NoSeGuardo(e) => suyo.decir(format!("No se pudo guardar el emparejamiento: {e}")),
-                Aviso::Celular(..) | Aviso::Voz(_) | Aviso::SinNoticias => {}
+                Aviso::Celular(..) | Aviso::Microfono(..) | Aviso::Voz(_) | Aviso::SinNoticias => {}
             }
             // Uno que se olvidó mientras entraba ya no cuenta.
             if let Aviso::Conectado(huella, _) = &aviso
@@ -352,6 +356,7 @@ impl Escucha {
             let mut vista = cerrojo(&suyo.vista);
             let de = |v: &Vista| v.huella.and_then(|h| v.fichas.get(&h).cloned());
             let antes = (vista.conexion, vista.mic, vista.huella, vista.codigo_fallido);
+            let usado = vista.usado.clone();
             let ficha = de(&vista);
             // La voz se relee con el cerrojo: la ventana pudo cambiarla después.
             let aviso = match aviso {
@@ -367,7 +372,9 @@ impl Escucha {
             if ficha != ahora {
                 suyo.sin_guardar.store(true, Ordering::Relaxed);
             }
-            let cambio = ficha != ahora || antes != (vista.conexion, vista.mic, vista.huella, vista.codigo_fallido);
+            let cambio = ficha != ahora
+                || usado != vista.usado
+                || antes != (vista.conexion, vista.mic, vista.huella, vista.codigo_fallido);
             drop(vista);
             if cambio {
                 (suyo.oyente.cambio)();
@@ -707,6 +714,24 @@ mod pruebas {
         assert_eq!((v.conexion, v.mic), (Conexion::Fuera, Mic::Apagado));
         v.aplicar(&Aviso::Desconectado(h, Corte::Otro));
         assert_eq!(v.conexion, Conexion::Perdida);
+    }
+
+    #[test]
+    fn el_microfono_se_olvida_al_cambiar_de_sesion() {
+        let h = huella();
+        let mut v = Vista::default();
+        let buds = Aviso::Microfono(Clase::Bluetooth, false, "Buds".into());
+        // De un celular que no está no queda nada.
+        v.aplicar(&buds);
+        assert_eq!(v.usado, None);
+        v.aplicar(&Aviso::Conectado(h, false));
+        v.aplicar(&buds);
+        assert_eq!(v.usado, Some((Clase::Bluetooth, false, "Buds".into())));
+        v.aplicar(&Aviso::Desconectado(h, Corte::Adios));
+        assert_eq!(v.usado, None);
+        v.aplicar(&buds);
+        v.aplicar(&Aviso::Conectado(h, false));
+        assert_eq!(v.usado, None);
     }
 
     #[test]

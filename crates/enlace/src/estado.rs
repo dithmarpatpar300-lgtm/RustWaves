@@ -13,7 +13,8 @@ use crate::voz::{Campos, TODOS, Voz};
 const MARCA: u8 = 2;
 const DEL_CELULAR: u8 = 0;
 const DE_LA_PC: u8 = 1;
-/// Bytes del nombre del celular, como mucho.
+const DEL_MICROFONO: u8 = 2;
+/// Bytes de un nombre (del celular o de su micrófono), como mucho.
 pub const MAX_NOMBRE: usize = 40;
 
 /// El ritmo lo marca el celular, para no despertar su radio más de lo que
@@ -42,6 +43,16 @@ pub enum Modo {
     Prueba,
 }
 
+/// De dónde entra la voz en el celular.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Clase {
+    #[default]
+    Celular,
+    /// Un micrófono con cable, de 3,5 mm o USB.
+    Cable,
+    Bluetooth,
+}
+
 /// Dónde suena la voz.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Escucha {
@@ -64,6 +75,10 @@ pub struct Pedido {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mensaje {
     Celular { mic: Mic, pedido: Option<Pedido>, nombre: String },
+    /// Con qué micrófono escucha el celular. Va aparte para que una PC de
+    /// antes, que no lo conoce, siga entendiendo lo demás. `respaldo`: se está
+    /// en el del celular porque otro se cayó. `nombre`: el del Bluetooth.
+    Microfono { clase: Clase, respaldo: bool, nombre: String },
     /// `senal`: 0 sin medir, 1 baja, 2 media, 3 buena. `visto`: el último
     /// pedido aplicado.
     Pc { modo: Modo, senal: u8, escucha: Escucha, visto: u16, voz: Voz },
@@ -89,6 +104,10 @@ impl Mensaje {
                 let ([n0, n1], [c0, c1]) = (n.to_be_bytes(), campos.to_be_bytes());
                 let cabeza = [MARCA, DEL_CELULAR, *mic as u8, n0, n1, c0, c1];
                 [&cabeza[..], &voz.empacar().to_be_bytes(), limpiar(nombre).as_bytes()].concat()
+            }
+            Mensaje::Microfono { clase, respaldo, nombre } => {
+                let cabeza = [MARCA, DEL_MICROFONO, *clase as u8, u8::from(*respaldo)];
+                [&cabeza[..], limpiar(nombre).as_bytes()].concat()
             }
             Mensaje::Pc { modo, senal, escucha, visto, voz } => {
                 let [n0, n1] = visto.to_be_bytes();
@@ -116,6 +135,16 @@ impl Mensaje {
                     _ => return None,
                 };
                 Some(Mensaje::Celular { mic, pedido, nombre: limpiar(std::str::from_utf8(nombre).ok()?) })
+            }
+            [MARCA, DEL_MICROFONO, clase, respaldo @ 0..=1, nombre @ ..] if nombre.len() <= MAX_NOMBRE => {
+                let clase = match clase {
+                    0 => Clase::Celular,
+                    1 => Clase::Cable,
+                    2 => Clase::Bluetooth,
+                    _ => return None,
+                };
+                let nombre = limpiar(std::str::from_utf8(nombre).ok()?);
+                Some(Mensaje::Microfono { clase, respaldo: *respaldo == 1, nombre })
             }
             [MARCA, DE_LA_PC, modo, senal @ 0..=3, escucha, n0, n1, v0, v1, v2, v3] => {
                 let modo = match modo {
@@ -152,6 +181,8 @@ mod pruebas {
         for m in [
             celular(Mic::Llamada, None, "Pixel 8"),
             celular(Mic::Encendido, Some(Pedido { n: 40_000, campos: TODOS, voz }), ""),
+            Mensaje::Microfono { clase: Clase::Bluetooth, respaldo: false, nombre: "Buds".into() },
+            Mensaje::Microfono { clase: Clase::Celular, respaldo: true, nombre: String::new() },
             Mensaje::Pc { modo: Modo::Prueba, senal: 3, escucha: Escucha::Apps, visto: 40_000, voz },
         ] {
             assert_eq!(Mensaje::leer(&m.codificar()), Some(m));
@@ -184,6 +215,16 @@ mod pruebas {
         }
         let largo = [celular(Mic::Apagado, None, "").codificar(), vec![b'a'; MAX_NOMBRE + 1]].concat();
         assert_eq!(Mensaje::leer(&largo), None);
+        for malo in [&[2, 2, 3, 0][..], &[2, 2, 0, 2], &[2, 2, 0], &[2, 2, 0, 0, 0xff]] {
+            assert_eq!(Mensaje::leer(malo), None, "{malo:?}");
+        }
+    }
+
+    /// Una PC de antes sigue entendiendo al celular de ahora.
+    #[test]
+    fn el_aviso_del_celular_no_cambia() {
+        let de_siempre = [&[2, 0, 1, 0, 0, 0, 0][..], &Voz::default().empacar().to_be_bytes(), b"a"].concat();
+        assert_eq!(celular(Mic::Encendido, None, "a").codificar(), de_siempre);
     }
 
     #[test]
@@ -193,5 +234,10 @@ mod pruebas {
             panic!("no se leyó");
         };
         assert_eq!(nombre, format!("a{}", "ñ".repeat(19)));
+        let m = Mensaje::Microfono { clase: Clase::Bluetooth, respaldo: false, nombre: "a\n".repeat(60) };
+        let Some(Mensaje::Microfono { nombre, .. }) = Mensaje::leer(&m.codificar()) else {
+            panic!("no se leyó");
+        };
+        assert_eq!(nombre, "a".repeat(MAX_NOMBRE));
     }
 }
