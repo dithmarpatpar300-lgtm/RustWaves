@@ -1,0 +1,67 @@
+//! Compresión Opus: tramas de 10 ms, mono, pensadas para voz.
+
+use opus::{Application, Bitrate, Channels, Decoder, Encoder};
+
+use crate::{Error, FRECUENCIA, MAX_CARGA, MUESTRAS};
+
+const BITS_POR_SEGUNDO: i32 = 32_000;
+/// De 0 a 10. En voz mono, 5 suena casi igual que el 9 de fábrica y el
+/// procesador del celular trabaja bastante menos.
+const ESFUERZO: i32 = 5;
+/// Pérdida para la que se prepara la corrección de errores, en porcentaje.
+const PERDIDA_PREVISTA: i32 = 5;
+
+fn libreria(e: opus::Error) -> Error {
+    Error::Libreria(e.to_string())
+}
+
+pub struct Codificador(Encoder);
+
+impl Codificador {
+    pub fn nuevo() -> Result<Codificador, Error> {
+        let mut c = Encoder::new(FRECUENCIA, Channels::Mono, Application::Voip).map_err(libreria)?;
+        c.set_bitrate(Bitrate::Bits(BITS_POR_SEGUNDO)).map_err(libreria)?;
+        c.set_inband_fec(true).map_err(libreria)?;
+        c.set_packet_loss_perc(PERDIDA_PREVISTA).map_err(libreria)?;
+        c.set_complexity(ESFUERZO).map_err(libreria)?;
+        Ok(Codificador(c))
+    }
+
+    /// Bits por segundo, de 16 000 a 64 000. A más, mejor suena y más ocupa.
+    pub fn calidad(&mut self, bits: i32) -> Result<(), Error> {
+        self.0.set_bitrate(Bitrate::Bits(bits.clamp(16_000, 64_000))).map_err(libreria)
+    }
+
+    pub fn codificar(&mut self, pcm: &[i16; MUESTRAS]) -> Result<Vec<u8>, Error> {
+        self.0.encode_vec(pcm, MAX_CARGA).map_err(libreria)
+    }
+
+    /// Como `codificar`, escribiendo en `salida`. Devuelve cuántos bytes.
+    pub fn codificar_en(&mut self, pcm: &[i16; MUESTRAS], salida: &mut [u8]) -> Result<usize, Error> {
+        self.0.encode(pcm, salida).map_err(libreria)
+    }
+}
+
+pub struct Decodificador(Decoder);
+
+impl Decodificador {
+    pub fn nuevo() -> Result<Decodificador, Error> {
+        Decoder::new(FRECUENCIA, Channels::Mono).map(Decodificador).map_err(libreria)
+    }
+
+    /// `None` disimula una trama perdida.
+    pub fn decodificar(&mut self, carga: Option<&[u8]>) -> Result<[i16; MUESTRAS], Error> {
+        let mut pcm = [0i16; MUESTRAS];
+        // Para Opus, una entrada vacía también significa "se perdió".
+        let entrada = match carga {
+            Some([]) => return Err(Error::Formato),
+            Some(c) => c,
+            None => &[],
+        };
+        let escritas = self.0.decode(entrada, &mut pcm, false).map_err(libreria)?;
+        if escritas != MUESTRAS {
+            return Err(Error::Formato);
+        }
+        Ok(pcm)
+    }
+}

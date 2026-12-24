@@ -1,0 +1,459 @@
+//! La conexión cifrada: la PC escucha, el celular conecta y viajan datagramas.
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
+use quinn::{
+    ClientConfig, Connection, ConnectionError, Endpoint, ServerConfig, TransportConfig,
+    TransportErrorCode, VarInt,
+};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use tokio::sync::mpsc;
+use tokio::time::timeout;
+
+use crate::Error;
+use crate::confianza::Confianza;
+use crate::identidad::{Huella, Identidad};
+use crate::invitacion::{Invitacion, Pendiente};
+use crate::protocolo::{ACEPTADO, MAX_SALUDO, RECHAZADO, Saludo, codificar, leer};
+use crate::red::es_local;
+use crate::tls::{CualquierEquipo, SoloEstaPc, proveedor};
+
+const ALPN: &[u8] = b"rustwaves/1";
+const NOMBRE: &str = "rustwaves";
+/// Plazos para el apretón de manos y, después, para el saludo.
+const PLAZO_TLS: Duration = Duration::from_secs(2);
+const PLAZO_SALUDO: Duration = Duration::from_secs(3);
+const PLAZO_CONECTAR: Duration = Duration::from_secs(10);
+/// Pausa antes de reintentar cuando la PC está ocupada.
+const REINTENTO: Duration = Duration::from_millis(200);
+/// Conexiones sin autorizar que se atienden a la vez, en total y por dirección.
+const PENDIENTES: usize = 4;
+const PENDIENTES_POR_IP: usize = 2;
+/// Datagramas que caben, como mucho, en la cola de recepción.
+const MAX_EN_COLA: usize = 64 * 1024;
+/// Tope de ritmo por sesión; el audio usa unos 100 por segundo.
+const MAX_POR_SEGUNDO: u32 = 400;
+
+/// El motivo que escribe la otra parte no pasa a nuestros mensajes.
+fn perdida(e: ConnectionError) -> Error {
+    fallo(match e {
+        ConnectionError::TimedOut => "la otra parte dejó de responder",
+        ConnectionError::LocallyClosed => "la conexión ya estaba cerrada",
+        ConnectionError::ApplicationClosed(_) | ConnectionError::ConnectionClosed(_) => {
+            "la otra parte cerró la conexión"
+        }
+        _ => "se perdió la conexión",
+    })
+}
+
+fn fallo(e: impl std::fmt::Display) -> Error {
+    Error::Conexion(e.to_string())
+}
+
+fn transporte() -> Arc<TransportConfig> {
+    let mut t = TransportConfig::default();
+    t.max_concurrent_bidi_streams(VarInt::from_u32(1));
+    t.max_concurrent_uni_streams(VarInt::from_u32(0));
+    t.datagram_receive_buffer_size(Some(64 * 1024));
+    t.keep_alive_interval(Some(Duration::from_secs(2)));
+    t.max_idle_timeout(Some(VarInt::from_u32(10_000).into()));
+    Arc::new(t)
+}
+
+fn config_servidor(identidad: &Identidad) -> Result<ServerConfig, Error> {
+    let mut tls = rustls::ServerConfig::builder_with_provider(proveedor())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(fallo)?
+        .with_client_cert_verifier(Arc::new(CualquierEquipo))
+        .with_single_cert(
+            vec![identidad.certificado.clone()],
+            PrivateKeyDer::Pkcs8(identidad.clave.clone_key()),
+        )
+        .map_err(fallo)?;
+    tls.alpn_protocols = vec![ALPN.to_vec()];
+    let mut config = ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls).map_err(fallo)?));
+    config.transport_config(transporte());
+    // La dirección se revisó al entrar: una sesión no puede mudarse después.
+    config.migration(false);
+    config.max_incoming(16);
+    config.incoming_buffer_size_total(1024 * 1024);
+    Ok(config)
+}
+
+/// Configuración del lado que conecta: solo acepta a la PC con `huella_pc`.
+pub fn configuracion_cliente(identidad: &Identidad, huella_pc: Huella) -> Result<ClientConfig, Error> {
+    let mut tls = rustls::ClientConfig::builder_with_provider(proveedor())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(fallo)?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(SoloEstaPc(huella_pc)))
+        .with_client_auth_cert(
+            vec![identidad.certificado.clone()],
+            PrivateKeyDer::Pkcs8(identidad.clave.clone_key()),
+        )
+        .map_err(fallo)?;
+    tls.alpn_protocols = vec![ALPN.to_vec()];
+    let mut config = ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls).map_err(fallo)?));
+    config.transport_config(transporte());
+    Ok(config)
+}
+
+/// Códigos de cierre. El 0 es una despedida corriente; los demás le dicen al
+/// celular qué hacer.
+const CIERRE_OLVIDADO: u32 = 1;
+const CIERRE_REEMPLAZADO: u32 = 2;
+const CIERRE_SALIO: u32 = 3;
+
+/// Por qué terminó una sesión.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Corte {
+    /// Otro celular tomó el lugar.
+    Reemplazado,
+    /// La PC dejó de confiar en este.
+    Olvidado,
+    /// La persona cerró el programa de la PC.
+    Salio,
+    /// La otra parte se despidió (la app se cerró o la PC reabre la red).
+    Adios,
+    /// La red dejó de responder.
+    Otro,
+}
+
+/// Una conexión autorizada.
+pub struct Sesion {
+    conexion: Connection,
+    par: Huella,
+    por_codigo: bool,
+    /// Inicio de la ventana de un segundo y cuántos van.
+    ritmo: Mutex<(Instant, u32)>,
+}
+
+impl Sesion {
+    fn nueva(conexion: Connection, par: Huella) -> Sesion {
+        Sesion { conexion, par, por_codigo: false, ritmo: Mutex::new((Instant::now(), 0)) }
+    }
+
+    /// En la PC: el equipo acaba de entrar canjeando una invitación.
+    pub fn por_codigo(&self) -> bool {
+        self.por_codigo
+    }
+
+    fn dentro_del_ritmo(&self) -> bool {
+        let mut ritmo = cerrojo(&self.ritmo);
+        if ritmo.0.elapsed() >= Duration::from_secs(1) {
+            *ritmo = (Instant::now(), 0);
+        }
+        ritmo.1 = ritmo.1.saturating_add(1);
+        ritmo.1 <= MAX_POR_SEGUNDO
+    }
+
+    pub fn enviar(&self, datos: Bytes) -> Result<(), Error> {
+        self.conexion.send_datagram(datos).map_err(fallo)
+    }
+
+    /// Lo que pase del tope de ritmo se tira.
+    pub async fn recibir(&self) -> Result<Bytes, Error> {
+        loop {
+            let datos = self.conexion.read_datagram().await.map_err(perdida)?;
+            // quinn entrega lo que quedó en cola aunque ya esté cerrada; aquí no.
+            if let Some(motivo) = self.conexion.close_reason() {
+                return Err(perdida(motivo));
+            }
+            if self.dentro_del_ritmo() {
+                return Ok(datos);
+            }
+        }
+    }
+
+    /// Huella del equipo del otro lado.
+    pub fn par(&self) -> Huella {
+        self.par
+    }
+
+    pub fn cerrar(&self) {
+        self.conexion.close(VarInt::from_u32(0), b"adios");
+    }
+
+    /// Cierra avisando que otro equipo tomó el lugar.
+    pub fn reemplazar(&self) {
+        self.conexion.close(VarInt::from_u32(CIERRE_REEMPLAZADO), b"reemplazado");
+    }
+
+    /// `None` mientras la sesión sigue abierta.
+    pub fn corte(&self) -> Option<Corte> {
+        Some(match self.conexion.close_reason()? {
+            ConnectionError::ApplicationClosed(c) => match u64::from(c.error_code) as u32 {
+                CIERRE_OLVIDADO => Corte::Olvidado,
+                CIERRE_REEMPLAZADO => Corte::Reemplazado,
+                CIERRE_SALIO => Corte::Salio,
+                _ => Corte::Adios,
+            },
+            _ => Corte::Otro,
+        })
+    }
+}
+
+impl Drop for Sesion {
+    fn drop(&mut self) {
+        self.cerrar();
+    }
+}
+
+/// Lo que la PC recuerda entre conexiones, bajo un solo cerrojo para que
+/// autorizar y olvidar no se crucen.
+struct Estado {
+    confianza: Confianza,
+    pendiente: Option<Pendiente>,
+    abiertas: Vec<(Huella, Connection)>,
+}
+
+impl Estado {
+    fn autorizar(&mut self, saludo: Saludo, par: Huella, conexion: &Connection) -> Result<bool, Error> {
+        let permitido = match saludo {
+            Saludo::Conocido => self.confianza.contiene(&par),
+            Saludo::Emparejar(codigo) => {
+                let canjeado = self
+                    .pendiente
+                    .as_mut()
+                    .is_some_and(|p| p.canjear(&codigo, Instant::now()));
+                if canjeado {
+                    self.confianza.recordar(par)?;
+                }
+                canjeado
+            }
+        };
+        if permitido {
+            self.abiertas.retain(|(_, c)| c.close_reason().is_none());
+            self.abiertas.push((par, conexion.clone()));
+        }
+        Ok(permitido)
+    }
+}
+
+fn cerrojo<T>(dato: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Cada cambio deja el dato entero, así que un cerrojo envenenado se puede usar.
+    dato.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub struct Servidor {
+    punto: Endpoint,
+    huella: Huella,
+    direccion: SocketAddr,
+    estado: Arc<Mutex<Estado>>,
+    listas: tokio::sync::Mutex<mpsc::Receiver<Result<Sesion, Error>>>,
+}
+
+impl Servidor {
+    /// Escucha en `direccion`, que debe ser de la red local (no `0.0.0.0`).
+    /// Necesita un entorno de ejecución de tokio en marcha.
+    pub fn abrir(identidad: Identidad, confianza: Confianza, direccion: SocketAddr) -> Result<Servidor, Error> {
+        if !es_local(direccion.ip()) {
+            return Err(Error::Formato("la dirección no es de la red local"));
+        }
+        let punto = Endpoint::server(config_servidor(&identidad)?, direccion)?;
+        let direccion = punto.local_addr()?;
+        let estado = Arc::new(Mutex::new(Estado { confianza, pendiente: None, abiertas: Vec::new() }));
+        let (entrega, listas) = mpsc::channel(PENDIENTES);
+        tokio::spawn(escuchar(punto.clone(), estado.clone(), entrega));
+        Ok(Servidor {
+            punto,
+            huella: identidad.huella(),
+            direccion,
+            estado,
+            listas: tokio::sync::Mutex::new(listas),
+        })
+    }
+
+    pub fn direccion(&self) -> SocketAddr {
+        self.direccion
+    }
+
+    /// Los equipos emparejados.
+    pub fn conocidos(&self) -> Vec<Huella> {
+        cerrojo(&self.estado).confianza.lista()
+    }
+
+    /// Crea una invitación nueva; anula la anterior.
+    pub fn invitar(&self) -> Result<Invitacion, Error> {
+        let (pendiente, codigo) = Pendiente::nueva(Instant::now())?;
+        cerrojo(&self.estado).pendiente = Some(pendiente);
+        Ok(Invitacion { direccion: self.direccion, huella: self.huella, codigo })
+    }
+
+    /// Anula la invitación que estuviera esperando, por ejemplo al cerrar el QR.
+    pub fn cancelar_invitacion(&self) {
+        cerrojo(&self.estado).pendiente = None;
+    }
+
+    /// Espera la siguiente sesión autorizada. Devuelve un error de disco si un
+    /// emparejamiento válido no se pudo guardar.
+    pub async fn aceptar(&self) -> Result<Sesion, Error> {
+        self.listas.lock().await.recv().await.ok_or_else(|| fallo("el servidor se cerró"))?
+    }
+
+    /// Corta las sesiones avisando que el programa se cierra, para que el
+    /// celular apague el micrófono. Después ya no admite a nadie: un celular
+    /// que volviera antes de salir se quedaría sin saber por qué se cortó.
+    pub fn despedir(&self) {
+        cerrojo(&self.estado).pendiente = None;
+        self.punto.close(VarInt::from_u32(CIERRE_SALIO), b"salio");
+    }
+
+    /// Deja de confiar en un equipo, corta sus sesiones y anula la invitación.
+    pub fn olvidar(&self, huella: &Huella) -> Result<(), Error> {
+        let mut estado = cerrojo(&self.estado);
+        estado.pendiente = None;
+        // Se corta primero: un fallo de disco no puede dejar la sesión viva.
+        estado.abiertas.retain(|(h, conexion)| {
+            if h == huella {
+                conexion.close(VarInt::from_u32(CIERRE_OLVIDADO), b"olvidado");
+            }
+            h != huella
+        });
+        estado.confianza.olvidar(huella)
+    }
+}
+
+impl Drop for Servidor {
+    fn drop(&mut self) {
+        self.punto.close(VarInt::from_u32(0), b"cerrado");
+        cerrojo(&self.estado).confianza.soltar();
+    }
+}
+
+/// Si queda cupo para una conexión sin autorizar más desde `ip`.
+fn hay_cupo(pendientes: &[IpAddr], ip: IpAddr) -> bool {
+    pendientes.len() < PENDIENTES && pendientes.iter().filter(|p| **p == ip).count() < PENDIENTES_POR_IP
+}
+
+async fn escuchar(
+    punto: Endpoint,
+    estado: Arc<Mutex<Estado>>,
+    entrega: mpsc::Sender<Result<Sesion, Error>>,
+) {
+    let pendientes: Arc<Mutex<Vec<IpAddr>>> = Arc::default();
+    while let Some(entrante) = punto.accept().await {
+        let ip = entrante.remote_address().ip();
+        if !es_local(ip) {
+            entrante.ignore();
+            continue;
+        }
+        // Antes de gastar un cupo, quien llama demuestra que recibe en esa dirección.
+        if !entrante.remote_address_validated() {
+            // Solo falla si ya estaba validada, y no lo está.
+            let _ = entrante.retry();
+            continue;
+        }
+        {
+            let mut lista = cerrojo(&pendientes);
+            if !hay_cupo(&lista, ip) {
+                // Sin fila: el que conecta vuelve a intentar.
+                entrante.refuse();
+                continue;
+            }
+            lista.push(ip);
+        }
+        let (pendientes, estado, entrega) = (pendientes.clone(), estado.clone(), entrega.clone());
+        tokio::spawn(async move {
+            let sesion = atender(entrante, &estado).await;
+            let mut lista = cerrojo(&pendientes);
+            if let Some(i) = lista.iter().position(|p| *p == ip) {
+                lista.swap_remove(i);
+            }
+            if matches!(sesion, Ok(_) | Err(Error::Disco(_))) {
+                // Si nadie recoge las sesiones, la nueva se suelta (y se cierra).
+                let _ = entrega.try_send(sesion);
+            }
+        });
+    }
+}
+
+/// Apretón de manos, saludo y autorización de una conexión entrante.
+/// Si falla o vence un plazo, soltar la conexión la cierra.
+async fn atender(entrante: quinn::Incoming, estado: &Mutex<Estado>) -> Result<Sesion, Error> {
+    let conexion = timeout(PLAZO_TLS, entrante)
+        .await
+        .map_err(|_| Error::Rechazado)?
+        .map_err(fallo)?;
+    timeout(PLAZO_SALUDO, saludar(conexion, estado))
+        .await
+        .map_err(|_| Error::Rechazado)?
+}
+
+async fn saludar(conexion: Connection, estado: &Mutex<Estado>) -> Result<Sesion, Error> {
+    let par = conexion
+        .peer_identity()
+        .and_then(|i| i.downcast::<Vec<CertificateDer<'static>>>().ok())
+        .and_then(|c| c.first().map(|c| Huella::de(c)))
+        .ok_or(Error::Rechazado)?;
+    let (mut envio, mut recibo) = conexion.accept_bi().await.map_err(perdida)?;
+    let saludo = leer(&recibo.read_to_end(MAX_SALUDO).await.map_err(fallo)?)?;
+    let por_codigo = matches!(saludo, Saludo::Emparejar(_));
+    let permitido = cerrojo(estado).autorizar(saludo, par, &conexion)?;
+    if !permitido {
+        envio.write_all(&[RECHAZADO]).await.map_err(fallo)?;
+        envio.finish().map_err(fallo)?;
+        let _ = envio.stopped().await;
+        return Err(Error::Rechazado);
+    }
+    // Desde aquí, si algo falla, al soltar la sesión la conexión se cierra.
+    let mut sesion = Sesion::nueva(conexion, par);
+    sesion.por_codigo = por_codigo;
+    // Lo que llegó antes de estar autorizado se tira. La respuesta aún no salió.
+    for _ in 0..MAX_EN_COLA {
+        if !matches!(timeout(Duration::ZERO, sesion.conexion.read_datagram()).await, Ok(Ok(_))) {
+            break;
+        }
+    }
+    envio.write_all(&[ACEPTADO]).await.map_err(fallo)?;
+    envio.finish().map_err(fallo)?;
+    Ok(sesion)
+}
+
+#[cfg(test)]
+#[path = "sesion_pruebas.rs"]
+mod pruebas;
+
+/// Conecta con la PC de huella `huella_pc`.
+pub async fn conectar(
+    identidad: &Identidad,
+    huella_pc: Huella,
+    direccion: SocketAddr,
+    saludo: Saludo,
+) -> Result<Sesion, Error> {
+    if !es_local(direccion.ip()) {
+        return Err(Error::Formato("la dirección no es de la red local"));
+    }
+    let config = configuracion_cliente(identidad, huella_pc)?;
+    let propia: SocketAddr = if direccion.is_ipv4() {
+        (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
+    } else {
+        (std::net::Ipv6Addr::UNSPECIFIED, 0).into()
+    };
+    let punto = Endpoint::client(propia)?;
+    let intento = async {
+        let conexion = loop {
+            match punto.connect_with(config.clone(), direccion, NOMBRE).map_err(fallo)?.await {
+                Ok(conexion) => break conexion,
+                Err(ConnectionError::ConnectionClosed(c))
+                    if c.error_code == TransportErrorCode::CONNECTION_REFUSED =>
+                {
+                    tokio::time::sleep(REINTENTO).await;
+                }
+                Err(e) => return Err(perdida(e)),
+            }
+        };
+        let (mut envio, mut recibo) = conexion.open_bi().await.map_err(perdida)?;
+        envio.write_all(&codificar(&saludo)).await.map_err(fallo)?;
+        envio.finish().map_err(fallo)?;
+        match recibo.read_to_end(1).await.map_err(fallo)?[..] {
+            [ACEPTADO] => Ok(Sesion::nueva(conexion, huella_pc)),
+            _ => Err(Error::Rechazado),
+        }
+    };
+    timeout(PLAZO_CONECTAR, intento).await.map_err(|_| fallo("se agotó el plazo"))?
+}

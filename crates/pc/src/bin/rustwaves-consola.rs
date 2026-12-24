@@ -1,0 +1,146 @@
+//! `rustwaves-consola [--salida NOMBRE] [--salidas] [--ip DIRECCIÓN]`
+//!
+//! Lo mismo que la ventana, escrito. Sirve para ver las cifras del sonido y
+//! para olvidar celulares.
+
+use std::error::Error;
+use std::io::BufRead;
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use enlace::estado::Mic;
+use pc::consola::Consola;
+use pc::motor::{Conexion, Motor, Opciones, Orden, Oyente};
+use pc::{CABLE, salidas};
+use qrcode::QrCode;
+use qrcode::render::unicode::Dense1x2;
+
+const USO: &str = "uso: rustwaves-consola [--salida NOMBRE] [--salidas] [--ip DIRECCIÓN]";
+const AYUDA: &str = "Escribe: emparejar | equipos | olvidar N | salir";
+
+fn leer(mut args: impl Iterator<Item = String>) -> Option<(Opciones, bool)> {
+    let mut o = Opciones::default();
+    let mut listar = false;
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--salida" => o.salida = Some(args.next()?),
+            "--salidas" => listar = true,
+            "--ip" => o.ip = Some(args.next()?.parse::<IpAddr>().ok()?),
+            _ => return None,
+        }
+    }
+    Some((o, listar))
+}
+
+fn dibujo(texto: &str) -> Option<String> {
+    // Colores invertidos: la consola es clara sobre oscuro.
+    Some(
+        QrCode::new(texto)
+            .ok()?
+            .render::<Dense1x2>()
+            .dark_color(Dense1x2::Light)
+            .light_color(Dense1x2::Dark)
+            .build(),
+    )
+}
+
+/// Cada segundo: el código si es nuevo y las cifras mientras haya celular.
+fn informar(motor: &Motor, consola: &Consola) {
+    let mut codigo = String::new();
+    let mut antes = motor.mezcla.estado();
+    loop {
+        thread::sleep(Duration::from_secs(1));
+        let vista = motor.vista();
+        if let Some((texto, _)) = &vista.invitacion
+            && *texto != codigo
+        {
+            codigo.clone_from(texto);
+            if let Some(qr) = dibujo(texto) {
+                consola.decir(format!(
+                    "{qr}\nEscanéalo con RustWaves en el celular. Sirve una vez y vence en 2 minutos."
+                ));
+            }
+        }
+        // También sin sonar nada: un corte total tiene que verse.
+        let e = motor.mezcla.estado();
+        if vista.conexion == Conexion::Conectado && vista.mic == Mic::Encendido {
+            let sonadas = e.sonadas - antes.sonadas;
+            consola.decir(if sonadas == 0 {
+                // Sin una sola trama no hay cortes que contar: el celular calla o no llega.
+                "sin voz".to_string()
+            } else {
+                format!(
+                    "sonadas {sonadas}  colchón {}/{}  perdidas {}  cortes {}  salida {:.0} ms",
+                    e.nivel,
+                    e.objetivo,
+                    e.perdidas - antes.perdidas,
+                    e.vacios - antes.vacios,
+                    e.salida_ms
+                )
+            });
+        }
+        antes = e;
+    }
+}
+
+/// Devuelve `false` cuando hay que salir.
+fn ejecutar(orden: &str, motor: &Motor, consola: &Consola) -> bool {
+    let mut partes = orden.split_whitespace();
+    match (partes.next(), partes.next()) {
+        (Some("emparejar"), None) => motor.ordenar(Orden::Invitar),
+        (Some("equipos"), None) => {
+            let conocidos = motor.vista().conocidos;
+            if conocidos.is_empty() {
+                consola.decir("No hay equipos emparejados.");
+            }
+            for (n, huella) in conocidos.iter().enumerate() {
+                consola.decir(format!("{}  {huella}", n + 1));
+            }
+        }
+        (Some("olvidar"), Some(n)) => {
+            let elegido = n.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+            match elegido.and_then(|i| motor.vista().conocidos.get(i).copied()) {
+                Some(huella) => motor.ordenar(Orden::Olvidar(huella)),
+                None => consola.decir("No hay un equipo con ese número."),
+            }
+        }
+        (Some("salir"), None) => return false,
+        (None, _) => {}
+        _ => consola.decir(AYUDA),
+    }
+    true
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let Some((mut opciones, listar)) = leer(std::env::args().skip(1)) else {
+        return Err(USO.into());
+    };
+    if listar {
+        salidas()?.iter().for_each(|s| println!("{s}"));
+        return Ok(());
+    }
+    opciones.carpeta = pc::carpeta()?;
+    let al_cable = opciones.salida.is_none();
+    let consola = Consola::nueva(std::io::stdout());
+    let suya = consola.clone();
+    let oyente = Oyente { cambio: Box::new(|| {}), decir: Box::new(move |l| suya.decir(l)) };
+    let motor = Arc::new(Motor::arrancar(opciones, oyente)?);
+    if al_cable && motor.vista().cable {
+        consola.decir(format!("La voz va al cable virtual ({CABLE}): en tus aplicaciones elige «CABLE Output»."));
+    }
+    consola.decir("Si Windows pregunta por el firewall, permite solo redes privadas.");
+    consola.decir(AYUDA);
+
+    let (suyo, suya) = (motor.clone(), consola.clone());
+    thread::spawn(move || informar(&suyo, &suya));
+    for linea in std::io::stdin().lock().lines().map_while(Result::ok) {
+        if !ejecutar(&linea, &motor, &consola) {
+            break;
+        }
+    }
+    motor.ordenar(Orden::Salir);
+    thread::sleep(Duration::from_millis(400));
+    Ok(())
+}

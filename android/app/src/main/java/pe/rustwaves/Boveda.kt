@@ -1,0 +1,65 @@
+package pe.rustwaves
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** La identidad de este celular, cifrada con una clave que no sale de Android. */
+class Boveda(context: Context) {
+    class Guardado(val identidad: ByteArray, val pc: String)
+
+    private val datos = context.getSharedPreferences("pc", Context.MODE_PRIVATE)
+
+    fun guardar(identidad: ByteArray, pc: String) {
+        val cifra = Cipher.getInstance(FORMA)
+        cifra.init(Cipher.ENCRYPT_MODE, clave())
+        val todo = cifra.iv + cifra.doFinal(identidad)
+        datos.edit()
+            .putString("identidad", Base64.encodeToString(todo, Base64.NO_WRAP))
+            .putString("pc", pc)
+            .apply()
+    }
+
+    /** Olvida la PC y la identidad: la próxima vez hay que leer el código. */
+    fun borrar() {
+        datos.edit().clear().apply()
+    }
+
+    /** `null` si no hay nada o ya no se puede abrir (hay que emparejar). */
+    fun leer(): Guardado? {
+        val texto = datos.getString("identidad", null) ?: return null
+        val pc = datos.getString("pc", null) ?: return null
+        return runCatching {
+            val todo = Base64.decode(texto, Base64.NO_WRAP)
+            val cifra = Cipher.getInstance(FORMA)
+            cifra.init(Cipher.DECRYPT_MODE, clave(), GCMParameterSpec(128, todo, 0, IV))
+            Guardado(cifra.doFinal(todo, IV, todo.size - IV), pc)
+        }.getOrNull()
+    }
+
+    private fun clave(): SecretKey {
+        val almacen = KeyStore.getInstance(ALMACEN).apply { load(null) }
+        (almacen.getKey(ALIAS, null) as SecretKey?)?.let { return it }
+        val generador = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ALMACEN)
+        generador.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build(),
+        )
+        return generador.generateKey()
+    }
+
+    private companion object {
+        const val ALMACEN = "AndroidKeyStore"
+        const val ALIAS = "rustwaves"
+        const val FORMA = "AES/GCM/NoPadding"
+        const val IV = 12
+    }
+}

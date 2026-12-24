@@ -1,0 +1,22 @@
+/target/
+/dist/
+/.entorno/
+/.venv/
+.env
+*.pem
+*.key
+*.keystore
+*.jks
+local.properties
+.claude/settings.local.json
+# Audio de pruebas: nunca entra a git
+*.wav
+*.pcm
+*.opus
+
+# Android
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/src/main/jniLibs/
+.kotlin/

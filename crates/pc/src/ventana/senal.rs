@@ -1,0 +1,422 @@
+//! Lo que se calcula de la voz para dibujarla, sin dibujar nada.
+
+use std::f32::consts::PI;
+
+use crate::EN_PANTALLA;
+
+/// Puntos de cada hilo.
+pub const PUNTOS: usize = 40;
+pub const BANDAS: usize = 32;
+/// Muestras de la transformada.
+const NF: usize = 2048;
+pub const F0: f32 = 80.0;
+pub const F1: f32 = 16_000.0;
+
+pub fn acota(x: f32) -> f32 {
+    x.clamp(0.0, 1.0)
+}
+
+/// Decibelios respecto al máximo; nunca menos de −100.
+pub fn db(x: f32) -> f32 {
+    20.0 * x.max(1e-5).log10()
+}
+
+fn rms(tramo: &[f32]) -> f32 {
+    (tramo.iter().map(|m| m * m).sum::<f32>() / tramo.len().max(1) as f32).sqrt()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Reaccion {
+    Suave,
+    #[default]
+    Normal,
+    Viva,
+}
+
+impl Reaccion {
+    /// Cuánto se acerca en cada cuadro al subir y al bajar.
+    fn pasos(self) -> (f32, f32) {
+        match self {
+            Reaccion::Suave => (0.14, 0.035),
+            Reaccion::Normal => (0.35, 0.08),
+            Reaccion::Viva => (0.8, 0.22),
+        }
+    }
+}
+
+/// Desde qué lado se limpia la onda: el de quien cortó.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Desde {
+    #[default]
+    Celular,
+    Pc,
+    /// Nadie: se perdió la señal.
+    Ambos,
+}
+
+/// Segundos que tarda la señal en llegar de un extremo al otro.
+const LLEGADA: f32 = 0.45;
+/// El respiro en negro entre la limpieza y la vuelta de la línea gris.
+const PAUSA: f32 = 0.08;
+/// Segundos que tarda en volver la línea gris.
+const REGRESO: f32 = 0.5;
+/// Lo que mide el borde suave del frente que llega.
+const BORDE: f32 = 0.15;
+
+fn suave(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// La onda que llega y se va: `p` va de 0 (onda entera) a 1 (limpia).
+#[derive(Debug, Clone, Copy)]
+pub struct Apagado {
+    pub p: f32,
+    /// Cuánto lleva recorrido la señal que llega.
+    entra: f32,
+    /// Segundos desde que quedó limpia.
+    despues: f32,
+}
+
+impl Default for Apagado {
+    fn default() -> Apagado {
+        Apagado { p: 1.0, entra: 0.0, despues: PAUSA + REGRESO }
+    }
+}
+
+impl Apagado {
+    /// `dt` segundos después; `duracion` es lo que tarda en limpiarse.
+    pub fn avanzar(&mut self, vivo: bool, dt: f32, duracion: f32) {
+        if vivo {
+            // Cada vez que vuelve, entra de nuevo desde el celular.
+            if self.p > 0.0 {
+                self.entra = 0.0;
+            }
+            (self.p, self.despues) = (0.0, 0.0);
+            self.entra = acota(self.entra + dt / LLEGADA);
+        } else {
+            if self.p >= 1.0 {
+                self.despues = (self.despues + dt).min(PAUSA + REGRESO);
+            }
+            self.p = acota(self.p + dt / duracion);
+        }
+    }
+
+    /// Cuánto queda de la voz en conjunto.
+    pub fn presente(&self) -> f32 {
+        (1.0 - self.p) * (1.0 - self.p) * self.entra
+    }
+
+    /// Cuánto queda en el punto `x` (0 a la izquierda, 1 a la derecha).
+    pub fn en_punto(&self, x: f32, desde: Desde) -> f32 {
+        let llegado =
+            if self.entra >= 1.0 { 1.0 } else { acota((suave(self.entra) * (1.0 + BORDE) - x) / BORDE) };
+        if self.p <= 0.0 {
+            return llegado;
+        }
+        let d = match desde {
+            Desde::Celular => x,
+            Desde::Pc => 1.0 - x,
+            Desde::Ambos => x.min(1.0 - x) * 2.0,
+        };
+        acota((d - self.p * 1.35 + 0.35) / 0.35) * (1.0 - self.p * 0.5) * llegado
+    }
+
+    /// El punto de luz de la señal que llega: dónde va y cuánto brilla.
+    pub fn llegada(&self) -> Option<(f32, f32)> {
+        (self.p <= 0.0 && self.entra < 1.0).then(|| (suave(self.entra), 0.9 * (1.0 - self.entra * 0.5)))
+    }
+
+    /// Cuánto va de la vuelta de la línea gris, mientras vuelve.
+    pub fn regreso(&self) -> Option<f32> {
+        let t = (self.despues - PAUSA) / REGRESO;
+        (self.p >= 1.0 && t > 0.0 && t < 1.0).then_some(t)
+    }
+
+    /// Los tramos de línea gris que se ven (0 a la izquierda, 1 a la derecha):
+    /// nunca donde todavía hay señal. Un tramo sin largo no se dibuja.
+    pub fn gris(&self, desde: Desde) -> [(f32, f32); 2] {
+        const NADA: (f32, f32) = (0.0, 0.0);
+        if self.p <= 0.0 {
+            // Por delante de la señal que llega.
+            return [(acota(suave(self.entra) * (1.0 + BORDE)), 1.0), NADA];
+        }
+        if self.p < 1.0 {
+            return [NADA, NADA];
+        }
+        let e = suave(acota((self.despues - PAUSA) / REGRESO));
+        match desde {
+            _ if e >= 1.0 => [(0.0, 1.0), NADA],
+            Desde::Celular => [(0.0, e), NADA],
+            Desde::Pc => [(1.0 - e, 1.0), NADA],
+            Desde::Ambos => [(0.0, e / 2.0), (1.0 - e / 2.0, 1.0)],
+        }
+    }
+
+    /// Si la señal ya se fue y la línea terminó de volver.
+    pub fn quieto(&self) -> bool {
+        self.p >= 1.0 && self.despues >= PAUSA + REGRESO
+    }
+}
+
+fn fft(re: &mut [f32; NF], im: &mut [f32; NF]) {
+    let mut j = 0;
+    for i in 1..NF {
+        let mut bit = NF >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut largo = 2;
+    while largo <= NF {
+        let (wi, wr) = (-2.0 * PI / largo as f32).sin_cos();
+        for i in (0..NF).step_by(largo) {
+            let (mut cr, mut ci) = (1.0f32, 0.0f32);
+            for k in 0..largo / 2 {
+                let (a, b) = (i + k, i + k + largo / 2);
+                let (xr, xi) = (re[b] * cr - im[b] * ci, re[b] * ci + im[b] * cr);
+                (re[b], im[b]) = (re[a] - xr, im[a] - xi);
+                re[a] += xr;
+                im[a] += xi;
+                (cr, ci) = (cr * wr - ci * wi, cr * wi + ci * wr);
+            }
+        }
+        largo <<= 1;
+    }
+}
+
+/// Lo que se saca de las últimas muestras.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Medida {
+    pub pico: f32,
+    pub nivel: f32,
+    /// Cuántos decibelios cambió, como mucho, entre tramos de 10 ms.
+    pub cambio: f32,
+    pub bandas: [f32; BANDAS],
+    pub graves: f32,
+    pub agudos: f32,
+}
+
+fn corte(banda: usize) -> f32 {
+    F0 * (F1 / F0).powf(banda as f32 / BANDAS as f32)
+}
+
+pub fn analizar(onda: &[f32; EN_PANTALLA], frecuencia: u32) -> Medida {
+    let n = EN_PANTALLA;
+    let cuadro = (frecuencia as usize / 30).min(n);
+    let diez = (frecuencia as usize / 100).min(n / 5);
+    let ultimas = &onda[n - cuadro..];
+    let pico = ultimas.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    let tramo = |k: usize| db(rms(&onda[n - k * diez..n - (k - 1) * diez])).max(-60.0);
+    let mut cambio = 0.0f32;
+    let mut antes = tramo(4);
+    for k in [3, 2, 1] {
+        let ahora = tramo(k);
+        if (ahora - antes).abs() > cambio.abs() {
+            cambio = ahora - antes;
+        }
+        antes = ahora;
+    }
+    let mut re = [0.0; NF];
+    let mut im = [0.0; NF];
+    for (i, (destino, m)) in re.iter_mut().zip(&onda[n - NF..]).enumerate() {
+        *destino = m * (0.5 - 0.5 * (2.0 * PI * i as f32 / (NF - 1) as f32).cos());
+    }
+    fft(&mut re, &mut im);
+    let mut bandas = [0.0; BANDAS];
+    let casilla = |f: f32| f * NF as f32 / frecuencia as f32;
+    for (b, valor) in bandas.iter_mut().enumerate() {
+        let desde = (casilla(corte(b)) as usize).min(NF / 2 - 1);
+        let hasta = (casilla(corte(b + 1)).ceil() as usize).clamp(desde + 1, NF / 2);
+        let mayor = (desde..hasta).fold(0.0f32, |m, i| m.max(re[i].hypot(im[i])));
+        *valor = acota((db(mayor / (NF / 4) as f32) + 72.0) / 62.0);
+    }
+    let mayor = |a: f32, z: f32| (0..BANDAS).filter(|b| corte(*b) >= a && corte(*b) < z).fold(0.0f32, |m, b| m.max(bandas[b]));
+    Medida { pico, nivel: rms(ultimas), cambio, graves: mayor(F0, 300.0), agudos: mayor(3000.0, F1), bandas }
+}
+
+impl Default for Voz {
+    // A mano: la biblioteca solo trae el valor inicial hasta 32 puntos.
+    fn default() -> Voz {
+        Voz {
+            picos: [0.0; PUNTOS],
+            escribir: 0,
+            cuadro: 0,
+            fuerza: 0.0,
+            graves: 0.0,
+            agudos: 0.0,
+            bandas: [0.0; BANDAS],
+            anillos: Vec::new(),
+            ultimo_anillo: 0,
+            medida: Medida::default(),
+            apagado: Apagado::default(),
+        }
+    }
+}
+
+/// Lo que se recuerda entre cuadros para que la onda se mueva con suavidad.
+pub struct Voz {
+    /// Altura de cada punto de los hilos, del más viejo al más nuevo.
+    picos: [f32; PUNTOS],
+    escribir: usize,
+    pub cuadro: u32,
+    pub fuerza: f32,
+    pub graves: f32,
+    pub agudos: f32,
+    pub bandas: [f32; BANDAS],
+    /// Ondas que salen del centro con cada golpe de voz (0 a 1).
+    pub anillos: Vec<f32>,
+    ultimo_anillo: u32,
+    pub medida: Medida,
+    pub apagado: Apagado,
+}
+
+impl Voz {
+    pub fn pico(&self, punto: usize) -> f32 {
+        self.picos[(self.escribir + punto) % PUNTOS]
+    }
+
+    /// Un cuadro. Sin voz (`nueva` es `None`) lo último queda quieto y solo se
+    /// va apagando.
+    pub fn avanzar(&mut self, nueva: Option<Medida>, reaccion: Reaccion, dt: f32, duracion: f32) {
+        self.cuadro = self.cuadro.wrapping_add(1);
+        self.anillos.iter_mut().for_each(|a| *a += 0.07);
+        self.anillos.retain(|a| *a < 1.0);
+        self.apagado.avanzar(nueva.is_some(), dt, duracion);
+        let Some(m) = nueva else { return };
+        let (sube, baja) = reaccion.pasos();
+        let seguir = |antes: f32, meta: f32| antes + (meta - antes) * if meta > antes { sube } else { baja };
+        let meta = acota((db(m.nivel) + 48.0) / 40.0);
+        self.picos[self.escribir] = acota((db(m.pico) + 42.0) / 40.0);
+        self.escribir = (self.escribir + 1) % PUNTOS;
+        self.fuerza = seguir(self.fuerza, meta);
+        self.graves = seguir(self.graves, m.graves * meta);
+        self.agudos = seguir(self.agudos, m.agudos * meta);
+        for (antes, meta) in self.bandas.iter_mut().zip(m.bandas) {
+            *antes = seguir(*antes, meta);
+        }
+        if m.cambio > 14.0 && self.cuadro.wrapping_sub(self.ultimo_anillo) > 8 {
+            self.anillos.push(0.0);
+            self.ultimo_anillo = self.cuadro;
+        }
+        self.medida = m;
+    }
+
+    /// Si queda algo moviéndose en la pantalla.
+    pub fn se_mueve(&self) -> bool {
+        !self.apagado.quieto() || !self.anillos.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn tono(frecuencia: f32, amplitud: f32) -> [f32; EN_PANTALLA] {
+        std::array::from_fn(|i| amplitud * (2.0 * PI * frecuencia * i as f32 / 48_000.0).sin())
+    }
+
+    #[test]
+    fn un_tono_cae_en_su_banda() {
+        let m = analizar(&tono(1000.0, 0.5), 48_000);
+        let mayor = (0..BANDAS).max_by(|a, b| m.bandas[*a].total_cmp(&m.bandas[*b])).unwrap();
+        assert!(corte(mayor) <= 1000.0 && 1000.0 < corte(mayor + 1), "banda {mayor}");
+        assert!((db(m.pico) + 6.0).abs() < 0.1 && (db(m.nivel) + 9.0).abs() < 0.1, "{m:?}");
+        assert!(m.cambio.abs() < 1.0);
+    }
+
+    #[test]
+    fn el_silencio_no_dibuja() {
+        let m = analizar(&[0.0; EN_PANTALLA], 48_000);
+        assert_eq!((m.pico, m.graves, m.agudos, m.bandas), (0.0, 0.0, 0.0, [0.0; BANDAS]));
+    }
+
+    #[test]
+    fn se_apaga_poco_a_poco_desde_quien_corto() {
+        let mut a = Apagado::default();
+        for _ in 0..20 {
+            a.avanzar(true, 0.033, 1.4);
+        }
+        assert_eq!((a.presente(), a.en_punto(0.5, Desde::Celular)), (1.0, 1.0));
+        a.avanzar(false, 0.7, 1.4);
+        assert!((a.p - 0.5).abs() < 1e-3 && a.presente() > 0.0 && a.presente() < 1.0);
+        // A medio camino el lado de quien cortó ya está limpio y el otro no.
+        assert!(a.en_punto(0.05, Desde::Celular) == 0.0 && a.en_punto(0.95, Desde::Celular) > 0.4);
+        assert!(a.en_punto(0.95, Desde::Pc) == 0.0 && a.en_punto(0.05, Desde::Pc) > 0.4);
+        assert!(a.en_punto(0.02, Desde::Ambos) == 0.0 && a.en_punto(0.5, Desde::Ambos) > 0.4);
+        a.avanzar(false, 0.8, 1.4);
+        assert_eq!((a.p, a.presente(), a.en_punto(0.5, Desde::Ambos)), (1.0, 0.0, 0.0));
+    }
+
+    /// Lo que hay de señal y de línea gris no se pisa en ningún punto.
+    fn no_se_pisan(a: &Apagado, desde: Desde) {
+        for i in 0..=100 {
+            let x = i as f32 / 100.0;
+            let gris = a.gris(desde).iter().any(|&(de, hasta)| x > de + 1e-3 && x < hasta - 1e-3);
+            assert!(!gris || a.en_punto(x, desde) == 0.0, "en {x} se ven las dos (p {})", a.p);
+        }
+    }
+
+    #[test]
+    fn la_linea_gris_espera_a_que_la_senal_se_vaya() {
+        let mut a = Apagado::default();
+        assert_eq!(a.gris(Desde::Celular), [(0.0, 1.0), (0.0, 0.0)]);
+        for desde in [Desde::Celular, Desde::Pc, Desde::Ambos] {
+            // Llega desde el celular: la línea queda solo por delante.
+            a.avanzar(true, 0.1, 1.4);
+            let (de, hasta) = a.gris(desde)[0];
+            assert!(de > 0.0 && de < 1.0 && hasta == 1.0, "{de}");
+            assert!(a.llegada().is_some() && a.en_punto(0.02, desde) == 1.0 && a.en_punto(0.98, desde) == 0.0);
+            no_se_pisan(&a, desde);
+            for _ in 0..20 {
+                a.avanzar(true, 0.033, 1.4);
+            }
+            assert_eq!((a.presente(), a.en_punto(0.98, desde), a.llegada()), (1.0, 1.0, None));
+            assert_eq!(a.gris(desde).map(|(de, hasta)| hasta > de), [false, false]);
+            // Cortada: mientras quede algo naranja no hay línea.
+            for _ in 0..42 {
+                a.avanzar(false, 0.033, 1.4);
+                assert!(a.p >= 1.0 || a.gris(desde).iter().all(|(de, hasta)| hasta <= de), "p {}", a.p);
+            }
+            a.avanzar(false, 0.1, 1.4);
+            a.avanzar(false, 0.2, 1.4);
+            assert!(a.p == 1.0 && a.regreso().is_some() && !a.quieto());
+            let [uno, dos] = a.gris(desde);
+            match desde {
+                Desde::Celular => assert!(uno.0 == 0.0 && uno.1 > 0.0 && uno.1 < 1.0),
+                Desde::Pc => assert!(uno.1 == 1.0 && uno.0 > 0.0 && uno.0 < 1.0),
+                Desde::Ambos => assert!(uno.0 == 0.0 && dos.1 == 1.0 && uno.1 < 0.5 && dos.0 > 0.5),
+            }
+            no_se_pisan(&a, desde);
+            a.avanzar(false, 0.6, 1.4);
+            assert_eq!((a.gris(desde), a.regreso(), a.quieto()), ([(0.0, 1.0), (0.0, 0.0)], None, true));
+        }
+    }
+
+    #[test]
+    fn cortar_mientras_llega_no_deja_aparecer_lo_que_no_llego() {
+        let mut a = Apagado::default();
+        a.avanzar(true, 0.1, 1.4);
+        a.avanzar(false, 0.1, 1.4);
+        assert_eq!(a.en_punto(0.98, Desde::Celular), 0.0);
+    }
+
+    #[test]
+    fn sin_voz_la_onda_queda_quieta_y_termina() {
+        let mut v = Voz::default();
+        v.avanzar(Some(analizar(&tono(200.0, 0.8), 48_000)), Reaccion::Viva, 0.033, 1.4);
+        let alto = v.pico(PUNTOS - 1);
+        assert!(alto > 0.5 && v.se_mueve());
+        // La limpieza y, después, la vuelta de la línea.
+        for _ in 0..70 {
+            v.avanzar(None, Reaccion::Viva, 0.033, 1.4);
+        }
+        assert_eq!(v.pico(PUNTOS - 1), alto);
+        assert!(!v.se_mueve());
+    }
+}

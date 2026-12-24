@@ -1,0 +1,12 @@
+[package]
+name = "banco"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+audio = { path = "../../crates/audio" }
+enlace = { path = "../../crates/enlace" }
+pc = { path = "../../crates/pc" }
+bytes = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }

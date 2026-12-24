@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- El logo (Hilos) dentro de la zona segura del icono. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.1"
+        android:scaleY="1.1"
+        android:translateX="27.6"
+        android:translateY="27.6">
+        <path
+            android:pathData="M4,24c9,0 12,-6 16,-6s7,12 12,12 6,-6 12,-6"
+            android:strokeAlpha="0.35"
+            android:strokeLineCap="round"
+            android:strokeWidth="1.4">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:startX="0" android:startY="0" android:endX="48" android:endY="0"
+                    android:startColor="#FFCE301E" android:centerColor="#FFF74C00" android:endColor="#FFFF9628" />
+            </aapt:attr>
+        </path>
+        <path
+            android:pathData="M4,24C12,24 14,33 19,33s8,-18 13,-18 6,9 12,9"
+            android:strokeAlpha="0.6"
+            android:strokeLineCap="round"
+            android:strokeWidth="2">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:startX="0" android:startY="0" android:endX="48" android:endY="0"
+                    android:startColor="#FFCE301E" android:centerColor="#FFF74C00" android:endColor="#FFFF9628" />
+            </aapt:attr>
+        </path>
+        <path
+            android:pathData="M4,24C11,24 13,9 19,9s7,30 13,30S38,24 44,24"
+            android:strokeLineCap="round"
+            android:strokeWidth="3.4">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:startX="0" android:startY="0" android:endX="48" android:endY="0"
+                    android:startColor="#FFCE301E" android:centerColor="#FFF74C00" android:endColor="#FFFF9628" />
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

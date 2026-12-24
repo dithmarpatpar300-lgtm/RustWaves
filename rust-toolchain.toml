@@ -1,0 +1,5 @@
+# La "stable" ya instalada (probado con 1.99.1). Fijar un numero exacto hace que
+# rustup descargue otra copia.
+[toolchain]
+channel = "stable"
+components = ["clippy", "rustfmt"]

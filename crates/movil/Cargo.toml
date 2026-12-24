@@ -1,0 +1,22 @@
+[package]
+name = "movil"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "rustwaves"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+audio = { path = "../audio" }
+bytes = "1"
+enlace = { path = "../enlace" }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "macros", "sync"] }
+
+[dev-dependencies]
+pc = { path = "../pc" }
+
+# Solo en el celular: la puerta hacia Kotlin.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "=0.22.5"

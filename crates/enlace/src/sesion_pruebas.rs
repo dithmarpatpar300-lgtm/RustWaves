@@ -1,0 +1,152 @@
+//! Pruebas que necesitan mirar por dentro de la sesión.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::Bytes;
+use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
+use rustls::crypto::ring::sign::any_supported_type;
+use rustls::pki_types::PrivateKeyDer;
+use rustls::sign::{CertifiedKey, SingleCertAndKey};
+use tokio::time::timeout;
+
+use super::*;
+
+const PLAZO: Duration = Duration::from_secs(5);
+
+fn archivo(nombre: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("rustwaves-unit-{}-{nombre}.txt", std::process::id()))
+}
+
+fn limpiar(nombre: &str) {
+    let _ = std::fs::remove_file(archivo(nombre));
+    let _ = std::fs::remove_file(archivo(nombre).with_extension("lock"));
+}
+
+fn servidor(nombre: &str, identidad: Identidad) -> Servidor {
+    let _ = std::fs::remove_file(archivo(nombre));
+    let confianza = Confianza::cargar(&archivo(nombre)).unwrap();
+    Servidor::abrir(identidad, confianza, "127.0.0.1:0".parse().unwrap()).unwrap()
+}
+
+/// El certificado de la víctima con una clave que no es la suya.
+fn copia_sin_clave(victima: &Identidad) -> Arc<SingleCertAndKey> {
+    let ajena = Identidad::nueva().unwrap();
+    let firma = any_supported_type(&PrivateKeyDer::Pkcs8(ajena.clave.clone_key())).unwrap();
+    Arc::new(SingleCertAndKey::from(CertifiedKey::new(vec![victima.certificado.clone()], firma)))
+}
+
+async fn intentar(config: ClientConfig, direccion: SocketAddr) -> Option<(Endpoint, Connection)> {
+    let punto = Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+    let conexion = timeout(PLAZO, punto.connect_with(config, direccion, NOMBRE).unwrap()).await.ok()?.ok()?;
+    Some((punto, conexion))
+}
+
+#[test]
+fn el_cupo_tiene_tope_total_y_por_direccion() {
+    let ip = |n: u8| IpAddr::from([192, 168, 1, n]);
+    assert!(hay_cupo(&[ip(1)], ip(1)));
+    assert!(!hay_cupo(&[ip(1), ip(1)], ip(1)), "una dirección no ocupa todo");
+    assert!(hay_cupo(&[ip(1), ip(1)], ip(2)));
+    assert!(!hay_cupo(&[ip(1), ip(2), ip(3), ip(4)], ip(5)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+// Sostener el cerrojo a través de las esperas es justo lo que se prueba.
+#[expect(clippy::await_holding_lock)]
+async fn lo_que_llega_mientras_se_autoriza_se_descarta() {
+    let s = servidor("carrera", Identidad::nueva().unwrap());
+    let i = s.invitar().unwrap();
+    let yo = Identidad::nueva().unwrap();
+    let config = configuracion_cliente(&yo, i.huella).unwrap();
+    let (_punto, conexion) = intentar(config, i.direccion).await.unwrap();
+
+    // Con el cerrojo tomado, la autorización tarda lo que tarde un disco lento.
+    let freno = cerrojo(&s.estado);
+    let (mut envio, mut recibo) = conexion.open_bi().await.unwrap();
+    envio.write_all(&codificar(&Saludo::Emparejar(i.codigo))).await.unwrap();
+    envio.finish().unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    conexion.send_datagram(Bytes::from_static(b"antes")).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    drop(freno);
+
+    assert_eq!(recibo.read_to_end(1).await.unwrap(), [ACEPTADO]);
+    let pc = timeout(PLAZO, s.aceptar()).await.unwrap().unwrap();
+    conexion.send_datagram(Bytes::from_static(b"despues")).unwrap();
+    assert_eq!(&timeout(PLAZO, pc.recibir()).await.unwrap().unwrap()[..], b"despues");
+    limpiar("carrera");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn m5_la_sesion_no_cambia_de_direccion() {
+    let s = servidor("migrar", Identidad::nueva().unwrap());
+    let i = s.invitar().unwrap();
+    let config = configuracion_cliente(&Identidad::nueva().unwrap(), i.huella).unwrap();
+    let (punto, conexion) = intentar(config, i.direccion).await.unwrap();
+    let (mut envio, mut recibo) = conexion.open_bi().await.unwrap();
+    envio.write_all(&codificar(&Saludo::Emparejar(i.codigo))).await.unwrap();
+    envio.finish().unwrap();
+    assert_eq!(recibo.read_to_end(1).await.unwrap(), [ACEPTADO]);
+    let pc = timeout(PLAZO, s.aceptar()).await.unwrap().unwrap();
+
+    punto.rebind(std::net::UdpSocket::bind("127.0.0.2:0").unwrap()).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    conexion.send_datagram(Bytes::from_static(b"desde otra")).unwrap();
+    assert!(timeout(Duration::from_secs(1), pc.recibir()).await.is_err());
+    limpiar("migrar");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn una_pc_con_el_certificado_copiado_no_engana() {
+    let pc = Identidad::nueva().unwrap();
+    let mut tls = rustls::ServerConfig::builder_with_provider(proveedor())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_client_cert_verifier(Arc::new(CualquierEquipo))
+        .with_cert_resolver(copia_sin_clave(&pc));
+    tls.alpn_protocols = vec![ALPN.to_vec()];
+    let config = ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls).unwrap()));
+    let falsa = Endpoint::server(config, "127.0.0.1:0".parse().unwrap()).unwrap();
+    let direccion = falsa.local_addr().unwrap();
+    let atiende = tokio::spawn(async move {
+        if let Some(e) = falsa.accept().await {
+            let _sostenida = e.await;
+            tokio::time::sleep(PLAZO).await;
+        }
+    });
+
+    let yo = Identidad::nueva().unwrap();
+    let config = configuracion_cliente(&yo, pc.huella()).unwrap();
+    assert!(intentar(config, direccion).await.is_none());
+    atiende.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn un_celular_con_el_certificado_copiado_no_entra() {
+    let s = servidor("copiado", Identidad::nueva().unwrap());
+    let i = s.invitar().unwrap();
+    let celular = Identidad::nueva().unwrap();
+    cerrojo(&s.estado).confianza.recordar(celular.huella()).unwrap();
+
+    let mut tls = rustls::ClientConfig::builder_with_provider(proveedor())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(SoloEstaPc(i.huella)))
+        .with_client_cert_resolver(copia_sin_clave(&celular));
+    tls.alpn_protocols = vec![ALPN.to_vec()];
+    let config = ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls).unwrap()));
+
+    // El saludo puede llegar a escribirse, pero la PC nunca entrega la sesión.
+    let entro = async {
+        let (_punto, conexion) = intentar(config, i.direccion).await?;
+        let (mut envio, mut recibo) = conexion.open_bi().await.ok()?;
+        envio.write_all(&codificar(&Saludo::Conocido)).await.ok()?;
+        envio.finish().ok()?;
+        recibo.read_to_end(1).await.ok()
+    };
+    assert_ne!(entro.await, Some(vec![ACEPTADO]));
+    assert!(timeout(Duration::from_secs(1), s.aceptar()).await.is_err());
+    limpiar("copiado");
+}

@@ -1,0 +1,124 @@
+//! La columna derecha: el celular, la señal, el micrófono para tus apps y los
+//! ajustes.
+
+use std::time::{Duration, Instant};
+
+use eframe::egui::{Align2, Color32, CornerRadius, Rect, Ui, pos2, vec2};
+
+use super::ajustes::Ajustes;
+use super::piezas::{self, BAJA, BUENA, Icono, MEDIA, NADA, Opcion, SUAVE, TEXTO, Tono, VOZ, letra, negrita, raya, texto};
+use super::textos::{Idioma, Textos};
+use super::{Momento, Sitio, Ventana, sistema};
+use crate::CABLE_SALIDA;
+use crate::motor::{Conexion, Orden, Vista};
+
+/// El comienzo de la huella basta para reconocer un celular.
+pub(super) fn huella_corta(v: &Vista) -> Option<String> {
+    let huella = v.huella.or_else(|| v.conocidos.first().copied())?;
+    Some(huella.to_string().chars().take(9).collect())
+}
+
+pub(super) fn nombre<'a>(v: &'a Vista, t: &Textos) -> &'a str {
+    match v.huella.or_else(|| v.conocidos.first().copied()) {
+        None => t.sin_celular,
+        Some(h) => v.nombre_de(&h),
+    }
+}
+
+impl Ventana {
+    pub(super) fn lado(&mut self, ui: &mut Ui, rect: Rect, t: &Textos, v: &Vista, momento: Momento) {
+        let x = rect.min.x + 12.0..=rect.max.x - 12.0;
+        let (izq, der) = (*x.start(), *x.end());
+
+        // El celular y cómo llega su señal.
+        let caja = Rect::from_min_size(rect.min, vec2(rect.width(), 96.0));
+        piezas::tarjeta(ui, caja);
+        let y = caja.min.y + 26.0;
+        let avatar = Rect::from_center_size(pos2(izq + 17.0, y), vec2(34.0, 34.0));
+        ui.painter().rect_filled(avatar, CornerRadius::same(8), Color32::from_rgba_unmultiplied(247, 76, 0, 41));
+        piezas::icono(ui, Icono::Celular, avatar.center(), 18.0, VOZ);
+        let nombre = nombre(v, t);
+        ui.painter().with_clip_rect(caja.shrink(10.0)).text(
+            pos2(avatar.max.x + 10.0, y - 9.0),
+            Align2::LEFT_CENTER,
+            nombre,
+            negrita(14.5),
+            TEXTO,
+        );
+        if let Some(huella) = huella_corta(v) {
+            let linea = format!("{} {huella}", t.emparejado);
+            texto(ui, pos2(avatar.max.x + 10.0, y + 9.0), Align2::LEFT_CENTER, &linea, letra(12.0), SUAVE);
+        }
+        raya(ui, x.clone(), caja.min.y + 52.0);
+        let y = caja.min.y + 74.0;
+        let (color, (que, nota)) = match (momento, v.conexion) {
+            (Momento::Perdida, _) => (BAJA, t.perdida),
+            (Momento::Saliendo | Momento::SinRed | Momento::SinEscucha, _) => (NADA, (t.sin_conexion, "")),
+            // Sin salida de sonido, hablar de cortes confundiría.
+            (Momento::SinSalida, _) => (NADA, (t.con_celular, "")),
+            (_, Conexion::Conectado) => match self.fuente.mezcla().senal() {
+                2 => (MEDIA, t.media),
+                1 => (BAJA, t.baja),
+                _ => (BUENA, t.buena),
+            },
+            _ => (NADA, (t.sin_conexion, "")),
+        };
+        piezas::punto(ui, pos2(izq + 5.0, y), color);
+        let escrito = texto(ui, pos2(izq + 18.0, y), Align2::LEFT_CENTER, que, letra(12.5), TEXTO);
+        texto(ui, pos2(escrito.max.x + 8.0, y), Align2::LEFT_CENTER, nota, letra(12.5), SUAVE);
+        if piezas::enlace(ui, "celulares", pos2(der, y), Align2::RIGHT_CENTER, t.celulares) {
+            self.ir(Sitio::Celulares);
+        }
+
+        // Lo que hay que elegir en las aplicaciones.
+        let caja = Rect::from_min_size(pos2(rect.min.x, caja.max.y + 8.0), vec2(rect.width(), 58.0));
+        piezas::tarjeta(ui, caja);
+        texto(ui, pos2(izq, caja.min.y + 19.0), Align2::LEFT_CENTER, t.en_apps, letra(12.5), SUAVE);
+        let y = caja.min.y + 39.0;
+        if v.cable {
+            texto(ui, pos2(izq, y), Align2::LEFT_CENTER, CABLE_SALIDA, negrita(17.0), TEXTO);
+            let copiado = self.copiado.is_some_and(|c| c.elapsed() < Duration::from_millis(1500));
+            let que = if copiado { t.copiado } else { t.copiar };
+            if piezas::enlace(ui, "copiar", pos2(der, y), Align2::RIGHT_CENTER, que) {
+                ui.ctx().copy_text(CABLE_SALIDA.into());
+                self.copiado = Some(Instant::now());
+                // Para que la palabra vuelva sola.
+                ui.ctx().request_repaint_after(Duration::from_millis(1600));
+            }
+        } else {
+            texto(ui, pos2(izq, y), Align2::LEFT_CENTER, t.sin_cable, negrita(17.0), MEDIA);
+        }
+
+        // Ajustes.
+        let caja = Rect::from_min_size(pos2(rect.min.x, caja.max.y + 8.0), vec2(rect.width(), 132.0));
+        piezas::tarjeta(ui, caja);
+        let fila = |i: usize| Rect::from_min_size(pos2(izq, caja.min.y + 44.0 * i as f32), vec2(der - izq, 44.0));
+        for (i, nombre) in [t.inicio, t.luz, t.idioma].into_iter().enumerate() {
+            let f = fila(i);
+            if i > 0 {
+                raya(ui, x.clone(), f.min.y);
+            }
+            texto(ui, f.left_center(), Align2::LEFT_CENTER, nombre, letra(13.5), TEXTO);
+        }
+        if piezas::interruptor(ui, "inicio", fila(0), self.inicio) {
+            sistema::iniciar_con_windows(!self.inicio);
+            // Se vuelve a leer: se enseña lo que quedó, no lo que se pidió.
+            self.inicio = sistema::inicia_con_windows();
+        }
+        if piezas::interruptor(ui, "luz", fila(1), self.ajustes.luz) {
+            self.guardar(Ajustes { luz: !self.ajustes.luz, ..self.ajustes });
+        }
+        let zona = Rect::from_min_size(pos2(der - 96.0, fila(2).center().y - 13.0), vec2(96.0, 26.0));
+        let opciones = ["ES", "EN"].map(|texto| Opcion { texto, icono: None });
+        let elegida = usize::from(self.ajustes.idioma == Idioma::En);
+        if let Some(n) = piezas::selector(ui, "idioma", zona, &opciones, Some(elegida), true) {
+            let idioma = if n == 0 { Idioma::Es } else { Idioma::En };
+            self.guardar(Ajustes { idioma, ..self.ajustes });
+        }
+
+        let zona = Rect::from_min_max(pos2(rect.min.x, rect.max.y - 36.0), rect.max);
+        if piezas::boton(ui, "otro", zona, t.otro, Tono::Normal) {
+            self.fuente.ordenar(Orden::Invitar);
+        }
+    }
+}

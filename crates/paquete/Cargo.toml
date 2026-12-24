@@ -1,0 +1,30 @@
+[package]
+# Sin «setup» ni «install» en el nombre: Windows pediría administrador para
+# correr sus pruebas.
+name = "paquete"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Globalization",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_Compression",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Lo que la persona baja.
+[[bin]]
+name = "setup-rustwaves"
+path = "src/bin/setup-rustwaves.rs"
+test = false
+
+# Herramienta de armado: hace el paquete que va dentro (`scripts\empaquetar.ps1`).
+[[bin]]
+name = "empaquetar"
+path = "src/bin/empaquetar.rs"
+test = false

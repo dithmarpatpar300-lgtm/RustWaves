@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["crates/audio", "crates/enlace", "crates/paquete", "crates/pc", "crates/movil", "laboratorio/banco"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Programas chicos y rápidos: se optimiza todo junto y sin símbolos de más.
+# El pánico sigue deshaciendo la pila: el puente con Android lo convierte en aviso.
+# Sin las variables para depurar paso a paso: target\ ocupa bastante menos.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

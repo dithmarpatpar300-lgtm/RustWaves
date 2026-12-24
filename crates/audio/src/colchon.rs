@@ -1,0 +1,203 @@
+//! El colchón: ordena lo que llega, marca las pérdidas y guarda lo justo
+//! según lo irregular que esté la red.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::time::Duration;
+
+use crate::trama::Trama;
+
+/// Duración de una trama, en milisegundos.
+const TRAMA_MS: f64 = 10.0;
+const MINIMO: usize = 2;
+const MAXIMO: usize = 12;
+/// Cuánto puede pasarse del objetivo antes de tirar lo más viejo.
+const MARGEN: usize = 4;
+/// Tramas seguidas que se disimulan con el colchón vacío antes de reiniciar.
+const DISIMULO: u8 = 5;
+/// Un salto de secuencia mayor que esto (5 s) no es de la red.
+const SALTO: u32 = 500;
+/// Tras tantos paquetes seguidos fuera de lugar (0,5 s), se empieza de nuevo:
+/// el emisor reinició su cuenta.
+const DESFASE: u8 = 50;
+/// Llegadas que se miran para medir la irregularidad (2 s).
+const VENTANA: usize = 200;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Paso {
+    Sonar(Vec<u8>),
+    /// Falta esta trama y ya llegaron otras después.
+    Perdida,
+    /// No hay nada que sonar: se disimula sin avanzar, y lo que venga con
+    /// atraso sonará.
+    Vacio,
+    /// Aún no hay bastante para sonar.
+    Esperar,
+}
+
+pub struct Colchon {
+    tramas: BTreeMap<u64, Vec<u8>>,
+    /// La siguiente por sonar; lo anterior ya es tarde.
+    siguiente: u64,
+    /// El número extendido más alto visto, para seguir la vuelta de `u32`.
+    ultimo: Option<u64>,
+    /// Tiempo de viaje relativo de las últimas llegadas, en milisegundos.
+    viajes: VecDeque<f64>,
+    objetivo: usize,
+    sonando: bool,
+    /// Cuántas veces seguidas se ha encontrado vacío.
+    vacio: u8,
+    /// Tramas que la salida pide de una vez.
+    bloque: usize,
+    /// Paquetes seguidos tardíos o con un salto imposible.
+    fuera: u8,
+    /// Lo mínimo que se guarda, aunque la red vaya bien.
+    suelo: usize,
+}
+
+impl Colchon {
+    pub fn nuevo() -> Colchon {
+        Colchon {
+            tramas: BTreeMap::new(),
+            siguiente: 0,
+            ultimo: None,
+            viajes: VecDeque::with_capacity(VENTANA),
+            objetivo: MINIMO,
+            sonando: false,
+            vacio: 0,
+            bloque: 1,
+            fuera: 0,
+            suelo: MINIMO,
+        }
+    }
+
+    /// Cuántas tramas guardar como mínimo: menos es menos retraso, más aguanta
+    /// mejor una red floja.
+    pub fn fijar_suelo(&mut self, tramas: usize) {
+        let tramas = tramas.clamp(MINIMO, MAXIMO);
+        if tramas != self.suelo {
+            self.suelo = tramas;
+            // Al bajar, la siguiente medida lo acomoda.
+            self.objetivo = self.objetivo.max(tramas + self.bloque - 1);
+        }
+    }
+
+    /// Cuántas tramas pide la salida de una vez: el colchón tiene que
+    /// cubrirlas además de la irregularidad de la red.
+    pub fn fijar_bloque(&mut self, tramas: usize) {
+        let tramas = tramas.clamp(1, MAXIMO);
+        if tramas != self.bloque {
+            self.objetivo = self.objetivo + tramas - self.bloque;
+            self.bloque = tramas;
+        }
+    }
+
+    pub fn meter(&mut self, t: Trama, llegada: Duration) {
+        let lejos = self.ultimo.is_some_and(|u| t.seq.wrapping_sub(u as u32).cast_signed().unsigned_abs() > SALTO);
+        let tardia = !lejos && self.ultimo.is_some() && self.extension(t.seq) < self.siguiente;
+        if lejos || tardia {
+            self.fuera += 1;
+            if self.fuera < DESFASE {
+                return;
+            }
+            // La red sigue igual de irregular: se conserva el objetivo.
+            *self = Colchon {
+                objetivo: self.objetivo,
+                bloque: self.bloque,
+                suelo: self.suelo,
+                ..Colchon::nuevo()
+            };
+        }
+        self.fuera = 0;
+        let seq = self.extension(t.seq);
+        self.ultimo = Some(self.ultimo.map_or(seq, |u| u.max(seq)));
+        self.medir(seq, llegada);
+        if seq < self.siguiente {
+            return;
+        }
+        self.tramas.insert(seq, t.carga);
+        if self.tramas.len() > self.objetivo + MARGEN + self.bloque - 1 {
+            while self.tramas.len() > self.objetivo {
+                if let Some((viejo, _)) = self.tramas.pop_first() {
+                    self.siguiente = viejo + 1;
+                }
+            }
+        }
+    }
+
+    /// Se llama una vez cada 10 ms.
+    pub fn sacar(&mut self) -> Paso {
+        let Some(&primera) = self.tramas.keys().next() else {
+            // Un atraso corto no debe reiniciar el colchón: se disimula un
+            // rato, y ese rato queda guardado como margen.
+            if self.sonando && self.vacio < DISIMULO {
+                self.vacio += 1;
+                return Paso::Vacio;
+            }
+            self.sonando = false;
+            return Paso::Esperar;
+        };
+        self.vacio = 0;
+        if !self.sonando {
+            if self.tramas.len() < self.objetivo {
+                return Paso::Esperar;
+            }
+            self.sonando = true;
+            self.siguiente = primera;
+        }
+        // Un salto mayor que todo el colchón no se rellena con pérdidas.
+        if primera - self.siguiente > (MAXIMO + MARGEN) as u64 {
+            self.siguiente = primera;
+        }
+        let actual = self.siguiente;
+        self.siguiente += 1;
+        match self.tramas.remove(&actual) {
+            Some(carga) => Paso::Sonar(carga),
+            None => Paso::Perdida,
+        }
+    }
+
+    /// Número de secuencia de lo último que se sacó (sonido o pérdida).
+    pub fn ultima_sacada(&self) -> u32 {
+        self.siguiente.wrapping_sub(1) as u32
+    }
+
+    pub fn nivel(&self) -> usize {
+        self.tramas.len()
+    }
+
+    pub fn objetivo(&self) -> usize {
+        self.objetivo
+    }
+
+    /// El número de secuencia sin la vuelta de `u32`.
+    fn extension(&self, seq: u32) -> u64 {
+        // Se empieza lejos de cero para que "anterior a la primera" no dé negativo.
+        let ultimo = self.ultimo.unwrap_or((1 << 32) + u64::from(seq));
+        ultimo.saturating_add_signed(i64::from(seq.wrapping_sub(ultimo as u32).cast_signed()))
+    }
+
+    fn medir(&mut self, seq: u64, llegada: Duration) {
+        if self.viajes.len() == VENTANA {
+            self.viajes.pop_front();
+        }
+        // El reloj del emisor es otro: solo importa la diferencia entre viajes.
+        let base = (seq as i64 - (1i64 << 32)) as f64 * TRAMA_MS;
+        self.viajes.push_back(llegada.as_secs_f64() * 1000.0 - base);
+        let mejor = self.viajes.iter().copied().fold(f64::INFINITY, f64::min);
+        // Sin ordenar todo ni reservar: el hilo de sonido espera este cerrojo.
+        let mut desvios = [0.0f64; VENTANA];
+        let n = self.viajes.len();
+        for (d, v) in desvios.iter_mut().zip(&self.viajes) {
+            *d = v - mejor;
+        }
+        let (_, &mut p95, _) = desvios[..n].select_nth_unstable_by((n - 1) * 95 / 100, f64::total_cmp);
+        let red = ((p95 / TRAMA_MS).ceil() as usize + 1).clamp(self.suelo, MAXIMO);
+        self.objetivo = red + self.bloque - 1;
+    }
+}
+
+impl Default for Colchon {
+    fn default() -> Colchon {
+        Colchon::nuevo()
+    }
+}
