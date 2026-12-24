@@ -1,6 +1,8 @@
 //! Lo que se le pide a Windows: el fondo translúcido de la ventana, abrirse al
 //! iniciar sesión y avisar de un fallo sin consola.
 
+use std::path::Path;
+
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWINDOWATTRIBUTE,
@@ -58,9 +60,30 @@ pub fn mica() -> bool {
 const RUTA: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const NOMBRE: PCWSTR = w!("RustWaves");
 
+/// Si Windows abre al iniciar sesión **este** programa: la instalada y la
+/// portable comparten la entrada, y ninguna debe mostrar ni borrar la de la otra.
 pub fn inicia_con_windows() -> bool {
-    // SAFETY: solo se pregunta si el valor existe; no se recibe nada.
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUTA, NOMBRE, RRF_RT_REG_SZ, None, None, None) }.is_ok()
+    let mut orden = [0u16; 1024];
+    let mut bytes = size_of_val(&orden) as u32;
+    // SAFETY: `orden` tiene los `bytes` que se declaran.
+    let leido = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUTA,
+            NOMBRE,
+            RRF_RT_REG_SZ,
+            None,
+            Some(orden.as_mut_ptr().cast()),
+            Some(&raw mut bytes),
+        )
+    };
+    let largo = orden.iter().position(|c| *c == 0).unwrap_or(0);
+    let Ok(programa) = std::env::current_exe() else { return false };
+    leido.is_ok() && apunta_a(&String::from_utf16_lossy(&orden[..largo]), &programa)
+}
+
+fn apunta_a(orden: &str, programa: &Path) -> bool {
+    orden.trim_matches('"').to_lowercase() == programa.to_string_lossy().to_lowercase()
 }
 
 /// Apunta (o borra) este programa en lo que Windows abre al iniciar sesión.
@@ -97,6 +120,13 @@ mod pruebas {
             CreateWindowExW(WINDOW_EX_STYLE(0), clase, titulo, WS_POPUP, 0, 0, 16, 16, None, None, None, None)
         }
         .expect("ventana")
+    }
+
+    #[test]
+    fn el_arranque_de_otra_copia_no_cuenta_como_propio() {
+        let este = Path::new(r"C:\Archivos de programa\RustWaves\rustwaves.exe");
+        assert!(apunta_a("\"c:\\archivos de programa\\rustwaves\\RustWaves.exe\"", este));
+        assert!(!apunta_a("\"E:\\portable\\rustwaves.exe\"", este));
     }
 
     /// La biblioteca de ventanas crea otra de 16×16, sin título, en la esquina:

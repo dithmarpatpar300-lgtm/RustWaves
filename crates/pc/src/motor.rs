@@ -145,6 +145,15 @@ impl Vista {
     }
 }
 
+/// Con el puerto ocupado casi siempre es otra copia abierta (la instalada y la
+/// portable guardan sus datos aparte, pero escuchan en el mismo sitio).
+fn sin_puerto(e: enlace::Error) -> Box<dyn Error> {
+    match e {
+        enlace::Error::Disco(io) if io.kind() == std::io::ErrorKind::AddrInUse => "ya hay un RustWaves abierto".into(),
+        otro => otro.into(),
+    }
+}
+
 /// Sin escucha, la lista de confianza se abre aparte.
 fn confianza(carpeta: &Path) -> Result<Confianza, enlace::Error> {
     Confianza::cargar(&carpeta.join("confianza.txt"))
@@ -335,7 +344,8 @@ impl Escucha {
         for huella in &cerrojo(&compartido.vista).sin_olvidar {
             let _ = confianza.olvidar(huella);
         }
-        let servidor = Arc::new(Servidor::abrir(identidad, confianza, SocketAddr::new(ip, PUERTO))?);
+        let direccion = SocketAddr::new(ip, PUERTO);
+        let servidor = Arc::new(Servidor::abrir(identidad, confianza, direccion).map_err(sin_puerto)?);
         let suyo = compartido.clone();
         let sonido = mezcla.clone();
         let lista = servidor.clone();
@@ -796,6 +806,13 @@ mod pruebas {
         assert!(olvidar(None, &carpeta, &a).unwrap().1.is_ok());
         assert_eq!(confianza(&carpeta).unwrap().lista(), [b]);
         std::fs::remove_dir_all(&carpeta).unwrap();
+    }
+
+    #[test]
+    fn el_puerto_ocupado_se_dice_como_otra_copia_abierta() {
+        let ocupado = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let fallo = std::net::UdpSocket::bind(ocupado.local_addr().unwrap()).unwrap_err();
+        assert_eq!(sin_puerto(enlace::Error::Disco(fallo)).to_string(), "ya hay un RustWaves abierto");
     }
 
     #[test]

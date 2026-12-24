@@ -44,6 +44,8 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 | [setup‑rustwaves.exe](https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/setup-rustwaves.exe) | **Windows:** instala y, si quieres, baja VB-CABLE |
 | [rustwaves.apk](https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/rustwaves.apk) | **Android:** la app del celular |
 | [setup‑rustwaves.msi](https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/setup-rustwaves.msi) | **Por comandos:** solo el programa; en el firewall permite solo redes privadas |
+| [RustWaves‑windows‑x64.zip](https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/RustWaves-windows-x64.zip) | **Todo en uno:** el instalador y el paquete VB-CABLE |
+| [RustWaves‑portable‑x64.zip](https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/RustWaves-portable-x64.zip) | **Portable:** usar RustWaves sin instalarlo, con VB-CABLE aparte |
 | [SHA256SUMS.txt](https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/SHA256SUMS.txt) | Huellas para comprobar lo descargado |
 
 > [!IMPORTANT]

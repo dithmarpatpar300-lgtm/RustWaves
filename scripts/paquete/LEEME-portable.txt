@@ -1,0 +1,50 @@
+RustWaves portable: sin instalar / no installation
+https://github.com/dithmarpatpar300-lgtm/RustWaves
+
+ESPAÑOL
+
+1. Extrae todo el .zip en una carpeta donde solo tú puedas escribir. Quien pueda
+   escribir en esa carpeta o memoria puede cambiar el programa y autorizar otro
+   celular: no la prestes.
+   (Si abres el programa desde dentro del .zip, no funciona como portable.)
+2. Abre rustwaves.exe. Si Windows pregunta por el cortafuegos, permite solo redes
+   privadas.
+3. Si no tienes VB-CABLE: extrae VBCABLE_Driver_Pack46.zip, haz clic derecho en
+   VBCABLE_Setup_x64.exe, "Ejecutar como administrador", instala y reinicia la PC.
+   VB-CABLE es un controlador: queda instalado en esa PC.
+4. Instala rustwaves.apk en el celular y escanea el código QR de la PC.
+5. En tus programas elige el micrófono "CABLE Output".
+
+Tus datos quedan en la carpeta "datos", junto al programa. Portable se activa con el
+archivo portable.txt: no lo borres. En otra PC hay que emparejar de nuevo, porque la
+clave solo sirve en la PC y el usuario donde se creó. Si dice que no puede abrir la
+clave (por ejemplo, tras reinstalar Windows), borra la carpeta de esa PC dentro de
+"datos" y vuelve a emparejar.
+
+VB-CABLE es de VB-Audio (www.vb-cable.com) y es donationware: toda colaboración es
+bienvenida. El uso profesional pide comprar licencias. Se incluye tal como lo
+entrega VB-Audio.
+
+ENGLISH
+
+1. Extract the whole .zip into a folder only you can write to. Anyone who can write
+   to that folder or drive can replace the program and authorize another phone:
+   don't lend it.
+   (If you run the program from inside the .zip, it is not portable.)
+2. Open rustwaves.exe. If Windows asks about the firewall, allow private networks
+   only.
+3. If you don't have VB-CABLE: extract VBCABLE_Driver_Pack46.zip, right-click
+   VBCABLE_Setup_x64.exe, "Run as administrator", install and restart the PC.
+   VB-CABLE is a driver: it stays installed on that PC.
+4. Install rustwaves.apk on your phone and scan the QR code on the PC.
+5. In your apps, pick the "CABLE Output" microphone.
+
+Your data stays in the "datos" folder next to the program. The portable.txt file turns
+portable mode on: do not delete it. On another PC you have to pair again, because the
+key only works on the PC and user that created it. If it says it cannot open the key
+(for example after reinstalling Windows), delete that PC's folder inside "datos" and
+pair again.
+
+VB-CABLE belongs to VB-Audio (www.vb-cable.com) and is donationware: all
+participations are welcome. Professional use requires buying licenses. It is
+included exactly as VB-Audio delivers it.

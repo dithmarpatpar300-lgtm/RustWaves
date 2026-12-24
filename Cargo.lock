@@ -134,7 +134,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "audio"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "opus",
  "rubato",
@@ -194,7 +194,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "banco"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "audio",
  "bytes",
@@ -684,7 +684,7 @@ dependencies = [
 
 [[package]]
 name = "enlace"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "quinn",
@@ -1283,7 +1283,7 @@ dependencies = [
 
 [[package]]
 name = "movil"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "audio",
  "bytes",
@@ -1783,7 +1783,7 @@ dependencies = [
 
 [[package]]
 name = "paquete"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "windows",
 ]
@@ -1813,7 +1813,7 @@ dependencies = [
 
 [[package]]
 name = "pc"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "audio",
  "audio_thread_priority",

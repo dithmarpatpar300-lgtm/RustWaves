@@ -1,0 +1,32 @@
+RustWaves: tu celular como micrófono de la PC / your phone as your PC microphone
+https://github.com/dithmarpatpar300-lgtm/RustWaves
+
+ESPAÑOL
+
+1. Extrae todo el .zip en una carpeta.
+2. Abre setup-rustwaves.exe. Los instaladores no están firmados: si Windows avisa,
+   compara el archivo con SHA256SUMS.txt de la página de descargas.
+3. Si no tienes VB-CABLE: extrae VBCABLE_Driver_Pack46.zip, haz clic derecho en
+   VBCABLE_Setup_x64.exe, "Ejecutar como administrador", instala y reinicia la PC.
+   (El instalador de RustWaves también puede bajarlo por ti.)
+4. Instala rustwaves.apk en el celular y escanea el código QR de la PC.
+5. En tus programas elige el micrófono "CABLE Output".
+
+VB-CABLE es de VB-Audio (www.vb-cable.com) y es donationware: toda colaboración es
+bienvenida. El uso profesional pide comprar licencias. Se incluye tal como lo
+entrega VB-Audio.
+
+ENGLISH
+
+1. Extract the whole .zip into a folder.
+2. Open setup-rustwaves.exe. The installers are not signed: if Windows warns you,
+   check the file against SHA256SUMS.txt on the download page.
+3. If you don't have VB-CABLE: extract VBCABLE_Driver_Pack46.zip, right-click
+   VBCABLE_Setup_x64.exe, "Run as administrator", install and restart the PC.
+   (The RustWaves installer can also download it for you.)
+4. Install rustwaves.apk on your phone and scan the QR code on the PC.
+5. In your apps, pick the "CABLE Output" microphone.
+
+VB-CABLE belongs to VB-Audio (www.vb-cable.com) and is donationware: all
+participations are welcome. Professional use requires buying licenses. It is
+included exactly as VB-Audio delivers it.

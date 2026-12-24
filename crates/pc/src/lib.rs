@@ -17,6 +17,8 @@ pub mod ventana;
 /// Lo que hay que elegir como micrófono en las aplicaciones.
 pub const CABLE_SALIDA: &str = "CABLE Output";
 
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
@@ -33,9 +35,52 @@ pub use crate::salida::{CABLE, Destino, Salida, abrir, por_defecto, salidas};
 pub const TRAMA: Duration = Duration::from_millis(10);
 
 /// Donde viven la clave, la lista de confianza y los ajustes.
-pub fn carpeta() -> Result<std::path::PathBuf, &'static str> {
-    let local = std::env::var_os("LOCALAPPDATA").ok_or("falta LOCALAPPDATA")?;
-    Ok(std::path::PathBuf::from(local).join("RustWaves"))
+pub fn carpeta() -> Result<PathBuf, &'static str> {
+    let programa = std::env::current_exe().ok();
+    let variable = |nombre| std::env::var_os(nombre);
+    carpeta_de(programa.as_deref(), variable("LOCALAPPDATA"), variable("COMPUTERNAME"), variable("USERNAME"))
+}
+
+/// Con `portable.txt` junto al programa todo queda en `datos\`, a su lado, en
+/// una subcarpeta por PC y usuario: la clave va cifrada para un usuario de
+/// Windows y en otra PC no se podría abrir.
+fn carpeta_de(
+    programa: Option<&Path>,
+    local: Option<OsString>,
+    equipo: Option<OsString>,
+    usuario: Option<OsString>,
+) -> Result<PathBuf, &'static str> {
+    let junto = programa.and_then(Path::parent);
+    if let Some(junto) = junto.filter(|c| c.join("portable.txt").is_file()) {
+        let mut de_quien = equipo.ok_or("falta COMPUTERNAME")?;
+        de_quien.push("-");
+        de_quien.push(usuario.ok_or("falta USERNAME")?);
+        return Ok(junto.join("datos").join(de_quien));
+    }
+    Ok(PathBuf::from(local.ok_or("falta LOCALAPPDATA")?).join("RustWaves"))
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn de(programa: &Path, equipo: &str) -> PathBuf {
+        carpeta_de(Some(programa), Some("local".into()), Some(equipo.into()), Some("ana".into())).unwrap()
+    }
+
+    #[test]
+    fn la_portable_guarda_junto_al_programa_y_cada_pc_lo_suyo() {
+        let raiz = std::env::temp_dir().join(format!("rustwaves-portable-{}", std::process::id()));
+        std::fs::create_dir_all(&raiz).unwrap();
+        let programa = raiz.join("rustwaves.exe");
+
+        assert_eq!(de(&programa, "CASA"), Path::new("local").join("RustWaves"), "instalada");
+
+        std::fs::write(raiz.join("portable.txt"), "").unwrap();
+        assert_eq!(de(&programa, "CASA"), raiz.join("datos").join("CASA-ana"));
+        assert_ne!(de(&programa, "OTRA"), de(&programa, "CASA"));
+        std::fs::remove_dir_all(&raiz).unwrap();
+    }
 }
 
 /// Cifras del sonido. El hilo de sonido las escribe sin cerrojos.
