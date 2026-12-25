@@ -2,90 +2,59 @@ package pe.rustwaves
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Paint
 import android.media.AudioManager
-import android.os.Build
 import android.os.SystemClock
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Space
 
 /**
- * La hoja de ajustes, encima de la pantalla. Lo de la voz se comparte con la
- * PC; sin conexión se ve apagado.
+ * Los ajustes: una portada que dice cómo está todo y una página por tema. Lo de
+ * la voz se comparte con la PC; sin conexión se ve apagado.
  */
 @SuppressLint("ViewConstructor")
-class Hoja(context: Context, private val acciones: Acciones, private var pestana: Int = 0) : FrameLayout(context) {
+class Hoja(context: Context, private val acciones: Acciones) :
+    HojaPaginas(context, Pagina.AJUSTES, acciones::cerrarHoja) {
     interface Acciones {
         fun cerrarHoja()
-        fun actualizaciones()
         fun olvidar()
         fun otraPc()
         fun cambioIdioma()
         fun cambioAjustes()
     }
 
-    private val caja = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(context.dp(12), 0, context.dp(12), context.dp(12))
-    }
-    /** Lo que va bajo las pestañas: se rehace solo, sin cortar su deslizamiento. */
-    private val cuerpo = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-
     /** Cuándo se preguntó por olvidar; 0 si no se está preguntando. */
     private var pregunta = 0L
-    private var armada: Any? = null
-    private var tocada = 0L
+
+    /** «Ajuste fino», desplegado. */
+    private var fino = false
+
+    /** La flecha de «Ajuste fino» acaba de cambiar. */
+    private var gira = false
+
+    /** El bloque de «Ajuste fino», para dejarlo a la vista al desplegarlo. */
+    private var suBloque: View? = null
+    private val deshacer = Deshacer()
     private val barras = mutableListOf<Deslizante>()
+    private val acerca = Acerca(context) { crecer { rehacer() } }
 
     init {
-        // Tocar fuera cierra.
-        setOnClickListener { acciones.cerrarHoja() }
-        val hoja = ScrollView(context).apply {
-            // Sin desenfoque detrás (Android 10 y 11) la hoja es más opaca.
-            background = context.fondo(if (Build.VERSION.SDK_INT >= 31) 0xE0121213.toInt() else 0xF5121213.toInt(), 32f, RAYA)
-            clipToOutline = true
-            isClickable = true
-            isFillViewport = true
-            addView(caja, MATCH_PARENT, WRAP_CONTENT)
-        }
-        addView(hoja, LayoutParams(MATCH_PARENT, context.dp(ALTO_HOJA), Gravity.BOTTOM).apply {
-            setMargins(context.dp(8), context.dp(8), context.dp(8), context.dp(8))
-        })
-        armar()
+        abrir()
     }
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        // En pantallas bajas la hoja no se sale: se desplaza por dentro.
-        val libre = MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom - context.dp(16)
-        getChildAt(0).layoutParams.height = minOf(context.dp(ALTO_HOJA), libre)
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-    }
+    private fun conectado() = Enlace.estado == Nativo.CONECTADO
 
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        tocada = SystemClock.elapsedRealtime()
-        return super.dispatchTouchEvent(event)
-    }
-
-    /** Todo lo que cambia lo que se ve aquí. */
-    private fun clave() =
+    override fun clave(): Any = if (pagina == Pagina.ACERCA) {
+        acerca.clave()
+    } else {
         listOf(
-            Ajustes.voz,
-            Enlace.estado == Nativo.CONECTADO,
-            Enlace.pc,
-            Ajustes.ingles,
-            pestana,
-            pregunta != 0L,
-            porBluetooth(),
-            Actualizar.nueva,
+            Ajustes.voz, conectado(), Enlace.pc, Ajustes.ingles, Ajustes.luz, pregunta != 0L, fino, porBluetooth(),
+            deshacer.hay, Actualizar.nueva,
         )
+    }
 
     /** Si la voz entra, o entrará, por un Bluetooth. */
     private fun porBluetooth(): Boolean {
@@ -94,441 +63,535 @@ class Hoja(context: Context, private val acciones: Acciones, private var pestana
         return clase == Nativo.BLUETOOTH
     }
 
-    /** Rearma si algo cambió, sin estorbar a un dedo ni cortar una animación. */
-    fun mirar() {
-        if (barras.any { it.sujeta } || SystemClock.elapsedRealtime() - tocada < 340) return
-        if (clave() != armada) armar()
+    override fun ocupada() = barras.any { it.sujeta }
+
+    /** Un resbalón al contestar no cierra la pregunta de «Olvidar». */
+    override fun sujeta() = pregunta != 0L
+
+    override fun mirar() {
+        deshacer.mirar(Ajustes.voz, conectado())
+        super.mirar()
     }
 
-    private fun armar() {
-        caja.removeAllViews()
-        val asa = View(context).apply { background = context.fondo(0xFF666666.toInt(), 2f) }
-        val toque = FrameLayout(context).apply {
-            contentDescription = tx("Cerrar ajustes", "Close settings")
-            setOnClickListener { acciones.cerrarHoja() }
-            addView(asa, LayoutParams(context.dp(40), context.dp(4), Gravity.CENTER))
-        }
-        caja.addView(toque, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(24)))
-        val nombres = listOf(
-            tx("Sonido", "Sound"),
-            tx("Filtros", "Filters"),
-            tx("Efectos", "Effects"),
-            tx("Enlace", "Link"),
-            tx("Aspecto", "Look"),
-        )
-        caja.addView(Segmento(context, nombres, pestana) {
-            pestana = it
-            pregunta = 0L
-            // Ya, mientras la pieza aún se desliza.
-            llenar()
-        }, MATCH_PARENT, WRAP_CONTENT)
-        caja.addView(cuerpo, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        llenar()
+    override fun avanzar() {
+        if (pagina == Pagina.ACERCA) acerca.avanzar()
     }
 
-    private fun llenar() {
-        armada = clave()
+    override fun contenido(): Contenido {
         barras.clear()
-        cuerpo.removeAllViews()
+        if (pagina != Pagina.CONEXION) pregunta = 0L
         // Se enseña lo que de verdad se le hace a la voz.
         val voz = Ajustes.voz.protegida()
-        val enlazado = Enlace.estado == Nativo.CONECTADO
-        when (pestana) {
-            0 -> compartido(enlazado) { b -> sonido(b, voz) }
-            1 -> compartido(enlazado) { b -> filtros(b, voz) }
-            2 -> compartido(enlazado) { b -> efectos(b, voz) }
-            3 -> {
-                compartido(enlazado, corto = true) { b -> enlace(b, voz) }
-                propio { b -> pc(b) }
-            }
-            else -> {
-                propio(acerca()) { b -> aspecto(b) }
-                entradaActualizar()
-            }
+        return when (pagina) {
+            Pagina.VOZ -> comoSuena(voz)
+            Pagina.RUIDO -> ruido(voz)
+            Pagina.EFECTOS -> efectos(voz)
+            Pagina.CONEXION -> conexion(voz)
+            Pagina.PANTALLA -> pantalla()
+            Pagina.ACERCA -> acerca.contenido()
+            else -> portada(voz)
         }
     }
 
-    /** Al pie de «Aspecto», con un punto si hay una versión nueva. */
-    private fun entradaActualizar() {
+    // --- La portada. ---
+
+    private fun portada(voz: Voz): Contenido {
+        val deRuido = if (voz.ruido == 0) {
+            tx("Sin quitar ruido", "Noise not removed")
+        } else {
+            tx("Límite de ruido: ", "Noise limit: ") + "${voz.ruido}%"
+        }
+        val efecto = nombresDeEfectos().getOrNull(voz.efecto)?.first
+        val deEfecto = if (voz.efecto == 0 || efecto == null) tx("Sin efecto", "No effect") else efecto
+        val calidad = calidades()[voz.calidad.coerceIn(0, 2)].lowercase()
+        val fichas = listOf(
+            ficha(
+                Pagina.VOZ, R.drawable.ic_mic, nombreVoz(),
+                "${perfiles()[voz.perfil.coerceIn(0, 2)].first} · " + tx("volumen", "volume") + " ${voz.volumen}%",
+            ),
+            ficha(Pagina.RUIDO, R.drawable.ic_ruido, nombreRuido(), deRuido),
+            ficha(Pagina.EFECTOS, R.drawable.ic_efecto, nombreEfectos(), deEfecto),
+            ficha(
+                Pagina.CONEXION, R.drawable.ic_conexion, nombreConexion(),
+                "${respuestas()[voz.respuesta.coerceIn(0, 2)].first} · " + tx("calidad $calidad", "$calidad quality"),
+            ),
+        )
+        val porFila = if (context.letraGrande) 1 else 2
+        val rejilla = context.columna()
+        for ((n, par) in fichas.chunked(porFila).withIndex()) {
+            val fila = LinearLayout(context)
+            for ((i, una) in par.withIndex()) {
+                fila.addView(una, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { if (i > 0) marginStart = context.dp(8) })
+            }
+            rejilla.addView(fila, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (n > 0) topMargin = context.dp(8) })
+        }
         val nueva = Actualizar.nueva
-        val fila = LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = context.dp(52)
-            background = context.fondo(0xFF000000.toInt(), 20f, RAYA)
-            setPadding(context.dp(16), context.dp(8), context.dp(16), context.dp(8))
-            filterTouchesWhenObscured = true
-            setOnClickListener { acciones.actualizaciones() }
-        }
-        if (nueva.isNotEmpty()) {
-            val punto = View(context).apply { background = context.fondo(VOZ, 5f) }
-            fila.addView(punto, LinearLayout.LayoutParams(context.dp(10), context.dp(10)).apply { marginEnd = context.dp(12) })
-        }
-        val textos = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(context.texto(14f, grueso = true).apply { text = tx("Actualizaciones", "Updates") })
-            if (nueva.isNotEmpty()) {
-                val dicho = tx("Hay una versión nueva: ", "There is a new version: ") + nueva
-                addView(context.texto(12f, SUAVE).apply { text = dicho })
-            }
-        }
-        fila.addView(textos, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        fila.addView(context.texto(18f, SUAVE).apply { text = "›" })
-        cuerpo.addView(fila, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(8) })
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        val alcance = if (conectado()) Alcance.COMPARTIDO.dicho() else tx("Conéctate para cambiarlos", "Connect to change them")
+        return Contenido(
+            tx("Ajustes", "Settings"),
+            listOf(
+                rotulo(tx("Tu voz", "Your voice"), Alcance.COMPARTIDO.icono, alcance, 0),
+                rejilla,
+                rotulo("RustWaves", Alcance.PROPIO.icono, Alcance.PROPIO.dicho(), 12),
+                ficha(
+                    Pagina.PANTALLA, R.drawable.ic_idioma, nombrePantalla(),
+                    tx("Español", "English") + " · " +
+                        if (Ajustes.luz) tx("con luz al hablar", "glow while talking") else tx("sin luz al hablar", "no glow"),
+                    ancha = true,
+                ),
+                ficha(
+                    Pagina.ACERCA, R.drawable.ic_info, Acerca.titulo(),
+                    if (nueva.isEmpty()) {
+                        tx("Versión", "Version") + " $version"
+                    } else {
+                        tx("Hay una versión nueva: ", "There is a new version: ") + nueva
+                    },
+                    ancha = true,
+                    punto = nueva.isNotEmpty(),
+                ),
+            ),
+        )
     }
 
-    // --- Las pestañas. ---
+    /** El nombre de una parte de la portada y a quién le cambia. */
+    private fun rotulo(nombre: String, icono: Int, alcance: String, arriba: Int) = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        // Con la letra muy grande no caben lado a lado.
+        if (context.letraGrande) {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.START
+        }
+        minimumHeight = context.dp(20)
+        setPadding(context.dp(8), 0, context.dp(8), 0)
+        val peso = if (context.letraGrande) LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT) else LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+        val titulo = context.texto(14f, grueso = true).apply {
+            text = nombre
+            isAccessibilityHeading = true
+        }
+        addView(titulo, peso)
+        val dicho = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(context.icono(icono, 14))
+            addView(context.nota(alcance), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = context.dp(6) })
+        }
+        addView(dicho)
+        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            topMargin = context.dp(arriba)
+            bottomMargin = context.dp(8)
+        }
+    }
 
-    private fun sonido(b: LinearLayout, voz: Voz) {
-        barra(b, tx("Volumen", "Volume"), voz.volumen, { "$it%" }) { Enlace.pedir(Voz.VOLUMEN, Ajustes.voz.copy(volumen = it)) }
+    /** Una entrada de la portada: qué es y cómo está ahora. */
+    private fun ficha(
+        a: Pagina,
+        icono: Int,
+        nombre: String,
+        como: String,
+        ancha: Boolean = false,
+        punto: Boolean = false,
+    ): View {
+        val enFila = ancha || context.letraGrande
+        val dibujo = context.icono(icono, 24, 0xFFCFCFCF.toInt())
+        val textos = context.columna().apply {
+            addView(context.texto(15f, grueso = true).apply { text = nombre }, MATCH_PARENT, WRAP_CONTENT)
+            addView(context.nota(como), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(4) })
+        }
+        val dentro = LinearLayout(context).apply {
+            if (enFila) {
+                gravity = Gravity.CENTER_VERTICAL
+                val alto = context.dp(if (ancha) 12 else 16)
+                setPadding(context.dp(16), alto, context.dp(if (ancha) 40 else 16), alto)
+                addView(dibujo)
+                addView(textos, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = context.dp(16) })
+            } else {
+                orientation = LinearLayout.VERTICAL
+                setPadding(context.dp(16), context.dp(16), context.dp(16), context.dp(16))
+                addView(dibujo)
+                // El icono arriba y los textos abajo.
+                addView(View(context), LinearLayout.LayoutParams(0, context.dp(12), 1f))
+                addView(textos, MATCH_PARENT, WRAP_CONTENT)
+            }
+            minimumHeight = context.dp(if (ancha) 72 else if (enFila) 0 else 128)
+        }
+        return FrameLayout(context).apply {
+            tag = a
+            background = context.fondo(0xFF000000.toInt(), 20f, RAYA)
+            foreground = context.alTocar(20f)
+            addView(dentro, MATCH_PARENT, MATCH_PARENT)
+            if (punto) {
+                val lugar = FrameLayout.LayoutParams(context.dp(10), context.dp(10), Gravity.END or Gravity.CENTER_VERTICAL)
+                addView(context.puntoDeNueva(), lugar.apply { marginEnd = context.dp(16) })
+            }
+            // Ningún toque vale con otra app dibujada encima.
+            filterTouchesWhenObscured = true
+            setOnClickListener {
+                if (a == Pagina.ACERCA) acerca.entrar()
+                ir(a)
+            }
+        }
+    }
+
+    // --- Lo de la voz. ---
+
+    private fun comoSuena(voz: Voz): Contenido {
+        val perfiles = Aros(context, perfiles(), voz.perfil) { elegido ->
+            val antes = Ajustes.voz
+            Enlace.pedir(Voz.PERFIL, antes.copy(perfil = elegido))
+            deshacer.eligio(antes, Ajustes.voz)
+        }
+        // Mover un ajuste suelto pasa a «Mi ajuste».
+        val suelto = { perfiles.marcar(Deshacer.PROPIO) }
+        val volumen = barra(
+            tx("Volumen", "Volume"),
+            tx(
+                "En 50% suena como la capta el celular. Si la voz se rompe, bájalo.",
+                "At 50% it sounds as the phone hears it. If your voice breaks up, turn it down.",
+            ),
+            voz.volumen,
+        ) {
+            Enlace.pedir(Voz.VOLUMEN, Ajustes.voz.copy(volumen = it))
+            suelto()
+        }
+        val nivelar = context.filaLlave(
+            tx("Igualar la voz", "Even out the voice"),
+            tx("Sube lo que dices bajito y baja los gritos.", "Raises quiet words and lowers shouts."),
+            voz.nivelar,
+        ) {
+            Enlace.pedir(Voz.NIVELAR, Ajustes.voz.copy(nivelar = it))
+            suelto()
+        }
+        return Contenido(
+            nombreVoz(),
+            listOfNotNull(
+                aviso(),
+                deLaVoz(perfiles.filas),
+                if (deshacer.hay) barraDeDeshacer(voz) else null,
+                deLaVoz(listOf(volumen, nivelar), ultimo = true),
+            ),
+        )
+    }
+
+    private fun barraDeDeshacer(voz: Voz) = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = context.dp(56)
+        background = context.fondo(0x14FFFFFF, 20f)
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        val cual = perfiles()[voz.perfil.coerceIn(0, 2)].first
+        val dicho = context.nota(tx("«$cual» cambió tus ajustes.", "“$cual” changed your settings."), 0xFFFFFFFF.toInt(), 13f)
+        val boton = context.botonCorto(tx("Deshacer", "Undo")) {
+            deshacer.pedido()?.let { (campos, antes) -> Enlace.pedir(campos, antes) }
+            crecer { rehacer() }
+        }
+        if (context.letraGrande) {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.START
+            setPadding(context.dp(16), context.dp(12), context.dp(16), context.dp(12))
+            addView(dicho)
+            addView(boton)
+        } else {
+            setPadding(context.dp(16), context.dp(4), context.dp(8), context.dp(4))
+            addView(dicho, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = context.dp(12) })
+            addView(boton)
+        }
+    }
+
+    private fun ruido(voz: Voz): Contenido {
+        val fondo = barra(
+            tx("Quitar ruido de fondo", "Remove background noise"),
+            tx("Si se come tus palabras, bájalo.", "If it eats your words, turn it down."),
+            voz.ruido,
+            if (voz.cruda) Voz.RUIDO_MINIMO else 0,
+        ) { Enlace.pedir(Voz.RUIDO, Ajustes.voz.copy(ruido = it)) }
+
+        // Con captura cruda «No» queda apagado.
+        val puede = { i: Int -> !voz.cruda || i != 0 }
+        val cuanto = listOf(tx("No", "Off"), tx("Poco", "Low"), tx("Medio", "Medium"), tx("Mucho", "High"))
+        val graves = context.grupo(
+            tx("Quitar zumbidos graves", "Remove low hum"),
+            cuanto,
+            voz.graves,
+            puede,
+            listOf("", "80 Hz", "100 Hz", "150 Hz")[voz.graves.coerceIn(0, 3)],
+            { tx("Golpes en la mesa, aire y motores.", "Desk bumps, air and engines.") },
+        ) { Enlace.pedir(Voz.GRAVES, Ajustes.voz.copy(graves = it)) }
+        val agudos = context.grupo(
+            tx("Quitar siseo", "Remove hiss"),
+            cuanto,
+            AGUDOS.indexOf(voz.agudos),
+            puede,
+            listOf("", "8 kHz", "12 kHz", "16 kHz")[voz.agudos.coerceIn(0, 3)],
+            { tx("Con mucho, la voz se oye más apagada.", "With a lot of it, your voice sounds duller.") },
+        ) { Enlace.pedir(Voz.AGUDOS, Ajustes.voz.copy(agudos = AGUDOS[it])) }
+        val limitador = context.fila(
+            tx("Limitador", "Limiter"),
+            tx("Frena los picos antes de que suenen en la PC.", "Holds back peaks before they play on the PC."),
+            valor = tx("siempre puesto", "always on"),
+        )
+        val plegable = context.fila(
+            tx("Ajuste fino", "Fine tuning"),
+            tx("Zumbidos, siseo y picos", "Hum, hiss and peaks"),
+            mando = context.flecha(fino, gira),
+        ) {
+            fino = !fino
+            gira = true
+            crecer { rehacer() }
+            gira = false
+            if (fino) suBloque?.let(::dejarVer)
+        }
+        val bloqueFino = deLaVoz(listOf(plegable) + if (fino) listOf(graves, agudos, limitador) else emptyList(), ultimo = true)
+        suBloque = bloqueFino
+        return Contenido(
+            nombreRuido(),
+            listOfNotNull(aviso(), deLaVoz(listOf(fondo, captura(voz))), deLaVoz(listOf(pitidos(voz))), bloqueFino),
+        )
+    }
+
+    private fun captura(voz: Voz): View {
         val sinTratar = context.getSystemService(AudioManager::class.java)
             .getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
         // Por Bluetooth, «Sin tratar» entrega solo silencio: se usa «Natural».
         val porBluetooth = porBluetooth()
-        grupo(
-            b,
-            tx("Captura del celular", "Phone capture"),
+        val porque = when {
+            !sinTratar -> "\n" + tx("Sin tratar: tu celular no lo permite.", "Raw: your phone doesn't allow it.")
+            porBluetooth -> "\n" + tx("Sin tratar: no va con Bluetooth.", "Raw: doesn't work over Bluetooth.")
+            else -> ""
+        }
+        val notas = listOf(
+            tx("El celular quita el eco y parte del ruido.", "The phone removes echo and some of the noise."),
+            tx("Con menos filtros del celular.", "With fewer phone filters."),
+            tx("Como entra al micrófono, sin filtros.", "As it enters the microphone, no filters."),
+        )
+        val grupo = context.grupo(
+            tx("Cómo te oye el celular", "How the phone hears you"),
             listOf(tx("Limpia", "Clean"), tx("Natural", "Natural"), tx("Sin tratar", "Raw")),
-            if (porBluetooth && voz.captura == Voz.SIN_TRATAR) Voz.NATURAL else voz.captura,
+            if (porBluetooth && voz.captura == Voz.SIN_TRATAR) Voz.NATURAL else voz.captura.coerceIn(0, 2),
             { it != Voz.SIN_TRATAR || sinTratar && !porBluetooth },
+            notas = { notas[it] + porque },
         ) { Enlace.pedir(Voz.CAPTURA, Ajustes.voz.copy(captura = it)) }
-        if (porBluetooth) {
-            val nota = context.texto(12f, OJO).apply {
-                text = tx("«Sin tratar» no funciona con Bluetooth.", "«Raw» doesn't work over Bluetooth.")
-                gravity = Gravity.CENTER
-            }
-            b.addView(nota, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = context.dp(10) })
-        }
-        llave(b, tx("Nivelar la voz", "Level the voice"), voz.nivelar) {
-            Enlace.pedir(Voz.NIVELAR, Ajustes.voz.copy(nivelar = it))
-        }
         if (voz.cruda) {
-            val nota = context.texto(12f, SUAVE).apply {
-                text = tx("Protección puesta. Se ajusta en «Filtros».", "Protection is on. Adjust it in «Filters».")
-            }
-            b.addView(nota, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = context.dp(10) })
+            val puesta = context.nota(
+                tx("Protección contra pitidos puesta: ruido desde 20%.", "Howling protection is on: noise from 20%."),
+                OJO,
+            )
+            grupo.addView(puesta, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                topMargin = context.dp(6)
+                bottomMargin = context.dp(2)
+            })
         }
+        return grupo
     }
 
-    private fun filtros(b: LinearLayout, voz: Voz) {
-        // Con captura cruda «No» queda apagado.
-        val puede = { i: Int -> !voz.cruda || i != 0 }
-        val no = tx("No", "Off")
-        grupo(b, tx("Corte de graves", "Low cut"), listOf(no, "80", "100", "150"), voz.graves, puede, "Hz") {
-            Enlace.pedir(Voz.GRAVES, Ajustes.voz.copy(graves = it))
-        }
-        grupo(b, tx("Corte de agudos", "High cut"), listOf(no, "8", "12", "16"), voz.agudos, puede, "kHz") {
-            Enlace.pedir(Voz.AGUDOS, Ajustes.voz.copy(agudos = it))
-        }
-        val minimo = if (voz.cruda) " · ${tx("mínimo", "min")} ${Voz.RUIDO_MINIMO}%" else ""
-        val escrito = { v: Int -> if (v == 0) "0" else "$v%$minimo" }
-        barra(b, tx("Ruido de fondo", "Background noise"), voz.ruido, escrito, if (voz.cruda) Voz.RUIDO_MINIMO else 0) {
-            Enlace.pedir(Voz.RUIDO, Ajustes.voz.copy(ruido = it))
-        }
-        val nota = if (voz.cruda) {
-            tx("apaga el pitido", "stops howling")
-        } else {
-            tx("lo hace el celular", "done by the phone")
-        }
-        val suyo = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val cual = if (voz.cruda) voz.acople else -1
-        grupo(suyo, tx("Anti-acople", "Anti-howl"), listOf(tx("Suave", "Gentle"), tx("Firme", "Firm")), cual, lado = nota) {
+    private fun pitidos(voz: Voz) = context.columna().apply {
+        setPadding(0, context.dp(14), 0, context.dp(14))
+        fun junto(arriba: Int) = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(arriba) }
+        addView(context.texto(14f).apply { text = tx("Apagar pitidos", "Stop howling") }, junto(0))
+        val pasa = tx(
+            "Pasa cuando el celular oye al altavoz. Usa audífonos o aleja el celular del altavoz.",
+            "It happens when the phone hears the speaker. Use headphones or move the phone away from the speaker.",
+        )
+        addView(context.nota(pasa), junto(8))
+        val selector = Segmento(context, listOf(tx("Suave", "Gentle"), tx("Firme", "Firm")), voz.acople) {
             Enlace.pedir(Voz.ACOPLE, Ajustes.voz.copy(acople = it))
         }
         if (!voz.cruda) {
-            suyo.alpha = 0.4f
-            apagar(suyo)
+            selector.alpha = 0.55f
+            selector.apagar()
         }
-        raya(b)
-        b.addView(suyo, MATCH_PARENT, WRAP_CONTENT)
-        val siempre = context.texto(12f, SUAVE).apply { text = tx("siempre puesto", "always on") }
-        fila(b, tx("Limitador", "Limiter"), siempre)
+        // El selector ya deja 4 dp arriba y abajo.
+        addView(selector, junto(4))
+        val nota = when {
+            !voz.cruda -> tx("Con «Limpia» lo hace el celular.", "With “Clean”, the phone does it.")
+            voz.acople == 1 -> tx("También los más graves, y antes.", "Lower ones too, and sooner.")
+            else -> tx("Solo los pitidos agudos.", "Only high howls.")
+        }
+        addView(context.nota(nota), junto(4))
     }
 
-    private fun efectos(b: LinearLayout, voz: Voz) {
-        val nombres = listOf(
-            tx("Ninguno", "None"),
-            tx("Radio", "Radio"),
-            tx("Voz grave", "Deep voice"),
-            tx("Voz aguda", "High voice"),
-            tx("Eco", "Echo"),
-        )
-        for ((i, nombre) in nombres.withIndex()) {
-            val aro = View(context).apply {
-                background = context.fondo(0, 9f).apply {
-                    val (ancho, color) = if (voz.efecto == i) 5 to 0xFFF2F2F2.toInt() else 1 to 0xFF666666.toInt()
-                    setStroke(context.dp(ancho), color)
-                }
-                layoutParams = LinearLayout.LayoutParams(context.dp(18), context.dp(18))
-            }
-            fila(b, nombre, aro).apply {
-                isSelected = voz.efecto == i
-                setOnClickListener {
-                    Enlace.pedir(Voz.EFECTO, Ajustes.voz.copy(efecto = i))
-                    llenar()
-                }
-            }
-        }
+    private fun efectos(voz: Voz): Contenido {
+        val aros = Aros(context, nombresDeEfectos(), voz.efecto) { Enlace.pedir(Voz.EFECTO, Ajustes.voz.copy(efecto = it)) }
+        return Contenido(nombreEfectos(), listOfNotNull(aviso(), deLaVoz(aros.filas, ultimo = true)))
     }
 
-    private fun enlace(b: LinearLayout, voz: Voz) {
-        grupo(b, tx("Calidad", "Quality"), listOf(tx("Ahorro", "Saver"), tx("Normal", "Normal"), tx("Alta", "High")), voz.calidad) {
-            Enlace.pedir(Voz.CALIDAD, Ajustes.voz.copy(calidad = it))
+    private fun conexion(voz: Voz): Contenido {
+        val titulo = context.texto(14f, grueso = true).apply {
+            text = tx("¿Menos retraso o menos cortes?", "Less delay or fewer dropouts?")
+            isAccessibilityHeading = true
+            setPadding(context.dp(8), context.dp(4), context.dp(8), 0)
         }
+        val aros = Aros(context, respuestas(), voz.respuesta) { Enlace.pedir(Voz.RESPUESTA, Ajustes.voz.copy(respuesta = it)) }
         val notas = listOf(
-            tx("Menos retraso. Puede cortarse con wifi floja.", "Less delay. May drop on weak Wi-Fi."),
-            tx("Equilibra retraso y cortes.", "Balances delay and dropouts."),
-            tx("Aguanta la wifi floja, con algo más de retraso.", "Handles weak Wi-Fi, with a bit more delay."),
+            tx("Ocupa menos wifi, con menos detalle.", "Uses less Wi-Fi, with less detail."),
+            tx("Equilibra detalle y wifi.", "Balances detail and Wi-Fi."),
+            tx("Más detalle; ocupa más wifi.", "More detail; uses more Wi-Fi."),
         )
-        val nota = context.texto(12f, SUAVE).apply { text = notas[voz.respuesta.coerceIn(0, 2)] }
-        grupo(
-            b,
-            tx("Respuesta", "Response"),
-            listOf(tx("Rápida", "Fast"), tx("Media", "Medium"), tx("Estable", "Stable")),
-            voz.respuesta,
-        ) {
-            Enlace.pedir(Voz.RESPUESTA, Ajustes.voz.copy(respuesta = it))
-            nota.text = notas[it]
-        }
-        b.addView(nota, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = context.dp(10) })
+        val calidad = context.grupo(
+            tx("Calidad del sonido", "Sound quality"),
+            calidades(),
+            voz.calidad.coerceIn(0, 2),
+            notas = { notas[it] },
+        ) { Enlace.pedir(Voz.CALIDAD, Ajustes.voz.copy(calidad = it)) }
+        val deVoz = listOfNotNull(aviso(), titulo, deLaVoz(aros.filas), deLaVoz(listOf(calidad), ultimo = true))
+        val suya = context.bloque(pc())
+        // Sin conexión, lo que sí se puede tocar va primero.
+        return Contenido(nombreConexion(), if (conectado()) deVoz + suya else listOf(suya) + deVoz)
     }
 
-    private fun pc(b: LinearLayout) {
+    private fun pc(): List<View> {
+        val leer = { context.botonCorto(tx("Leer QR", "Scan QR")) { acciones.otraPc() } }
         val direccion = Enlace.pc?.substringAfter(' ')?.substringBeforeLast(':')
-        if (direccion == null) {
-            fila(b, tx("Sin PC emparejada", "No paired PC"), boton(tx("Leer QR", "Scan QR")) { acciones.otraPc() })
-            return
-        }
+            ?: return listOf(context.fila(tx("Sin PC emparejada", "No paired PC"), mando = leer()))
         if (pregunta != 0L) {
-            val dos = LinearLayout(context).apply {
-                addView(boton(tx("Cancelar", "Cancel")) {
-                    pregunta = 0L
-                    llenar()
-                })
-                addView(
-                    boton(tx("Olvidar", "Forget"), ROJO) {
-                        // Un doble toque no olvida sin haber leído la pregunta.
-                        if (SystemClock.elapsedRealtime() - pregunta >= 500) acciones.olvidar()
-                    },
-                    LinearLayout.LayoutParams(WRAP_CONTENT, context.dp(36)).apply { marginStart = context.dp(8) },
-                )
+            val dicha = context.fila(
+                tx("¿Olvidar esta PC?", "Forget this PC?"),
+                tx("Para volver a usarla tendrás que leer su código.", "To use it again you'll have to scan its code."),
+            )
+            val dejar = context.boton(tx("Cancelar", "Cancel")) {
+                pregunta = 0L
+                crecer { rehacer() }
             }
-            fila(b, tx("¿Olvidar esta PC?", "Forget this PC?"), dos)
-        } else {
-            val olvidar = boton(tx("Olvidar", "Forget")) {
-                pregunta = SystemClock.elapsedRealtime()
-                llenar()
+            val olvidar = context.boton(tx("Olvidar", "Forget"), Tono.ROJO) {
+                // Un doble toque no olvida sin haber leído la pregunta.
+                if (SystemClock.elapsedRealtime() - pregunta >= 500) acciones.olvidar()
             }
-            fila(b, tx("PC emparejada", "Paired PC") + "\n" + direccion, olvidar)
+            val par = LinearLayout(context).apply {
+                setPadding(0, context.dp(12), 0, context.dp(16))
+                if (context.letraGrande) {
+                    orientation = LinearLayout.VERTICAL
+                    addView(dejar, MATCH_PARENT, WRAP_CONTENT)
+                    addView(olvidar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(8) })
+                } else {
+                    addView(dejar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                    addView(olvidar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = context.dp(8) })
+                }
+            }
+            return listOf(dicha, par)
         }
-        fila(b, tx("Emparejar otra PC", "Pair another PC"), boton(tx("Leer QR", "Scan QR")) { acciones.otraPc() })
+        val olvidar = context.botonCorto(tx("Olvidar", "Forget")) {
+            pregunta = SystemClock.elapsedRealtime()
+            crecer { rehacer() }
+        }
+        val estado = if (conectado()) tx("conectada", "connected") else tx("buscándola", "looking for it")
+        return listOf(
+            context.fila(tx("PC emparejada", "Paired PC"), "$direccion · $estado", mando = olvidar),
+            context.fila(
+                tx("Emparejar otra PC", "Pair another PC"),
+                tx("Apaga el micrófono y el sonido.", "Turns off the microphone and the sound."),
+                mando = leer(),
+            ),
+        )
     }
 
-    private fun aspecto(b: LinearLayout) {
-        llave(b, tx("Luz al hablar", "Glow while talking"), Ajustes.luz) {
-            Ajustes.luz = it
-            acciones.cambioAjustes()
-        }
-        llave(b, tx("Bordes que bailan", "Dancing borders"), Ajustes.bordes) {
-            Ajustes.bordes = it
-            acciones.cambioAjustes()
-        }
-        llave(b, tx("Pantalla siempre encendida", "Keep screen on"), Ajustes.pantalla) {
-            Ajustes.pantalla = it
-            acciones.cambioAjustes()
-        }
-        grupo(
-            b,
-            tx("Reacción de la onda", "Wave reaction"),
-            listOf(tx("Suave", "Soft"), tx("Normal", "Normal"), tx("Viva", "Lively")),
-            Ajustes.reaccion,
-        ) { Ajustes.reaccion = it }
-        val idioma = Segmento(context, listOf("ES", "EN"), if (Ajustes.ingles) 1 else 0) {
-            Ajustes.ingles = it == 1
-            acciones.cambioIdioma()
-        }
-        fila(b, tx("Idioma", "Language"), idioma.apply { layoutParams = LinearLayout.LayoutParams(context.dp(112), WRAP_CONTENT) })
+    // --- Lo de este celular. ---
+
+    private fun pantalla(): Contenido {
+        val piezas = listOf(
+            context.grupo(tx("Idioma", "Language"), listOf("Español", "English"), if (Ajustes.ingles) 1 else 0) {
+                Ajustes.ingles = it == 1
+                acciones.cambioIdioma()
+            },
+            context.filaLlave(
+                tx("Pantalla siempre encendida", "Keep screen on"),
+                tx("Gasta más batería.", "Uses more battery."),
+                Ajustes.pantalla,
+            ) {
+                Ajustes.pantalla = it
+                acciones.cambioAjustes()
+            },
+            context.filaLlave(
+                tx("Luz al hablar", "Glow while talking"),
+                tx("El fondo se ilumina con tu voz.", "The background lights up with your voice."),
+                Ajustes.luz,
+            ) {
+                Ajustes.luz = it
+                acciones.cambioAjustes()
+            },
+            context.filaLlave(
+                tx("Bordes que bailan", "Dancing borders"),
+                tx("Los recuadros se mueven con el sonido.", "The boxes move with the sound."),
+                Ajustes.bordes,
+            ) {
+                Ajustes.bordes = it
+                acciones.cambioAjustes()
+            },
+            context.grupo(
+                tx("Reacción de la onda", "Wave reaction"),
+                listOf(tx("Suave", "Calm"), tx("Normal", "Normal"), tx("Viva", "Lively")),
+                Ajustes.reaccion,
+                notas = { tx("Con cuánta prisa sigue a tu voz.", "How quickly it follows your voice.") },
+            ) { Ajustes.reaccion = it },
+        )
+        return Contenido(nombrePantalla(), listOf(context.bloque(piezas, Alcance.PROPIO)))
     }
 
     // --- Las piezas. ---
 
-    /** Un bloque con lo que la PC guarda, y al pie que se comparte. */
-    private fun compartido(enlazado: Boolean, corto: Boolean = false, llenar: (LinearLayout) -> Unit) {
-        val dentro = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        llenar(dentro)
-        if (!enlazado) {
-            dentro.alpha = 0.38f
-            apagar(dentro)
-        }
-        val pie = if (enlazado) {
-            tx("También cambia en la PC", "Also changes on the PC")
-        } else {
-            tx("Conéctate para cambiarlos", "Connect to change them")
-        }
-        bloque(dentro, R.drawable.ic_compartido, pie, corto)
+    /** El motivo, arriba y no al pie: sin la PC, lo de la voz no se puede cambiar. */
+    private fun aviso(): View? = if (conectado()) null else LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = context.dp(44)
+        background = context.fondo(0x1FFFB347, 20f)
+        setPadding(context.dp(16), context.dp(8), context.dp(16), context.dp(8))
+        addView(context.icono(R.drawable.ic_alerta, 18, OJO))
+        val dicho = context.nota(tx("Conéctate a la PC para cambiarlos.", "Connect to the PC to change them."), OJO, 13f)
+        addView(dicho, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = context.dp(10) })
     }
 
-    /** Un bloque con lo que es solo de este celular. */
-    private fun propio(final: View? = null, llenar: (LinearLayout) -> Unit) {
-        val dentro = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        llenar(dentro)
-        bloque(dentro, R.drawable.ic_celular, tx("Solo en este celular", "Only on this phone"), false, final)
-    }
+    /** Un bloque con lo que la PC guarda; el último dice que se comparte. */
+    private fun deLaVoz(piezas: List<View>, ultimo: Boolean = false) =
+        context.bloque(piezas, if (ultimo && conectado()) Alcance.COMPARTIDO else null, apagado = !conectado())
 
-    /** Qué versión es y quién la hizo, con el enlace a su GitHub. */
-    private fun acerca(): View = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(0, context.dp(10), 0, context.dp(2))
-        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        val linea = context.texto(12f, SUAVE).apply {
-            text = "RustWaves $version · " + tx("Licencia MIT", "MIT License")
-        }
-        addView(linea, WRAP_CONTENT, WRAP_CONTENT)
-        val enlace = context.texto(12f).apply {
-            text = WEB.removePrefix("https://")
-            paintFlags = paintFlags or Paint.UNDERLINE_TEXT_FLAG
-            gravity = Gravity.CENTER
-            setOnClickListener { context.abrirWeb(WEB) }
-        }
-        addView(enlace, WRAP_CONTENT, context.dp(32))
-    }
-
-    private fun apagar(vista: View) {
-        vista.isEnabled = false
-        vista.isClickable = false
-        if (vista is ViewGroup) for (i in 0 until vista.childCount) apagar(vista.getChildAt(i))
-    }
-
-    private fun bloque(dentro: LinearLayout, icono: Int, pie: String, corto: Boolean, final: View? = null) {
-        val bloque = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = context.fondo(0xFF000000.toInt(), 20f, RAYA)
-            setPadding(context.dp(16), 0, context.dp(16), 0)
-            addView(dentro, MATCH_PARENT, WRAP_CONTENT)
-            if (!corto) addView(Space(context), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            addView(View(context).apply { setBackgroundColor(RAYA) }, MATCH_PARENT, context.dp(1))
-            val alcance = context.texto(12f, SUAVE).apply {
-                text = pie
-                setCompoundDrawablesRelativeWithIntrinsicBounds(icono, 0, 0, 0)
-                compoundDrawablePadding = context.dp(8)
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            addView(
-                alcance,
-                LinearLayout.LayoutParams(WRAP_CONTENT, context.dp(36)).apply { gravity = Gravity.CENTER_HORIZONTAL },
-            )
-            if (final != null) {
-                addView(View(context).apply { setBackgroundColor(RAYA) }, MATCH_PARENT, context.dp(1))
-                addView(final, MATCH_PARENT, WRAP_CONTENT)
-            }
-        }
-        cuerpo.addView(
-            bloque,
-            LinearLayout.LayoutParams(MATCH_PARENT, if (corto) WRAP_CONTENT else 0, if (corto) 0f else 1f)
-                .apply { topMargin = context.dp(8) },
-        )
-    }
-
-    private fun raya(bloque: LinearLayout) {
-        if (bloque.childCount == 0) return
-        bloque.addView(View(context).apply { setBackgroundColor(RAYA) }, MATCH_PARENT, context.dp(1))
-    }
-
-    private fun fila(bloque: LinearLayout, titulo: String, mando: View): LinearLayout {
-        raya(bloque)
-        val fila = LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = context.dp(52)
-            val texto = context.texto(14f).apply { text = titulo }
-            addView(texto, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = context.dp(10) })
-            addView(mando)
-        }
-        bloque.addView(fila, MATCH_PARENT, WRAP_CONTENT)
-        return fila
-    }
-
-    private fun llave(bloque: LinearLayout, titulo: String, puesta: Boolean, alCambiar: (Boolean) -> Unit) {
-        val llave = Llave(context, puesta, alCambiar).apply { contentDescription = titulo }
-        // Toda la fila la cambia: es un blanco más fácil.
-        fila(bloque, titulo, llave).setOnClickListener { llave.performClick() }
-    }
-
-    private fun barra(
-        bloque: LinearLayout,
-        titulo: String,
-        valor: Int,
-        escrito: (Int) -> String,
-        minimo: Int = 0,
-        alCambiar: (Int) -> Unit,
-    ) {
-        raya(bloque)
-        val cifra = context.texto(12f, SUAVE).apply {
-            text = escrito(valor)
-            gravity = Gravity.END
-        }
-        val arriba = LinearLayout(context).apply {
-            addView(context.texto(14f).apply { text = titulo })
-            addView(cifra, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        }
-        bloque.addView(arriba, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(10) })
+    private fun barra(titulo: String, nota: String, valor: Int, minimo: Int = 0, alCambiar: (Int) -> Unit): View {
+        val cifra = context.texto(13f, SUAVE).apply { text = "$valor%" }
         val mando = Deslizante(context, valor, minimo) {
-            cifra.text = escrito(it)
+            cifra.text = "$it%"
             alCambiar(it)
         }
-        mando.contentDescription = titulo
         barras.add(mando)
-        bloque.addView(
-            mando,
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                topMargin = context.dp(2)
-                bottomMargin = context.dp(6)
-            },
-        )
+        return context.barra(titulo, nota, mando, cifra)
     }
 
-    private fun grupo(
-        bloque: LinearLayout,
-        titulo: String,
-        opciones: List<String>,
-        elegida: Int,
-        permitida: (Int) -> Boolean = { true },
-        lado: String = "",
-        alElegir: (Int) -> Unit,
-    ) {
-        raya(bloque)
-        val arriba = LinearLayout(context).apply {
-            addView(context.texto(14f).apply { text = titulo })
-            val derecha = context.texto(12f, SUAVE).apply {
-                text = lado
-                gravity = Gravity.END
-            }
-            addView(derecha, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        }
-        bloque.addView(arriba, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(10) })
-        bloque.addView(
-            Segmento(context, opciones, elegida, permitida, alElegir),
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                topMargin = context.dp(6)
-                bottomMargin = context.dp(10)
-            },
-        )
-    }
+    // --- Los nombres. ---
 
-    private fun boton(texto: String, color: Int = 0x14FFFFFF, accion: () -> Unit) =
-        context.texto(13f, grueso = true).apply {
-            text = texto
-            gravity = Gravity.CENTER
-            background = context.fondo(color, 18f, RAYA)
-            minWidth = context.dp(48)
-            setPadding(context.dp(16), 0, context.dp(16), 0)
-            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, context.dp(36))
-            // Ningún toque vale con otra app dibujada encima.
-            filterTouchesWhenObscured = true
-            setOnClickListener { accion() }
-        }
+    private fun nombreVoz() = tx("Cómo suena tu voz", "How your voice sounds")
+
+    private fun nombreRuido() = tx("Ruido y pitidos", "Noise and howling")
+
+    private fun nombreEfectos() = tx("Efectos de voz", "Voice effects")
+
+    private fun nombreConexion() = tx("Conexión", "Connection")
+
+    private fun nombrePantalla() = tx("Idioma y pantalla", "Language and screen")
+
+    private fun perfiles() = listOf(
+        tx("Llamada", "Call") to
+            tx("Voz limpia y pareja, con menos ruido de fondo.", "Clean, even voice with less background noise."),
+        tx("Grabación", "Recording") to
+            tx("Tu voz casi sin retocar. Mejor en un sitio callado.", "Your voice almost untouched. Best in a quiet place."),
+        tx("Mi ajuste", "Custom") to
+            tx("Lo que hay ahora, para cambiarlo a tu gusto.", "What's set now, to change as you like."),
+    )
+
+    /** En el orden en que los guarda la PC. */
+    private fun nombresDeEfectos() = listOf(
+        tx("Ninguno", "None") to tx("Tu voz, tal cual.", "Your voice, as it is."),
+        tx("Radio", "Radio") to tx("Como por un teléfono viejo.", "Like an old telephone."),
+        tx("Voz grave", "Deep voice") to tx("Más gruesa que la tuya.", "Lower than yours."),
+        tx("Voz aguda", "High voice") to tx("Más fina que la tuya.", "Higher than yours."),
+        tx("Eco", "Echo") to tx("Repite lo que dices un instante después.", "Repeats what you say a moment later."),
+    )
+
+    private fun respuestas() = listOf(
+        tx("Rápida", "Fast") to tx("Menos retraso. Puede cortarse con wifi floja.", "Less delay. May drop on weak Wi-Fi."),
+        tx("Media", "Medium") to tx("Equilibra retraso y cortes.", "Balances delay and dropouts."),
+        tx("Estable", "Stable") to
+            tx("Aguanta la wifi floja, con algo más de retraso.", "Handles weak Wi-Fi, with a bit more delay."),
+    )
+
+    private fun calidades() = listOf(tx("Ahorro", "Saver"), tx("Normal", "Normal"), tx("Alta", "High"))
 
     private companion object {
-        const val WEB = "https://github.com/dithmarpatpar300-lgtm"
-        const val ROJO = 0xFFB3261E.toInt()
+        /** De menos a más siseo quitado: el valor que se guarda en cada opción. */
+        val AGUDOS = listOf(0, 3, 2, 1)
     }
 }

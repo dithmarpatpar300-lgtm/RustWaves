@@ -51,6 +51,19 @@ fn el_cupo_tiene_tope_total_y_por_direccion() {
     assert!(!hay_cupo(&[ip(1), ip(2), ip(3), ip(4)], ip(5)));
 }
 
+#[test]
+fn el_permiso_se_junta_en_silencio_pero_con_tope() {
+    let inicio = Instant::now();
+    let a_la_vez = |r: &mut Ritmo, ahora| (0..100_000).filter(|_| r.admite(ahora)).count();
+    let mut r = Ritmo::nuevo(inicio);
+    assert_eq!(a_la_vez(&mut r, inicio), 400);
+    // Tras 3 s de atasco entran los 600 retenidos, y sobra para lo nuevo.
+    assert_eq!(a_la_vez(&mut r, inicio + Duration::from_secs(3)), 1200);
+    let mucho = inicio + Duration::from_secs(3600);
+    assert_eq!(a_la_vez(&mut r, mucho), 2000);
+    assert_eq!(a_la_vez(&mut r, mucho + Duration::from_secs(1)), 400, "el ritmo sostenido no sube");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 // Sostener el cerrojo a través de las esperas es justo lo que se prueba.
 #[expect(clippy::await_holding_lock)]

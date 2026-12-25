@@ -17,7 +17,7 @@ const TONOS: [Color32; 3] =
     [Color32::from_rgb(206, 48, 30), Color32::from_rgb(247, 76, 0), Color32::from_rgb(255, 150, 40)];
 
 /// El degradado de Rust en `x` (0 a 1).
-fn tono(x: f32) -> Color32 {
+pub fn tono(x: f32) -> Color32 {
     let (tramo, f) = if x < 0.5 { (0, x * 2.0) } else { (1, x * 2.0 - 1.0) };
     TONOS[tramo].lerp_to_gamma(TONOS[tramo + 1], f.clamp(0.0, 1.0))
 }
@@ -185,11 +185,30 @@ pub fn haz(
     cuanto: impl Fn(f32) -> f32,
     color: impl Fn(f32) -> Color32 + Copy + Send + Sync + 'static,
 ) {
+    haz_de(ui, a, b, alto, estela, (0.0, 1.0), cuanto, color);
+}
+
+/// Como `haz`, solo con el trozo del camino que se diga: así un mismo haz sigue
+/// al otro lado de algo. `cuanto` y `color` van según el camino entero.
+#[allow(clippy::too_many_arguments)]
+pub fn haz_de(
+    ui: &Ui,
+    a: Pos2,
+    b: Pos2,
+    alto: f32,
+    estela: &Estela,
+    (de, hasta): (f32, f32),
+    cuanto: impl Fn(f32) -> f32,
+    color: impl Fn(f32) -> Color32 + Copy + Send + Sync + 'static,
+) {
+    let del_todo = move |u: f32| de + (hasta - de) * u;
+    let cuanto = |u: f32| cuanto(del_todo(u));
+    let color = move |u: f32| color(del_todo(u));
     let largo = b - a;
     let cuadrado = largo.length_sq().max(1.0);
     // Primero los finos: el de graves queda encima.
     for (k, (grosor, alfa)) in HAZ.into_iter().enumerate().rev() {
-        let puntos = hilo(a, b, alto, |u| estela.cuerda(k, u), &cuanto);
+        let puntos = hilo(a, b, alto, |u| estela.cuerda(k, del_todo(u)), cuanto);
         for (ancho, fuerza) in [(grosor * 3.5, alfa * 0.14), (grosor, alfa)] {
             let trazo = PathStroke::new_uv(ancho, move |_, p| {
                 color(((p - a).dot(largo) / cuadrado).clamp(0.0, 1.0)).gamma_multiply(fuerza)

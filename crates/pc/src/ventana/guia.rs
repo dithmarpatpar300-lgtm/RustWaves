@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::text::LayoutJob;
-use eframe::egui::{Align, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{Align, Align2, Color32, CornerRadius, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use qrcode::{Color, QrCode};
 
 use super::piezas::{self, BUENA, MEDIA, SUAVE, TEXTO, Tono, VOZ, letra, negrita, parrafo, texto, velo};
@@ -11,10 +11,8 @@ use super::textos::Textos;
 use super::Ventana;
 use crate::motor::{FalloCodigo, Orden, VIGENCIA_QR, Vista};
 
-const AUTOR: &str = "dithmarpatpar300-lgtm";
-const PERFIL: &str = "https://github.com/dithmarpatpar300-lgtm";
 pub(super) const DESCARGAS: &str = "https://github.com/dithmarpatpar300-lgtm/RustWaves/releases";
-const RECORRIDO: &str = "https://github.com/dithmarpatpar300-lgtm/RustWaves#readme";
+pub(super) const RECORRIDO: &str = "https://github.com/dithmarpatpar300-lgtm/RustWaves#readme";
 
 /// Abre una dirección en el navegador de la persona.
 pub(super) fn abrir_web(direccion: &str) {
@@ -30,8 +28,19 @@ pub(super) enum Estado {
     Falta,
 }
 
+/// El número de un paso de «Cómo configurarlo»: en gris, y claro en el que se
+/// mira.
+pub(super) fn numero_de(ui: &Ui, centro: Pos2, n: usize, estado: Estado, aqui: bool) {
+    if estado != Estado::Pendiente {
+        return numero(ui, centro, n, estado);
+    }
+    let (borde, color) = if aqui { (0xe6, TEXTO) } else { (0x5c, Color32::from_rgb(0xcf, 0xcf, 0xcf)) };
+    ui.painter().circle_stroke(centro, 12.5, Stroke::new(1.0, Color32::from_gray(borde)));
+    texto(ui, centro, Align2::CENTER_CENTER, &n.to_string(), letra(12.5), color);
+}
+
 /// El círculo con el número del paso; con palomita si ya está.
-pub(super) fn numero(ui: &Ui, centro: Pos2, n: usize, estado: Estado) {
+fn numero(ui: &Ui, centro: Pos2, n: usize, estado: Estado) {
     let color = match estado {
         Estado::Pendiente => VOZ,
         Estado::Hecho => BUENA,
@@ -85,42 +94,6 @@ fn sin_codigo(ui: &Ui, caja: Rect, que: &str) {
     trabajo.halign = Align::Center;
     let galera = ui.painter().layout_job(trabajo);
     ui.painter().galley(pos2(caja.center().x, caja.center().y - galera.size().y / 2.0), galera, MEDIA);
-}
-
-/// Qué es RustWaves, qué versión y quién lo hizo. Con `actualizaciones`, su
-/// enlace (con un punto si hay una nueva); devuelve si se tocó.
-pub(super) fn acerca(ui: &Ui, caja: Rect, t: &Textos, actualizaciones: Option<bool>) -> bool {
-    let c = caja.center();
-    let en = |dy: f32| pos2(c.x, c.y + dy);
-    let linea = |dy: f32, que: &str, fuente: FontId, color: Color32| {
-        texto(ui, en(dy), Align2::CENTER_CENTER, que, fuente, color);
-    };
-    piezas::hilo_min(ui, en(-112.0), 72.0, VOZ);
-    linea(-55.0, "RustWaves", negrita(20.0), TEXTO);
-    linea(-30.0, &format!("{} {}", t.version, env!("CARGO_PKG_VERSION")), letra(13.0), SUAVE);
-    let mut libre = LayoutJob::simple(t.libre.to_string(), letra(12.0), SUAVE, caja.width() - 24.0);
-    libre.halign = Align::Center;
-    let galera = ui.painter().layout_job(libre);
-    ui.painter().galley(en(-12.0), galera, SUAVE);
-    piezas::raya(ui, c.x - 80.0..=c.x + 80.0, c.y + 38.0);
-    linea(62.0, t.hecho_por, letra(13.0), SUAVE);
-    linea(84.0, AUTOR, negrita(14.0), TEXTO);
-
-    let galera = ui.painter().layout_no_wrap(PERFIL.trim_start_matches("https://").to_string(), letra(11.0), TEXTO);
-    let rect = Align2::CENTER_CENTER.anchor_size(en(108.0), galera.size());
-    let (tocado, encima) = piezas::zona(ui, "web", rect.expand(4.0));
-    ui.painter().galley(rect.min, galera, TEXTO);
-    ui.painter().hline(rect.x_range(), rect.max.y, Stroke::new(1.0, velo(if encima { 1.0 } else { 0.4 })));
-    if tocado {
-        abrir_web(PERFIL);
-    }
-    let Some(nueva) = actualizaciones else { return false };
-    let tocado = piezas::enlace(ui, "a-actualizaciones", en(146.0), Align2::CENTER_CENTER, t.novedad.titulo);
-    if nueva {
-        let ancho = ui.painter().layout_no_wrap(t.novedad.titulo.into(), letra(13.0), TEXTO).size().x;
-        ui.painter().circle_filled(en(146.0) + vec2(ancho / 2.0 + 9.0, 0.0), 3.5, VOZ);
-    }
-    tocado
 }
 
 impl Ventana {

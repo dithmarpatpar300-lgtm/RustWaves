@@ -1,12 +1,13 @@
 //! Las funciones que ve Kotlin (`pe.rustwaves.Nativo`). Solo traducen; lo que
 //! falle o entre en pánico llega allá como excepción.
 
+use audio::MUESTRAS_MUSICA;
 use jni::EnvUnowned;
 use jni::errors::{Error, ThrowRuntimeExAndDefault};
 use jni::objects::{JByteArray, JObject, JShortArray, JString};
 use jni::sys::{jboolean, jint, jlong};
 
-use crate::{microfono, novedades, puerta};
+use crate::{envio, microfono, novedades, puerta};
 
 fn fallo(e: enlace::Error) -> Error {
     Error::ParseFailed(e.to_string())
@@ -67,6 +68,110 @@ pub extern "system" fn Java_pe_rustwaves_Nativo_enviar<'a>(
         Ok(puerta::enviar(id, &trama))
     })
     .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_enviarMusica<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    pcm: JShortArray<'a>,
+) -> jboolean {
+    env.with_env(|env| -> Result<_, Error> {
+        let mut trama = [0i16; MUESTRAS_MUSICA];
+        if pcm.len(env)? != trama.len() {
+            return Ok(false);
+        }
+        pcm.get_region(env, 0, &mut trama)?;
+        Ok(puerta::enviar_musica(id, &trama))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_avisarEnvio<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    enviando: jboolean,
+    fuente: JString<'a>,
+    hay_negada: jboolean,
+    negada: JString<'a>,
+) {
+    env.with_env(|env| -> Result<_, Error> {
+        let negada = negada.try_to_string(env)?;
+        puerta::avisar_envio(id, enviando, &fuente.try_to_string(env)?, hay_negada.then_some(negada.as_str()));
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_sabeRecibir<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) -> jint {
+    puerta::sabe_recibir(id)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_recibe<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) -> jint {
+    puerta::recibe(id)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_volumenEnvio<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    anotado: jint,
+    salida_anotada: jint,
+    actual: jint,
+    salida: jint,
+    quiero: jboolean,
+    teclas: jboolean,
+    su_silencio: jboolean,
+) -> jint {
+    envio::volumen(anotado, salida_anotada, actual, salida, quiero, teclas, su_silencio)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_teclaVolumen<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    reposo: jint,
+    actual: jint,
+    antes: jint,
+    ahora: jint,
+    salida: jint,
+    salida_callada: jint,
+    salida_ms: jlong,
+) -> jint {
+    envio::tecla(reposo, actual, antes, ahora, salida, salida_callada, salida_ms)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_sabeVolumen<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) -> jint {
+    puerta::sabe_volumen(id)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_moverVolumen<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    pasos: jint,
+) {
+    puerta::mover_volumen(id, pasos);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_vigilarCaptura<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    estado: jint,
+    oido: jint,
+    hay_medios: jboolean,
+    callado: jboolean,
+    todo: jboolean,
+) -> jint {
+    envio::vigilar(estado, oido, hay_medios, callado, todo)
 }
 
 #[unsafe(no_mangle)]

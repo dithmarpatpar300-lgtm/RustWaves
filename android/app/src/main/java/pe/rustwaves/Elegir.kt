@@ -2,14 +2,11 @@ package pe.rustwaves
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 
 /** Una de las respuestas de [Elegir]. */
 data class Opcion(val nombre: String, val nota: String, val marcada: Boolean, val valor: Int)
@@ -25,66 +22,36 @@ class Elegir(
     private val opciones: () -> List<Opcion>,
     private val alElegir: (Int) -> Unit,
     private val cerrar: () -> Unit,
-) : FrameLayout(context) {
+) : HojaDeLista(context, 24, cerrar) {
     private var armada: List<Opcion> = emptyList()
-    private val caja = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(context.dp(12), 0, context.dp(12), context.dp(12))
-    }
 
     init {
-        // Tocar fuera cierra.
-        setOnClickListener { cerrar() }
-        val hoja = ScrollView(context).apply {
-            background = context.fondo(if (Build.VERSION.SDK_INT >= 31) 0xE6121213.toInt() else 0xF5121213.toInt(), 32f, RAYA)
-            clipToOutline = true
-            isClickable = true
-            addView(caja, MATCH_PARENT, WRAP_CONTENT)
-        }
-        addView(hoja, LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
-            setMargins(context.dp(8), context.dp(8), context.dp(8), context.dp(8))
-        })
         armar(opciones())
     }
 
     /** Rearma si cambió en la PC. */
     fun mirar() {
+        if (!tranquila()) return
         val ahora = opciones()
         if (ahora.isEmpty()) {
             cerrar()
         } else if (ahora != armada) {
-            armar(ahora)
+            crecer(soloSiCrece = true) { armar(ahora) }
         }
     }
 
     private fun armar(ahora: List<Opcion>) {
         armada = ahora
-        caja.removeAllViews()
-        val asa = View(context).apply { background = context.fondo(0xFF666666.toInt(), 2f) }
-        val toque = FrameLayout(context).apply {
-            contentDescription = tx("Cerrar la lista", "Close the list")
-            setOnClickListener { cerrar() }
-            addView(asa, LayoutParams(context.dp(40), context.dp(4), Gravity.CENTER))
-        }
-        caja.addView(toque, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(24)))
-        val pregunta = context.texto(16f, grueso = true).apply {
-            text = titulo()
-            setPadding(context.dp(6), context.dp(4), context.dp(6), context.dp(10))
-        }
-        caja.addView(pregunta, MATCH_PARENT, WRAP_CONTENT)
-
-        val bloque = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = context.fondo(0xFF000000.toInt(), 20f, RAYA)
-            setPadding(context.dp(16), 0, context.dp(16), 0)
-        }
+        nombrar(tx("Cerrar la lista", "Close the list"))
+        nombre.text = titulo()
+        val bloque = Bloque(context).apply { setPadding(context.dp(16), 0, context.dp(16), 0) }
         for (opcion in ahora) {
             if (bloque.childCount > 0) {
                 bloque.addView(View(context).apply { setBackgroundColor(RAYA) }, MATCH_PARENT, context.dp(1))
             }
             bloque.addView(fila(opcion), MATCH_PARENT, WRAP_CONTENT)
         }
-        caja.addView(bloque, MATCH_PARENT, WRAP_CONTENT)
+        pagina.poner(listOf(bloque))
     }
 
     private fun fila(opcion: Opcion) = LinearLayout(context).apply {

@@ -50,14 +50,19 @@ impl Codificador {
     }
 }
 
-/// Para lo que suena en la PC: a este ritmo apenas se distingue del original.
+/// Para la música: la de la PC va a 128 000 bits por segundo, con los que
+/// apenas se distingue del original; la del celular, a más.
 pub struct CodificadorMusica(Encoder);
 
 impl CodificadorMusica {
     pub fn nuevo() -> Result<CodificadorMusica, Error> {
+        CodificadorMusica::nuevo_a(BITS_MUSICA)
+    }
+
+    pub fn nuevo_a(bits: i32) -> Result<CodificadorMusica, Error> {
         let mut c = Encoder::new(FRECUENCIA, Channels::Stereo, Application::Audio).map_err(libreria)?;
         c.set_complexity(ESFUERZO).map_err(libreria)?;
-        c.set_bitrate(Bitrate::Bits(BITS_MUSICA)).map_err(libreria)?;
+        c.set_bitrate(Bitrate::Bits(bits)).map_err(libreria)?;
         Ok(CodificadorMusica(c))
     }
 

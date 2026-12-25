@@ -3,42 +3,24 @@ package pe.rustwaves
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioManager
-import android.os.Build
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 
 /** La lista de micrófonos, encima de la pantalla: solo salen los que hay. */
 @SuppressLint("ViewConstructor")
 class ListaMic(
     context: Context,
     private val alElegir: (Int) -> Unit,
-    private val cerrar: () -> Unit,
-) : FrameLayout(context) {
+    cerrar: () -> Unit,
+) : HojaDeLista(context, 24, cerrar) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private var armada: Any? = null
-    private val caja = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(context.dp(12), 0, context.dp(12), context.dp(12))
-    }
 
     init {
-        // Tocar fuera cierra.
-        setOnClickListener { cerrar() }
-        val hoja = ScrollView(context).apply {
-            background = context.fondo(if (Build.VERSION.SDK_INT >= 31) 0xE6121213.toInt() else 0xF5121213.toInt(), 32f, RAYA)
-            clipToOutline = true
-            isClickable = true
-            addView(caja, MATCH_PARENT, WRAP_CONTENT)
-        }
-        addView(hoja, LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
-            setMargins(context.dp(8), context.dp(8), context.dp(8), context.dp(8))
-        })
         armar()
     }
 
@@ -55,30 +37,14 @@ class ListaMic(
 
     /** Rearma si se enchufó o se quitó algo. */
     fun mirar() {
-        if (clave() != armada) armar()
+        if (tranquila() && clave() != armada) crecer(soloSiCrece = true, ::armar)
     }
 
     private fun armar() {
         armada = clave()
-        caja.removeAllViews()
-        val asa = View(context).apply { background = context.fondo(0xFF666666.toInt(), 2f) }
-        val toque = FrameLayout(context).apply {
-            contentDescription = tx("Cerrar la lista", "Close the list")
-            setOnClickListener { cerrar() }
-            addView(asa, LayoutParams(context.dp(40), context.dp(4), Gravity.CENTER))
-        }
-        caja.addView(toque, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(24)))
-        val titulo = context.texto(16f, grueso = true).apply {
-            text = tx("¿Qué micrófono escucha?", "Which microphone listens?")
-            setPadding(context.dp(6), context.dp(4), context.dp(6), context.dp(10))
-        }
-        caja.addView(titulo, MATCH_PARENT, WRAP_CONTENT)
-
-        val bloque = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = context.fondo(0xFF000000.toInt(), 20f, RAYA)
-            setPadding(context.dp(16), 0, context.dp(16), 0)
-        }
+        nombrar(tx("Cerrar la lista", "Close the list"))
+        nombre.text = tx("¿Qué micrófono escucha?", "Which microphone listens?")
+        val bloque = Bloque(context).apply { setPadding(context.dp(16), 0, context.dp(16), 0) }
         // Lo elegido que no está se comporta como «Automático», y así se ve.
         val elegida = Ajustes.microfono.takeUnless {
             it == 2 && !hay(Nativo.CABLE) || it == 3 && !hay(Nativo.BLUETOOTH)
@@ -110,7 +76,7 @@ class ListaMic(
             alcance,
             LinearLayout.LayoutParams(WRAP_CONTENT, context.dp(36)).apply { gravity = Gravity.CENTER_HORIZONTAL },
         )
-        caja.addView(bloque, MATCH_PARENT, WRAP_CONTENT)
+        pagina.poner(listOf(bloque))
     }
 
     private fun raya(bloque: LinearLayout) {

@@ -11,7 +11,10 @@ use audio::codec::CodificadorMusica;
 use audio::colchon::Colchon;
 use audio::trama::Trama;
 use enlace::Error;
-use enlace::estado::{App, CAP_PARLANTE, CAP_POR_APP, Clase, Equipo, Mensaje, Mic, SILENCIO};
+use enlace::estado::{
+    App, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo, Mensaje, Mic, SILENCIO,
+    es_posterior,
+};
 use enlace::identidad::Huella;
 use enlace::sesion::{Corte, Servidor, Sesion};
 use enlace::voz::Voz;
@@ -46,6 +49,9 @@ pub enum Aviso {
     /// Si se le está mandando al celular el sonido de la PC y si él ha dicho
     /// que lo oye (con la app en segundo plano Android no le deja empezar).
     Parlante(bool, bool),
+    /// Lo que el celular dice de su música: si la manda, de qué (vacío, de
+    /// todo) y qué app no se deja copiar (vacío, no se sabe cuál).
+    Envio { enviando: bool, fuente: String, negada: Option<String> },
     /// Se pidió, pero no se pudo capturar el sonido de la PC.
     SinCaptura(String),
     /// La sesión sigue abierta, pero hace rato que no se oye nada.
@@ -89,18 +95,13 @@ pub async fn atender(
         // Cada sesión cuenta sus tramas desde cero y empieza sin mandar sonido.
         *cerrojo(&mezcla.colchon) = Colchon::nuevo();
         mezcla.fijar_parlante(false);
+        mezcla.reiniciar_musica();
         let (mezcla, avisar) = (mezcla.clone(), avisar.clone());
         let sesion = Arc::new(sesion);
         let suya = sesion.clone();
         let tarea = tokio::spawn(async move { conversar(suya, mezcla, capturar, &*avisar).await });
         actual = Some((sesion, tarea));
     }
-}
-
-/// Si el pedido `n` es más nuevo que el `visto`: un datagrama que llega tarde
-/// no deshace lo posterior. La cuenta da la vuelta al pasar de 65535.
-fn es_posterior(n: u16, visto: u16) -> bool {
-    visto == 0 || (1..32768).contains(&n.wrapping_sub(visto))
 }
 
 /// Lo que recibe la captura: cada trozo sale ya comprimido hacia el celular.
@@ -275,24 +276,28 @@ async fn conversar(
     let par = sesion.par();
     avisar(Aviso::Conectado(par, sesion.por_codigo()));
     // Lo que, si cambia, se cuenta sin esperar al latido.
-    let ahora = || (mezcla.modo(), mezcla.escucha(), mezcla.voz());
-    // El último pedido de ajustes aplicado en esta sesión.
-    let mut visto = 0;
-    // Qué es este programa: el parlante solo si sabe capturar.
-    let capacidades = if capturar.is_some() { CAP_PARLANTE | CAP_POR_APP } else { 0 };
+    let ahora = || (mezcla.modo(), mezcla.escucha(), mezcla.voz(), mezcla.recibe(), mezcla.volumen_musica());
+    // El último pedido de ajustes y el último de volumen aplicados en esta
+    // sesión: la siguiente empieza de cero.
+    let (mut visto, mut volumen_visto) = (0, 0);
+    // Qué es este programa: el parlante solo si sabe capturar. Recibir la
+    // música del celular y que él mueva su volumen lo sabe siempre.
+    let capacidades = CAP_MUSICA_A_PC | CAP_VOLUMEN | if capturar.is_some() { CAP_PARLANTE | CAP_POR_APP } else { 0 };
     let soy = Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades }).codificar();
     // Lo que se avisó del celular. Si al rato de conectar no dijo nada de sí,
     // es de antes; un aviso suyo que se pierda no lo parece.
     let (desde, mut su_equipo) = (Instant::now(), None);
-    let contar = |visto| {
+    let contar = |visto, volumen_visto| {
         let _ = sesion.enviar(soy.clone().into());
-        let dicho @ (modo, escucha, voz) = ahora();
+        let dicho @ (modo, escucha, voz, (sonando, parar), volumen) = ahora();
         let aviso = Mensaje::Pc { modo, senal: mezcla.senal(), escucha, visto, voz: Some(voz) };
         // Si no sale, el siguiente aviso lo repite.
         let _ = sesion.enviar(aviso.codificar().into());
+        let aviso = Mensaje::Recibe { sonando, parar, volumen: Some((volumen, volumen_visto)) };
+        let _ = sesion.enviar(aviso.codificar().into());
         dicho
     };
-    let mut dicho = contar(visto);
+    let mut dicho = contar(visto, volumen_visto);
     let mut oido = Instant::now();
     let mut revision = tokio::time::interval(REVISION);
     loop {
@@ -301,6 +306,15 @@ async fn conversar(
                 let Ok(datos) = datos else { break };
                 if let Ok(trama) = Trama::leer(&datos) {
                     cerrojo(&mezcla.colchon).meter(trama, mezcla.inicio.elapsed());
+                } else if let Ok(trama) = Trama::leer_musica(&datos) {
+                    cerrojo(&mezcla.colchon_musica).meter(trama, mezcla.inicio.elapsed());
+                } else if let Some(Mensaje::Envio { enviando, fuente, negada, .. }) = Mensaje::leer(&datos) {
+                    // Solo al empezar: si después la persona enciende el parlante
+                    // en la PC, no se le apaga (el celular deja de enviar al verlo).
+                    if !mezcla.fijar_llega_musica(enviando) && enviando {
+                        mezcla.fijar_parlante(false);
+                    }
+                    avisar(Aviso::Envio { enviando, fuente, negada });
                 } else if let Some(Mensaje::Celular { mic, pedido, nombre }) = Mensaje::leer(&datos) {
                     (oido, parlante.callado) = (Instant::now(), false);
                     avisar(Aviso::Celular(mic, nombre));
@@ -312,7 +326,7 @@ async fn conversar(
                         avisar(Aviso::Voz(mezcla.ajustar(p.voz, p.campos)));
                     }
                     // Se contesta cada aviso: el celular marca el ritmo.
-                    dicho = contar(visto);
+                    dicho = contar(visto, volumen_visto);
                     parlante.contar(&mezcla);
                     if su_equipo.is_none() && desde.elapsed() >= SIN_EQUIPO {
                         su_equipo = Some(None);
@@ -346,6 +360,14 @@ async fn conversar(
                     parlante.seguir(&mezcla, avisar);
                     // Se contesta también el repetido: así deja de repetirlo.
                     parlante.contar(&mezcla);
+                } else if let Some(Mensaje::Volumen { n, valor }) = Mensaje::leer(&datos) {
+                    // Solo del que suena aquí: sin envío ni cuenta ni se confirma.
+                    if mezcla.llega_musica() && es_posterior(n, volumen_visto) {
+                        volumen_visto = n;
+                        mezcla.fijar_volumen_musica(valor);
+                    }
+                    // Se contesta también el repetido: así deja de repetirlo.
+                    dicho = contar(visto, volumen_visto);
                 } else if let Some(Mensaje::Microfono { clase, respaldo, nombre }) = Mensaje::leer(&datos) {
                     // Acompaña al latido: no se contesta.
                     avisar(Aviso::Microfono(clase, respaldo, nombre));
@@ -353,7 +375,7 @@ async fn conversar(
             }
             _ = revision.tick() => {
                 if ahora() != dicho {
-                    dicho = contar(visto);
+                    dicho = contar(visto, volumen_visto);
                 }
                 if !parlante.callado && oido.elapsed() >= SILENCIO {
                     parlante.callado = true;
@@ -372,21 +394,6 @@ async fn conversar(
             }
         }
     }
+    mezcla.fijar_llega_musica(false);
     avisar(Aviso::Desconectado(par, sesion.corte().unwrap_or(Corte::Otro)));
-}
-
-#[cfg(test)]
-mod pruebas {
-    use super::*;
-
-    #[test]
-    fn un_pedido_repetido_o_atrasado_no_cuenta() {
-        assert!(es_posterior(7, 0), "el primero de la sesión, sea cual sea");
-        assert!(es_posterior(8, 7));
-        assert!(es_posterior(1, u16::MAX), "al dar la vuelta");
-        assert!(!es_posterior(7, 7));
-        assert!(!es_posterior(6, 7));
-        assert!(!es_posterior(u16::MAX, 1));
-        assert!(es_posterior(201, 1), "tras perderse muchos pedidos seguidos");
-    }
 }

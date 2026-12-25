@@ -1,5 +1,5 @@
 //! La ventana con datos de mentira, para revisar el dibujo sin celular ni red:
-//! `cargo run -p pc --example muestra -- [ESTADO] [voz|senal] [es|en] [cruda]`
+//! `cargo run -p pc --example muestra -- [ESTADO] [voz|senal|parlante] [es|en] [cruda]`
 //!
 //! Las ventanas del instalador (solo en Windows), con `i-elegir`, `i-bajando`,
 //! `i-cable`, `i-listo`, `i-falta` e `i-quitar`: no instalan ni quitan nada.
@@ -7,13 +7,19 @@
 //! Siempre empieza hablando y a los 2 s pasa al estado pedido, así se ve
 //! también el apagado de la onda. `emparejar` y `emparejarsinred` son la
 //! primera vez; `ayuda`, `ayudapar` y `ayudados`, «Cómo configurarlo» (con
-//! `cable` se abre sola). Los estados `celulares`, `preguntar`,
-//! `noguardo` y `ninguno` abren la lista de celulares; `sonido`, `filtros`,
-//! `efectos`, `enlace` y `aspecto`, los ajustes. Con
+//! `cable` se abre sola), y `conecta`, «Si no conecta». Los estados `celulares`,
+//! `preguntar`, `noguardo` y `ninguno` abren la lista de celulares; `portada`,
+//! `comosuena`, `ruido`, `fino`, `efectos`, `conexion` y `ventana`, los ajustes
+//! (`portadanueva`, con una versión nueva). Con
 //! `cruda`, el celular captura «Sin tratar». `cablemic`, `bluetooth` y
-//! `respaldo` cambian el micrófono que dice usar. `nueva`, `aldia`, `buscando`,
-//! `sincomprobar`, `bajando`, `instalando`, `hecho` y `volvio` abren
-//! «Actualizaciones»; `aspectonueva`, su entrada.
+//! `respaldo` cambian el micrófono que dice usar. `acerca`, `nueva`, `aldia`,
+//! `buscando`, `sincomprobar`, `bajando`, `instalando`, `hecho` y `volvio`
+//! abren «Acerca de RustWaves».
+//!
+//! Con `parlante`, lo que llega del celular: `llegaespera`, `llega`,
+//! `llegaapps`, `llegavieja`, `negada`, `negadauna`, `cortado`,
+//! `llegasinsalida` y `llegamuchas`, con siete salidas. Lo que no cabe en «Por
+//! app», con `porappmas`.
 
 use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex};
@@ -23,13 +29,13 @@ use std::time::{Duration, Instant};
 use audio::bandas::Bandas;
 use novedad::{Archivo, Aviso, Novedad, Version};
 use pc::actualizar::{Busqueda, Cambio, Copia, Vista as Busquedas, ahora};
-use enlace::estado::{App, Clase, Mic, Modo};
+use enlace::estado::{App, CAP_MUSICA_A_PC, Clase, Equipo, Mic, Modo};
 use enlace::identidad::Identidad;
 use enlace::voz::{CAPTURA, Captura, Voz};
 use pc::fichas::{self, Fecha, Ficha};
-use pc::motor::{Conexion, FalloCodigo, Orden, VIGENCIA_QR, Vista};
-use pc::ventana::{Fuente, Pestana, Ventana, como_abrir};
-use pc::{Mezcla, cerrojo};
+use pc::motor::{Conexion, FalloCodigo, Llegada, Orden, VIGENCIA_QR, Vista};
+use pc::ventana::{Fuente, Hoja, Pestana, Ventana, como_abrir};
+use pc::{Aparato, Mezcla, cerrojo};
 #[cfg(windows)]
 use pc::{instalar, ventana::Idioma};
 
@@ -60,7 +66,7 @@ fn buscada(estado: &str) -> Busquedas {
         "aldia" => v.aviso = Some(Aviso::AlDia),
         "buscando" => v.buscando = true,
         "sincomprobar" => v.aviso = Some(Aviso::NoValida),
-        "nueva" | "aspectonueva" | "bajando" | "instalando" | "hecho" | "volvio" => {
+        "nueva" | "portadanueva" | "bajando" | "instalando" | "hecho" | "volvio" => {
             let version = Version { menor: Version::ESTA.menor + 1, parche: 0, ..Version::ESTA };
             v.memoria.vista = version;
             let novedad = Novedad {
@@ -129,9 +135,40 @@ impl Fuente for Mentira {
             Orden::Renombrar(huella, nombre) => {
                 cerrojo(&self.vista).fichas.entry(huella).or_default().apodo = fichas::apodo(&nombre);
             }
+            Orden::VolumenMusica(volumen) => {
+                self.mezcla.fijar_volumen_musica(volumen);
+                cerrojo(&self.vista).volumen_musica = volumen;
+            }
+            Orden::PararMusica => {
+                self.mezcla.parar_musica();
+                cerrojo(&self.vista).llegada = Llegada::Cortado;
+            }
+            Orden::SalidaMusica(salida) => {
+                let mut v = cerrojo(&self.vista);
+                (v.salida_musica, v.sin_salida_musica) = (Some(salida), false);
+            }
             Orden::Salir => {}
         }
     }
+}
+
+/// Por dónde puede sonar lo del celular; una no cabe en su fila.
+const SALIDAS: [&str; 4] = [
+    "Altavoces (Realtek(R) Audio)",
+    "Audífonos",
+    "Monitor de la sala (NVIDIA High Definition Audio)",
+    "Altavoces del salón (Realtek Digital Output)",
+];
+/// Las mismas, como las nombra un Windows en inglés.
+const SALIDAS_EN: [&str; 4] = [
+    "Speakers (Realtek(R) Audio)",
+    "Headphones",
+    "Living room TV (NVIDIA High Definition Audio)",
+    "Living room speakers (Realtek Digital Output)",
+];
+
+fn aparato(nombre: &str) -> Aparato {
+    Aparato { id: nombre.into(), nombre: nombre.into() }
 }
 
 /// Emparejado hace días y visto hace `hace` días.
@@ -179,14 +216,42 @@ fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
         "suena" => (v.parlante, v.oido) = (true, true),
         "abre" => (v.parlante, v.mic) = (true, Mic::Apagado),
         // «Por app»: con una elegida, sin elegir y sin nada sonando.
-        "porapp" | "porappsin" | "porappnada" => {
+        "porapp" | "porappsin" | "porappnada" | "porappmas" => {
             (v.parlante, v.oido) = (true, true);
             let app = |id, nombre: &str, nivel| (App { id, elegida: false, nombre: nombre.into() }, nivel);
-            let apps = vec![app(1, "foobar2000", 0.4), app(2, "Google Chrome", 0.15), app(3, "Discord", 0.0)];
+            let mut apps = vec![app(1, "foobar2000", 0.4), app(2, "Google Chrome", 0.15), app(3, "Discord", 0.0)];
+            if estado == "porappmas" {
+                apps.extend([app(4, "Spotify", 0.3), app(5, "VLC", 0.0)]);
+            }
             let programas = [r"C:\Windows\explorer.exe", r"C:\Program Files\Google\Chrome\Application\chrome.exe"];
             mezcla.publicar_rutas((1..).zip(programas.map(String::from)).collect());
             mezcla.publicar_apps(if estado == "porappnada" { Vec::new() } else { apps }, Vec::new());
-            mezcla.elegir(true, if estado == "porapp" { &[2] } else { &[] });
+            mezcla.elegir(true, if ["porapp", "porappmas"].contains(&estado) { &[2] } else { &[] });
+        }
+        // Lo que llega del celular.
+        "llegaespera" | "llega" | "llegaapps" | "llegavieja" | "negada" | "negadauna" | "cortado" | "llegasinsalida"
+        | "llegamuchas" => {
+            v.mic = Mic::Apagado;
+            v.llegada = match estado {
+                "llegaespera" | "llegavieja" => Llegada::Espera,
+                "negada" => Llegada::Negada(String::new()),
+                "negadauna" => Llegada::Negada("Netflix".into()),
+                "cortado" => Llegada::Cortado,
+                _ => Llegada::Suena,
+            };
+            let al_dia = Equipo { version: Version::ESTA, capacidades: CAP_MUSICA_A_PC };
+            v.equipo = Some((estado != "llegavieja").then_some(al_dia));
+            if estado == "llegaapps" {
+                v.fuente_musica = "Spotify, YouTube Music".into();
+            }
+            v.volumen_musica = 80;
+            if estado == "llegasinsalida" {
+                (v.sin_salida_musica, v.salida_musica) = (true, None);
+            }
+            if estado == "llegamuchas" {
+                v.salidas_musica = (1..=7).map(|n| aparato(&format!("Salida {n}"))).collect();
+                v.salida_musica = Some("Salida 7".into());
+            }
         }
         // La primera vez, y «Cómo configurarlo» en sus otras dos caras.
         "emparejarsinred" => (v.invitacion, v.sin_red) = (Some(invitacion()), true),
@@ -271,6 +336,7 @@ fn main() -> Result<(), eframe::Error> {
     let _ = std::fs::create_dir_all(&carpeta);
     let _ = std::fs::write(carpeta.join("ajustes.txt"), format!("idioma={idioma}\n"));
 
+    let salidas = if idioma == "en" { SALIDAS_EN } else { SALIDAS };
     let huella = Identidad::nueva().expect("identidad").huella();
     let otro = Identidad::nueva().expect("identidad").huella();
     let vista = Arc::new(Mutex::new(Vista {
@@ -281,6 +347,8 @@ fn main() -> Result<(), eframe::Error> {
         huella: Some(huella),
         conocidos: vec![huella, otro],
         cable: true,
+        salidas_musica: salidas.map(aparato).into(),
+        salida_musica: Some(salidas[0].into()),
         ..Vista::default()
     }));
     let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));
@@ -293,13 +361,18 @@ fn main() -> Result<(), eframe::Error> {
     let suya = mezcla.clone();
     thread::spawn(move || sonar(&suya));
 
-    // «sonido», «efectos», «enlace» y «aspecto» abren su pestaña de «Ajustes».
-    let mut pest = ["sonido", "filtros", "efectos", "enlace", "aspecto"].iter().position(|p| *p == estado);
-    if estado == "aspectonueva" {
-        pest = Some(4);
-    }
+    let hoja = match estado.as_str() {
+        "portada" | "portadanueva" => Some(Hoja::Portada),
+        "comosuena" => Some(Hoja::Voz),
+        "ruido" => Some(Hoja::Ruido),
+        "fino" => Some(Hoja::Fino),
+        "efectos" => Some(Hoja::Efectos),
+        "conexion" => Some(Hoja::Conexion),
+        "ventana" => Some(Hoja::Ventana),
+        _ => None,
+    };
     let novedad = buscada(&estado);
-    let actualizando = ["nueva", "aldia", "buscando", "sincomprobar", "bajando", "instalando", "hecho", "volvio"]
+    let en_acerca = ["acerca", "nueva","aldia", "buscando", "sincomprobar", "bajando", "instalando", "hecho", "volvio"]
         .contains(&estado.as_str());
     // Si se pide la lista, y por cuál se pregunta.
     let lista = match estado.as_str() {
@@ -323,14 +396,21 @@ fn main() -> Result<(), eframe::Error> {
                 ctx.request_repaint();
             });
             let mut ventana = Ventana::nueva(cc, fuente, carpeta, pestana).con_busqueda(Box::new(Buscada(novedad)));
-            if actualizando {
-                ventana = ventana.en_actualizaciones();
+            if en_acerca {
+                ventana = ventana.en_acerca();
+            }
+            if estado_inicial == "conecta" {
+                ventana = ventana.en_conecta();
+            }
+            // Si llega algo, cambia sola; en estos hay que ponerla.
+            if ["llegaespera", "llegavieja", "cortado"].contains(&estado_inicial.as_str()) {
+                ventana = ventana.mirando_al_celular();
             }
             if estado_inicial.starts_with("ayuda") {
                 ventana = ventana.en_ayuda();
             }
-            Ok(Box::new(match (pest, lista) {
-                (Some(pest), _) => ventana.en_ajustes(pest),
+            Ok(Box::new(match (hoja, lista) {
+                (Some(hoja), _) => ventana.en_ajustes(hoja),
                 (None, Some(preguntando)) => ventana.en_celulares(preguntando),
                 (None, None) => ventana,
             }))

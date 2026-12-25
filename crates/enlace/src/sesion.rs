@@ -21,6 +21,7 @@ use crate::invitacion::{Invitacion, Pendiente};
 use crate::protocolo::{ACEPTADO, MAX_SALUDO, RECHAZADO, Saludo, codificar, leer};
 use crate::red::es_local;
 use crate::tls::{CualquierEquipo, SoloEstaPc, proveedor};
+use crate::ventana::Ventanas;
 
 const ALPN: &[u8] = b"rustwaves/1";
 const NOMBRE: &str = "rustwaves";
@@ -35,8 +36,11 @@ const PENDIENTES: usize = 4;
 const PENDIENTES_POR_IP: usize = 2;
 /// Datagramas que caben, como mucho, en la cola de recepción.
 const MAX_EN_COLA: usize = 64 * 1024;
-/// Tope de ritmo por sesión; el audio usa unos 100 por segundo.
-const MAX_POR_SEGUNDO: u32 = 400;
+/// Tope de ritmo por sesión; la voz y la música suman unos 200 por segundo.
+const MAX_POR_SEGUNDO: f64 = 400.0;
+/// Lo que el wifi retuvo llega de golpe y no es exceso: caben los 10 s de sonido
+/// que aguanta una sesión callada.
+const MAX_DE_GOLPE: f64 = 2000.0;
 
 /// El motivo que escribe la otra parte no pasa a nuestros mensajes.
 fn perdida(e: ConnectionError) -> Error {
@@ -62,6 +66,7 @@ fn transporte() -> Arc<TransportConfig> {
     // Con la red atascada se tira lo más viejo: el sonido atrasado no sirve, y
     // con el megabyte de fábrica la música quedaría un minuto por detrás.
     t.datagram_send_buffer_size(8 * 1024);
+    t.congestion_controller_factory(Arc::new(Ventanas));
     t.keep_alive_interval(Some(Duration::from_secs(2)));
     t.max_idle_timeout(Some(VarInt::from_u32(10_000).into()));
     Arc::new(t)
@@ -126,18 +131,40 @@ pub enum Corte {
     Otro,
 }
 
+/// Cuántos datagramas se admiten todavía; el permiso se junta con el tiempo.
+struct Ritmo {
+    permiso: f64,
+    visto: Instant,
+}
+
+impl Ritmo {
+    fn nuevo(ahora: Instant) -> Ritmo {
+        Ritmo { permiso: MAX_POR_SEGUNDO, visto: ahora }
+    }
+
+    fn admite(&mut self, ahora: Instant) -> bool {
+        let pasado = ahora.saturating_duration_since(self.visto).as_secs_f64();
+        self.visto = ahora;
+        self.permiso = (self.permiso + pasado * MAX_POR_SEGUNDO).min(MAX_DE_GOLPE);
+        let admite = self.permiso >= 1.0;
+        if admite {
+            self.permiso -= 1.0;
+        }
+        admite
+    }
+}
+
 /// Una conexión autorizada.
 pub struct Sesion {
     conexion: Connection,
     par: Huella,
     por_codigo: bool,
-    /// Inicio de la ventana de un segundo y cuántos van.
-    ritmo: Mutex<(Instant, u32)>,
+    ritmo: Mutex<Ritmo>,
 }
 
 impl Sesion {
     fn nueva(conexion: Connection, par: Huella) -> Sesion {
-        Sesion { conexion, par, por_codigo: false, ritmo: Mutex::new((Instant::now(), 0)) }
+        Sesion { conexion, par, por_codigo: false, ritmo: Mutex::new(Ritmo::nuevo(Instant::now())) }
     }
 
     /// En la PC: el equipo acaba de entrar canjeando una invitación.
@@ -145,17 +172,13 @@ impl Sesion {
         self.por_codigo
     }
 
-    fn dentro_del_ritmo(&self) -> bool {
-        let mut ritmo = cerrojo(&self.ritmo);
-        if ritmo.0.elapsed() >= Duration::from_secs(1) {
-            *ritmo = (Instant::now(), 0);
-        }
-        ritmo.1 = ritmo.1.saturating_add(1);
-        ritmo.1 <= MAX_POR_SEGUNDO
-    }
-
     pub fn enviar(&self, datos: Bytes) -> Result<(), Error> {
         self.conexion.send_datagram(datos).map_err(fallo)
+    }
+
+    /// Cuántos bytes caben en la cola de envío sin tirar nada.
+    pub fn espacio(&self) -> usize {
+        self.conexion.datagram_send_buffer_space()
     }
 
     /// Lo que pase del tope de ritmo se tira.
@@ -166,7 +189,7 @@ impl Sesion {
             if let Some(motivo) = self.conexion.close_reason() {
                 return Err(perdida(motivo));
             }
-            if self.dentro_del_ritmo() {
+            if cerrojo(&self.ritmo).admite(Instant::now()) {
                 return Ok(datos);
             }
         }

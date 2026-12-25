@@ -2,36 +2,18 @@ package pe.rustwaves
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 
 /** Qué se escucha aquí, encima de la pantalla. */
 @SuppressLint("ViewConstructor")
-class ListaOir(context: Context, private val cerrar: () -> Unit) : FrameLayout(context) {
+class ListaOir(context: Context, private val cerrar: () -> Unit) : HojaDeLista(context, 24, cerrar) {
     private var armada: Any? = null
-    private val caja = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(context.dp(12), 0, context.dp(12), context.dp(12))
-    }
 
     init {
-        // Tocar fuera cierra.
-        setOnClickListener { cerrar() }
-        val hoja = ScrollView(context).apply {
-            background = context.fondo(if (Build.VERSION.SDK_INT >= 31) 0xE6121213.toInt() else 0xF5121213.toInt(), 32f, RAYA)
-            clipToOutline = true
-            isClickable = true
-            addView(caja, MATCH_PARENT, WRAP_CONTENT)
-        }
-        addView(hoja, LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
-            setMargins(context.dp(8), context.dp(8), context.dp(8), context.dp(8))
-        })
         armar()
     }
 
@@ -39,32 +21,21 @@ class ListaOir(context: Context, private val cerrar: () -> Unit) : FrameLayout(c
 
     /** Rearma si cambió en la PC; sin PC que sepa mandar por app, no hay qué enseñar. */
     fun mirar() {
+        if (!tranquila()) return
         if (Enlace.listaPc == null) {
             cerrar()
         } else if (clave() != armada) {
-            armar()
+            crecer(soloSiCrece = true, ::armar)
         }
     }
 
     private fun armar() {
         armada = clave()
-        caja.removeAllViews()
-        val asa = View(context).apply { background = context.fondo(0xFF666666.toInt(), 2f) }
-        val toque = FrameLayout(context).apply {
-            contentDescription = tx("Cerrar la lista", "Close the list")
-            setOnClickListener { cerrar() }
-            addView(asa, LayoutParams(context.dp(40), context.dp(4), Gravity.CENTER))
-        }
-        caja.addView(toque, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(24)))
-        val titulo = context.texto(16f, grueso = true).apply {
-            text = tx("¿Qué quieres escuchar aquí?", "What do you want to hear here?")
-            setPadding(context.dp(6), context.dp(4), context.dp(6), context.dp(10))
-        }
-        caja.addView(titulo, MATCH_PARENT, WRAP_CONTENT)
-
+        nombrar(tx("Cerrar la lista", "Close the list"))
+        nombre.text = tx("¿Qué quieres escuchar aquí?", "What do you want to hear here?")
         val pc = Enlace.listaPc
         val porApp = pc?.porApp == true
-        val opciones = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val opciones = Bloque(context).apply { setPadding(context.dp(16), 0, context.dp(16), 0) }
         opciones.addView(
             opcion(
                 tx("Todo el sonido", "All sound"),
@@ -72,7 +43,7 @@ class ListaOir(context: Context, private val cerrar: () -> Unit) : FrameLayout(c
                 !porApp,
             ) {
                 Enlace.elegir(false, emptyList())
-                armar()
+                crecer(soloSiCrece = true, ::armar)
             },
         )
         for (app in pc?.apps.orEmpty()) {
@@ -84,37 +55,28 @@ class ListaOir(context: Context, private val cerrar: () -> Unit) : FrameLayout(c
                     // Desde «Todo», marcar una app es querer solo esa.
                     val antes = if (porApp) pc?.elegidas.orEmpty().map { it.id } else emptyList()
                     Enlace.elegir(true, if (app.id in antes) antes - app.id else antes + app.id)
-                    armar()
+                    crecer(soloSiCrece = true, ::armar)
                 },
             )
         }
-        bloque(opciones)
-
         val listo = context.texto(14f).apply {
             text = tx("Listo", "Done")
             gravity = Gravity.CENTER
             minHeight = context.dp(56)
             setOnClickListener { cerrar() }
         }
-        bloque(listo, abajo = 0)
-    }
-
-    private fun bloque(dentro: View, abajo: Int = 8) {
-        val bloque = FrameLayout(context).apply {
-            background = context.fondo(0xFF000000.toInt(), 20f, RAYA)
+        val abajo = Bloque(context).apply {
             setPadding(context.dp(16), 0, context.dp(16), 0)
-            addView(dentro, MATCH_PARENT, WRAP_CONTENT)
+            addView(listo, MATCH_PARENT, WRAP_CONTENT)
         }
-        caja.addView(
-            bloque,
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = context.dp(abajo) },
-        )
+        pagina.poner(listOf(opciones, abajo))
     }
 
     /** Una fila con su casilla; la PC la confirma y la lista se rearma. */
     private fun opcion(nombre: String, nota: String, marcada: Boolean, tocar: () -> Unit): View {
         val casilla = context.texto(13f, 0xFF000000.toInt(), grueso = true).apply {
             text = if (marcada) "✓" else ""
+            hasta(13f)
             gravity = Gravity.CENTER
             background = if (marcada) {
                 context.fondo(0xFFF2F2F2.toInt(), 6f)

@@ -9,15 +9,18 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.net.Uri
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.LinearLayout
+import android.widget.RadioButton
 import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.sin
-
-/** Lo alto de la hoja de ajustes: cabe «Aspecto» entera, con su entrada al pie. */
-const val ALTO_HOJA = 552
 
 const val VOZ = 0xFFF74C00.toInt()
 const val SUAVE = 0xFFA3A3A3.toInt()
@@ -50,17 +53,24 @@ fun Context.texto(tamano: Float, color: Int = 0xFFFFFFFF.toInt(), grueso: Boolea
     includeFontPadding = false
 }
 
-fun Context.fondo(color: Int, radio: Float, borde: Int = 0) = GradientDrawable().apply {
+/** Crece con la letra del celular, pero no pasa de `tope` dp: su lugar es fijo. */
+fun TextView.hasta(tope: Float) = setTextSize(TypedValue.COMPLEX_UNIT_PX, minOf(textSize, context.dp(tope)))
+
+fun Context.fondo(color: Int, radio: Float, borde: Int = 0, grueso: Float = 1f) = GradientDrawable().apply {
     setColor(color)
     cornerRadius = dp(radio)
-    if (borde != 0) setStroke(dp(1), borde)
+    if (borde != 0) setStroke(dp(grueso).toInt(), borde)
 }
 
-/** Varias opciones en una fila; la elegida va bajo una pieza de vidrio que se desliza. */
+/**
+ * Varias opciones en una fila; la elegida va bajo una pieza de vidrio que se
+ * desliza. Se dibuja de 40 dp y se toca en los 48 que mide. Si la letra no cabe,
+ * las opciones van una debajo de otra.
+ */
 @SuppressLint("ViewConstructor")
 class Segmento(
     context: Context,
-    private val opciones: List<String>,
+    val opciones: List<String>,
     private var elegida: Int,
     private val permitida: (Int) -> Boolean = { true },
     private val alElegir: (Int) -> Unit,
@@ -74,49 +84,51 @@ class Segmento(
     private var estirado = 0f
     private var animacion: ValueAnimator? = null
 
+    /** Las opciones van en columna. */
+    private var pila = false
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val ancho = resolveSize(context.dp(56) * opciones.size, widthMeasureSpec)
-        setMeasuredDimension(ancho, context.dp(38))
-    }
-
-    /** Pone la elegida sin que nadie la haya tocado: lo cambió la PC. */
-    fun fijar(i: Int) {
-        if (i == elegida) return
-        animacion?.cancel()
-        elegida = i
-        lugar = i.toFloat()
-        estirado = 0f
-        invalidate()
+        val tramo = (ancho - context.dp(6)) / opciones.size
+        pila = opciones.any { pintura.measureText(it) > tramo - context.dp(4) }
+        setMeasuredDimension(ancho, if (pila) context.dp(48) * opciones.size + context.dp(6) else context.dp(48))
     }
 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
-        val h = height.toFloat()
-        val tramo = (w - context.dp(6)) / opciones.size
+        val orilla = context.dp(3f)
+        val arriba = if (pila) 0f else context.dp(4f)
+        val abajo = height - arriba
+        val tramo = if (pila) w - 2 * orilla else (w - 2 * orilla) / opciones.size
+        val alto = if (pila) (abajo - 2 * orilla) / opciones.size else abajo - arriba - 2 * orilla
+        val radio = context.dp(20f)
         pintura.style = Paint.Style.FILL
         pintura.color = 0x12FFFFFF
-        canvas.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, pintura)
+        canvas.drawRoundRect(0f, arriba, w, abajo, radio, radio, pintura)
         // Sin ninguna elegida no hay pieza que dibujar.
         if (elegida >= 0) {
-            val x = context.dp(3) + lugar * tramo
-            val extra = estirado * context.dp(5)
-            val alto = context.dp(3) + estirado * context.dp(2)
+            val x = orilla + if (pila) 0f else lugar * tramo
+            val y = arriba + orilla + if (pila) lugar * alto else 0f
+            val ancha = if (pila) 0f else estirado * context.dp(5f)
+            val baja = if (pila) 0f else estirado * context.dp(2f)
+            fun pieza() = canvas.drawRoundRect(x - ancha, y + baja, x + tramo + ancha, y + alto - baja, radio, radio, pintura)
             pintura.color = 0x2EFFFFFF
-            canvas.drawRoundRect(x - extra, alto, x + tramo + extra, h - alto, h / 2, h / 2, pintura)
+            pieza()
             pintura.style = Paint.Style.STROKE
             pintura.strokeWidth = context.dp(1f)
             pintura.color = 0x38FFFFFF
-            canvas.drawRoundRect(x - extra, alto, x + tramo + extra, h - alto, h / 2, h / 2, pintura)
+            pieza()
             pintura.style = Paint.Style.FILL
         }
-        val base = h / 2 - (pintura.ascent() + pintura.descent()) / 2
+        val base = arriba + orilla + (alto - pintura.ascent() - pintura.descent()) / 2
         for ((i, opcion) in opciones.withIndex()) {
             pintura.color = when {
                 !permitida(i) -> 0xFF555555.toInt()
                 i == elegida -> 0xFFFFFFFF.toInt()
                 else -> SUAVE
             }
-            canvas.drawText(opcion, context.dp(3) + tramo * (i + 0.5f), base, pintura)
+            val x = if (pila) w / 2 else orilla + tramo * (i + 0.5f)
+            canvas.drawText(opcion, x, if (pila) base + i * alto else base, pintura)
         }
     }
 
@@ -124,7 +136,8 @@ class Segmento(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isEnabled) return false
         if (event.action == MotionEvent.ACTION_UP) {
-            val i = (event.x * opciones.size / width).toInt().coerceIn(0, opciones.size - 1)
+            val parte = if (pila) event.y / height else event.x / width
+            val i = (parte * opciones.size).toInt().coerceIn(0, opciones.size - 1)
             if (i != elegida && permitida(i)) elegir(i)
         }
         return true
@@ -135,7 +148,7 @@ class Segmento(
         elegida = i
         animacion?.cancel()
         animacion = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 320
+            duration = 240
             addUpdateListener {
                 val t = it.animatedValue as Float
                 lugar = desde + (i - desde) * t
@@ -148,9 +161,68 @@ class Segmento(
     }
 }
 
+/**
+ * «Oír la PC | Enviar», sobre el botón de la izquierda. Se dibuja de 32 dp de
+ * alto y se toca en los 48 que mide.
+ */
+@SuppressLint("ViewConstructor")
+class Sentido(context: Context, alElegir: (enviar: Boolean) -> Unit) : LinearLayout(context) {
+    private var enviar = false
+    private val lados = listOf(false, true).map { suyo ->
+        context.texto(12f).apply {
+            background = InsetDrawable(context.fondo(0xFF3B3B3B.toInt(), 13f), 0, context.dp(11), 0, context.dp(11))
+            gravity = Gravity.CENTER
+            // Con letra muy grande se achica hasta caber; `isSingleLine` lo impediría.
+            maxLines = 1
+            setAutoSizeTextTypeUniformWithPresetSizes(intArrayOf(9, 10, 11, 12), TypedValue.COMPLEX_UNIT_SP)
+            // Ningún toque vale con otra app dibujada encima.
+            filterTouchesWhenObscured = true
+            seMarca(RadioButton::class.java) { enviar == suyo }
+            setOnClickListener { alElegir(suyo) }
+        }
+    }
+
+    init {
+        background = InsetDrawable(context.fondo(0xFF121212.toInt(), 16f, 0xFF242424.toInt()), 0, context.dp(8), 0, context.dp(8))
+        // El fondo impone el suyo: el margen es solo a los lados.
+        setPadding(context.dp(3), 0, context.dp(3), 0)
+        for (lado in lados) addView(lado, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+    }
+
+    /** Una de las dos mitades. */
+    fun lado(enviar: Boolean): View = lados[if (enviar) 1 else 0]
+
+    fun pintar(enviar: Boolean) {
+        this.enviar = enviar
+        val nombres = listOf(tx("Oír la PC", "Hear PC"), tx("Enviar", "Send"))
+        for ((i, lado) in lados.withIndex()) {
+            val elegido = (i == 1) == enviar
+            lado.text = nombres[i]
+            lado.setTextColor(if (elegido) 0xFFFFFFFF.toInt() else 0xFFA0A0A0.toInt())
+            lado.typeface = if (elegido) Typeface.create(Typeface.DEFAULT, 600, false) else Typeface.DEFAULT
+            lado.background.alpha = if (elegido) 255 else 0
+        }
+    }
+}
+
+/** Para el lector de pantalla, la vista es una `clase` (casilla, opción o llave) y dice si está marcada. */
+fun View.seMarca(clase: Class<*>, marcada: () -> Boolean) {
+    accessibilityDelegate = object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.className = clase.name
+            info.isCheckable = true
+            @Suppress("DEPRECATION")
+            info.isChecked = marcada()
+        }
+    }
+}
+
 /** Un interruptor. */
 @SuppressLint("ViewConstructor")
-class Llave(context: Context, private var puesta: Boolean, private val alCambiar: (Boolean) -> Unit) : View(context) {
+class Llave(context: Context, inicial: Boolean, private val alCambiar: (Boolean) -> Unit) : View(context) {
+    var puesta = inicial
+        private set
     private val pintura = Paint(Paint.ANTI_ALIAS_FLAG)
 
     init {

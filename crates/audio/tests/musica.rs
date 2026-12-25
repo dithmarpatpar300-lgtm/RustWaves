@@ -69,6 +69,38 @@ fn el_reloj_corrige_la_musica_sin_mezclar_los_lados() {
 }
 
 #[test]
+fn a_mas_calidad_cada_trama_pesa_mas_y_cabe() {
+    let peso = |mut c: CodificadorMusica| {
+        let mut semilla = 1u32;
+        let mut total = 0;
+        for _ in 0..100 {
+            // Ruido: lo que más cuesta comprimir.
+            let pcm: [i16; MUESTRAS_MUSICA] = std::array::from_fn(|_| {
+                semilla = semilla.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (semilla >> 16) as i16 / 3
+            });
+            let n = comprimir(&mut c, &pcm).len();
+            assert!(n <= MAX_CARGA);
+            total += n;
+        }
+        total
+    };
+    let normal = peso(CodificadorMusica::nuevo().unwrap());
+    let alta = peso(CodificadorMusica::nuevo_a(192_000).unwrap());
+    assert!(alta > normal * 5 / 4, "{alta} frente a {normal}");
+}
+
+#[test]
+fn el_reloj_de_la_musica_sirve_a_otra_frecuencia() {
+    let mut r = Reloj::musica_para(44_100).unwrap();
+    for b in 0..20 {
+        let sale = r.corregir(25, 25, &izquierda(b)).unwrap();
+        assert_eq!(sale.len() % 2, 0);
+        assert!((436..=446).contains(&(sale.len() / 2)), "{}", sale.len() / 2);
+    }
+}
+
+#[test]
 fn la_musica_y_la_voz_no_se_confunden() {
     let musica = [&Trama::cabecera_musica(7)[..], &[9]].concat();
     assert!(Trama::leer(&musica).is_err());

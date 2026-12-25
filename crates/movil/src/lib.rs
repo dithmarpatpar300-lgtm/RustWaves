@@ -1,6 +1,7 @@
 //! La parte en Rust de la app del celular.
 
 mod cliente;
+pub mod envio;
 #[cfg(target_os = "android")]
 mod jni_android;
 pub mod microfono;

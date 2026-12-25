@@ -6,27 +6,35 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use eframe::egui::{
-    Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, ViewportEvent, ViewportId, pos2, vec2,
+    Context, Event, Id, Key, Modifiers,MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Shape,
+    TouchPhase, ViewportEvent, ViewportId, pos2, vec2,
 };
-use enlace::estado::{App, Clase};
+use enlace::estado::{App, CAP_MUSICA_A_PC, Clase, Equipo};
 use enlace::identidad::Identidad;
-use enlace::voz::{Acople, Agudos, Captura, Efecto, Graves, Perfil, Voz as AjustesVoz};
+use enlace::sesion::Corte;
+use enlace::voz::{
+    self, Acople, Agudos, Calidad, Captura, Efecto, Graves, Perfil, Respuesta, Voz as AjustesVoz,
+};
 use novedad::{Archivo, Aviso, Novedad, Version};
 
+use super::pasos::{Cual, Tema};
 use super::textos::Idioma;
 use super::*;
 use crate::actualizar::{Busqueda, Cambio, Copia};
 use crate::fichas::Ficha;
+use crate::Aparato;
+use crate::motor::Llegada;
+use crate::recepcion::Aviso as Recibido;
 
 struct Anota {
-    vista: Vista,
+    vista: Rc<RefCell<Vista>>,
     mezcla: Mezcla,
     ordenes: Rc<RefCell<Vec<Orden>>>,
 }
 
 impl Fuente for Anota {
     fn vista(&self) -> Vista {
-        self.vista.clone()
+        self.vista.borrow().clone()
     }
 
     fn mezcla(&self) -> &Mezcla {
@@ -110,9 +118,9 @@ impl Mesa {
         (mesa, buscada)
     }
 
-    fn en_actualizaciones(&mut self) {
-        self.ventana.ir(Sitio::Actualizar);
-        self.cuadro(Vec::new());
+    fn en_acerca(&mut self) {
+        self.ventana.abrir_pagina(Pagina::Acerca);
+        self.asentar();
     }
 
     fn pedido(buscada: &Buscada) -> Vec<&'static str> {
@@ -129,20 +137,20 @@ fn hay_una_nueva(v: &mut crate::actualizar::Vista) {
 }
 
 #[test]
-fn la_fila_de_aspecto_lleva_a_la_nueva_y_se_puede_omitir() {
+fn la_portada_lleva_a_la_nueva_y_se_puede_omitir() {
     let (mut mesa, buscada) = Mesa::buscando(hay_una_nueva, |_| {});
     let nueva = buscada.vista.borrow().memoria.vista;
-    (mesa.ventana.sitio, mesa.ventana.pest) = (Sitio::Ajustes, 4);
+    mesa.tocar(TUERCA.0, TUERCA.1);
     assert!(mesa.se_lee(&format!("Hay una versión nueva: {nueva}")));
-    mesa.tocar_texto("Actualizaciones");
-    assert_eq!(mesa.ventana.sitio, Sitio::Actualizar);
-    assert!(mesa.se_lee(&format!("RustWaves {nueva}")));
+    mesa.tocar_texto("Acerca de RustWaves");
+    assert_eq!(mesa.arriba(), Some(Pagina::Acerca));
+    assert!(mesa.se_lee(&format!("Hay una versión nueva: {nueva}")));
     assert!(mesa.se_lee("Esta copia se actualiza desde la página de descarga."));
     assert!(mesa.se_lee("Abrir la página"));
     mesa.tocar_texto("Omitir esta versión");
     assert_eq!(Mesa::pedido(&buscada), ["omitir"]);
-    mesa.tocar_texto("Volver");
-    assert_eq!(mesa.ventana.sitio, Sitio::Ajustes);
+    mesa.tocar_texto_de_la_barra("Volver");
+    assert_eq!(mesa.arriba(), Some(Pagina::Ajustes(Hoja::Portada)));
 }
 
 #[test]
@@ -158,7 +166,7 @@ fn el_punto_de_la_tuerca_se_va_al_omitirla() {
 #[test]
 fn se_busca_se_cancela_y_se_apaga_la_de_cada_dia() {
     let (mut mesa, buscada) = Mesa::buscando(|v| v.aviso = Some(Aviso::AlDia), |_| {});
-    mesa.en_actualizaciones();
+    mesa.en_acerca();
     assert!(mesa.se_lee("Tienes la última versión"));
     assert!(mesa.se_lee("todavía no"));
     mesa.tocar_texto("Buscar actualizaciones");
@@ -182,30 +190,33 @@ fn al_entrar_sabiendo_de_una_nueva_sin_tenerla_se_busca() {
         },
         |_| {},
     );
-    mesa.ventana.ir_a_actualizaciones();
+    mesa.en_acerca();
     assert_eq!(Mesa::pedido(&buscada), ["buscar"]);
 }
 
 #[test]
-fn desde_acerca_de_tambien_se_entra() {
-    let (mut mesa, _) = Mesa::buscando(|_| {}, |_| {});
-    mesa.tocar(638.0, 24.0);
-    mesa.tocar_texto("Acerca de RustWaves");
-    mesa.tocar_texto("Actualizaciones");
-    assert_eq!(mesa.ventana.sitio, Sitio::Actualizar);
-    assert!(!mesa.ventana.ayuda);
+fn de_acerca_de_se_vuelve_a_donde_se_entro() {
+    for (boton, casa) in [(TUERCA, Pagina::Ajustes(Hoja::Portada)), (INTERROGANTE, Pagina::Guia)] {
+        let (mut mesa, _) = Mesa::buscando(|_| {}, |_| {});
+        mesa.tocar(boton.0, boton.1);
+        mesa.tocar_texto("Acerca de RustWaves");
+        assert_eq!(mesa.arriba(), Some(Pagina::Acerca));
+        assert!(mesa.se_lee("Licencia MIT") && mesa.se_lee("Dithmar Pat Par"));
+        mesa.tocar_texto_de_la_barra("Volver");
+        assert_eq!(mesa.arriba(), Some(casa));
+    }
 }
 
 #[test]
 fn con_un_celular_mas_viejo_se_dice_que_actualizar() {
     let (mut mesa, _) = Mesa::buscando(|_| {}, |v| v.equipo = Some(None));
-    mesa.en_actualizaciones();
+    mesa.en_acerca();
     assert!(mesa.se_lee("0.4.0 o anterior"));
     assert!(mesa.se_lee("Actualiza la app del celular para usar lo nuevo."));
     let (mut mesa, _) = Mesa::buscando(|_| {}, |v| {
         v.equipo = Some(Some(enlace::estado::Equipo { version: Version::ESTA, capacidades: 0 }));
     });
-    mesa.en_actualizaciones();
+    mesa.en_acerca();
     assert!(!mesa.se_lee("Actualiza la app del celular"));
 }
 
@@ -233,12 +244,12 @@ fn la_portable_se_actualiza_sin_pedir_permiso_y_dice_si_no_hay_sitio() {
     };
     let (mut mesa, buscada) = Mesa::buscando(zip, |v| v.mic = Mic::Apagado);
     buscada.copia.set(Some(Copia::Portable));
-    mesa.en_actualizaciones();
+    mesa.en_acerca();
     mesa.tocar_texto("Actualizar");
     assert_eq!(Mesa::pedido(&buscada), ["actualizar"]);
     buscada.vista.borrow_mut().cambio = Cambio::Instalando;
-    assert!(mesa.se_lee("Instalar"));
-    assert!(!mesa.se_lee("Instalar (Windows pedirá permiso)"));
+    assert!(mesa.se_lee("Instalando…"));
+    assert!(!mesa.se_lee("Windows pedirá permiso."));
     buscada.vista.borrow_mut().cambio = Cambio::SinSitio;
     assert!(mesa.se_lee("No hay sitio o la carpeta no deja escribir."));
     assert!(mesa.se_lee("Reintentar"));
@@ -247,7 +258,7 @@ fn la_portable_se_actualiza_sin_pedir_permiso_y_dice_si_no_hay_sitio() {
 #[test]
 fn actualizar_pregunta_solo_si_se_va_a_cortar_algo() {
     let (mut mesa, buscada) = Mesa::buscando(con_instalador, |v| v.mic = Mic::Apagado);
-    mesa.en_actualizaciones();
+    mesa.en_acerca();
     assert!(mesa.se_lee("4,3 MB · comprobada con nuestra firma"));
     assert!(mesa.se_lee("Ver en la página"));
     mesa.tocar_texto("Actualizar");
@@ -257,7 +268,7 @@ fn actualizar_pregunta_solo_si_se_va_a_cortar_algo() {
         [(Mic::Encendido, false, "El micrófono está encendido."), (Mic::Apagado, true, "El Parlante está encendido.")]
     {
         let (mut mesa, buscada) = Mesa::buscando(con_instalador, |v| (v.mic, v.parlante) = (mic, parlante));
-        mesa.en_actualizaciones();
+        mesa.en_acerca();
         mesa.tocar_texto("Actualizar");
         assert!(Mesa::pedido(&buscada).is_empty());
         assert!(mesa.se_lee("Se cortará el sonido") && mesa.se_lee(dicho));
@@ -273,7 +284,7 @@ fn actualizar_pregunta_solo_si_se_va_a_cortar_algo() {
 fn si_empezo_a_sonar_mientras_bajaba_se_vuelve_a_preguntar() {
     let (mut mesa, buscada) = Mesa::buscando(con_instalador, |v| v.mic = Mic::Encendido);
     buscada.vista.borrow_mut().cambio = Cambio::Espera;
-    mesa.en_actualizaciones();
+    mesa.en_acerca();
     assert!(mesa.se_lee("Se cortará el sonido") && mesa.se_lee("El micrófono está encendido."));
     mesa.tocar_texto("Después");
     assert_eq!(Mesa::pedido(&buscada), ["cancelar"]);
@@ -282,18 +293,17 @@ fn si_empezo_a_sonar_mientras_bajaba_se_vuelve_a_preguntar() {
 }
 
 #[test]
-fn bajando_se_ven_los_pasos_y_se_puede_cancelar() {
+fn bajando_se_ve_cuanto_va_y_se_puede_cancelar() {
     let (mut mesa, buscada) = Mesa::buscando(bajando, |_| {});
-    mesa.en_actualizaciones();
+    mesa.en_acerca();
     let nueva = buscada.vista.borrow().memoria.vista;
     assert!(mesa.se_lee(&format!("Descargando la {nueva}")));
     assert!(mesa.se_lee("2,6 de 4,3 MB"));
-    assert!(mesa.se_lee("Comprobar la firma y la huella"));
     mesa.tocar_texto("Cancelar");
     assert_eq!(Mesa::pedido(&buscada), ["cancelar"]);
     // Con el permiso pedido ya no se cancela.
     buscada.vista.borrow_mut().cambio = Cambio::Instalando;
-    assert!(mesa.se_lee("Instalar (Windows pedirá permiso)"));
+    assert!(mesa.se_lee("Windows pedirá permiso."));
     assert!(!mesa.se_lee("Cancelar"));
 }
 
@@ -302,7 +312,8 @@ fn al_volver_a_abrir_se_dice_como_fue() {
     let esta = Version::ESTA;
     let (mut mesa, buscada) = Mesa::buscando(|v| v.cambio = Cambio::Hecho(None), |_| {});
     mesa.ventana.ver_como_fue();
-    assert_eq!(mesa.ventana.sitio, Sitio::Actualizar);
+    assert_eq!(mesa.arriba(), Some(Pagina::Acerca));
+    mesa.asentar();
     assert!(mesa.se_lee(&format!("Actualizado a la {esta}")));
     assert!(mesa.se_lee("Tu celular se conecta solo, como siempre."));
     mesa.tocar_texto("Entendido");
@@ -316,7 +327,8 @@ fn al_volver_a_abrir_se_dice_como_fue() {
         |v| v.mic = Mic::Apagado,
     );
     mesa.ventana.ver_como_fue();
-    assert!(mesa.se_lee("No se pudo actualizar") && mesa.se_lee(&format!("Volvió la {esta}")));
+    mesa.asentar();
+    assert!(mesa.se_lee("No se pudo actualizar")&& mesa.se_lee(&format!("Volvió la {esta}")));
     assert!(mesa.se_lee("Abrir la página"));
     mesa.tocar_texto("Reintentar");
     assert_eq!(Mesa::pedido(&buscada), ["actualizar"]);
@@ -326,13 +338,13 @@ fn al_volver_a_abrir_se_dice_como_fue() {
         (Cambio::NoInstalo, format!("Sigue la {esta}, sin cambios.")),
     ] {
         let (mut mesa, _) = Mesa::buscando(|v| v.cambio = cambio, |_| {});
-        mesa.en_actualizaciones();
+        mesa.en_acerca();
         assert!(mesa.escrito().iter().any(|(t, _)| t.replace('\n', " ") == dicho), "{dicho}");
     }
 }
 
 #[test]
-fn en_actualizaciones_nada_se_monta_ni_se_sale() {
+fn en_acerca_de_nada_se_monta_ni_se_sale() {
     let estados: [fn(&mut crate::actualizar::Vista); 13] = [
         con_instalador,
         bajando,
@@ -360,15 +372,13 @@ fn en_actualizaciones_nada_se_monta_ni_se_sale() {
         for (n, estado) in estados.iter().enumerate() {
             let (mut mesa, _) = Mesa::buscando(estado, |v| v.equipo = Some(None));
             mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
-            mesa.en_actualizaciones();
-            sin_montarse(&mut mesa, &format!("actualizaciones {n} {idioma:?}"));
+            mesa.en_acerca();
+            sin_montarse(&mut mesa, &format!("acerca {n} {idioma:?}"));
         }
         let (mut mesa, _) = Mesa::buscando(hay_una_nueva, |_| {});
         mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
-        (mesa.ventana.sitio, mesa.ventana.pest) = (Sitio::Ajustes, 4);
-        sin_montarse(&mut mesa, &format!("aspecto {idioma:?}"));
-        (mesa.ventana.ayuda, mesa.ventana.acerca) = (true, true);
-        sin_montarse(&mut mesa, &format!("acerca {idioma:?}"));
+        mesa.mirar(&[Pagina::Ajustes(Hoja::Portada)]);
+        sin_montarse(&mut mesa, &format!("portada {idioma:?}"));
     }
 }
 
@@ -389,8 +399,12 @@ fn sin_montarse(mesa: &mut Mesa, donde: &str) {
 struct Mesa {
     ctx: Context,
     ventana: Ventana,
+    /// Lo que cuenta el motor, para cambiarlo a mitad.
+    vista: Rc<RefCell<Vista>>,
     ordenes: Rc<RefCell<Vec<Orden>>>,
     reloj: f64,
+    /// Por dónde pasó el tabulador.
+    pasados: Vec<Id>,
 }
 
 impl Mesa {
@@ -410,15 +424,36 @@ impl Mesa {
             ..Vista::default()
         };
         cambiar(&mut vista);
+        let vista = Rc::new(RefCell::new(vista));
         let ordenes = Rc::new(RefCell::new(Vec::new()));
-        let fuente = Anota { vista, mezcla: Mezcla::nueva(Duration::ZERO), ordenes: ordenes.clone() };
+        let fuente = Anota { vista: vista.clone(), mezcla: Mezcla::nueva(Duration::ZERO), ordenes: ordenes.clone() };
         let ctx = Context::default();
         piezas::letras(&ctx);
         let carpeta = std::env::temp_dir().join(format!("rustwaves-toques-{huella}"));
-        let ventana = Ventana::con(Box::new(fuente), carpeta, Pestana::Voz, Ajustes::de_fabrica(Idioma::Es), false, false);
-        let mut mesa = Mesa { ctx, ventana, ordenes, reloj: 0.0 };
+        let mut ventana =
+            Ventana::con(Box::new(fuente), carpeta, Pestana::Voz, Ajustes::de_fabrica(Idioma::Es), false, false);
+        // Los dos sentidos, en cualquier sistema: el de uno solo se prueba aparte.
+        ventana.captura = true;
+        let mut mesa = Mesa { ctx, ventana, vista, ordenes, reloj: 0.0, pasados: Vec::new() };
         mesa.cuadro(Vec::new());
         (mesa, huella)
+    }
+
+    fn arriba(&self) -> Option<Pagina> {
+        self.ventana.pila.arriba()
+    }
+
+    /// Abre esas páginas, una sobre otra.
+    fn mirar(&mut self, paginas: &[Pagina]) {
+        self.ventana.pila = Pila::con(paginas);
+        self.asentar();
+    }
+
+    /// Lo que tarda en pasar de una página a otra.
+    fn asentar(&mut self) {
+        for _ in 0..12 {
+            self.cuadro(Vec::new());
+        }
     }
 
     fn cuadro(&mut self, events: Vec<Event>) {
@@ -449,7 +484,8 @@ impl Mesa {
         self.ctx.run_ui(entrada, |ui| ventana.dibujar(ui)).textures_delta.clear();
     }
 
-    /// Todo lo escrito en un cuadro, cada texto con su caja.
+    /// Todo lo escrito en un cuadro, cada texto con su caja. Lo que queda fuera
+    /// de una lista que se desplaza no cuenta.
     fn escrito(&mut self) -> Vec<(String, Rect)> {
         let entrada = self.entrada(Vec::new());
         let ventana = &mut self.ventana;
@@ -459,13 +495,21 @@ impl Mesa {
             .shapes
             .iter()
             .filter_map(|c| match &c.shape {
-                Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect())),
+                Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect(), c.clip_rect)),
                 _ => None,
             })
+            .filter(|(texto, caja, visible)| texto.is_empty() || visible.intersects(*caja))
+            .map(|(texto, caja, _)| (texto, caja))
             .collect()
     }
 
     fn tocar(&mut self, x: f32, y: f32) {
+        self.pulsar(x, y);
+        self.asentar();
+    }
+
+    /// Un toque, sin esperar a que nada termine de moverse.
+    fn pulsar(&mut self, x: f32, y: f32) {
         let pos = pos2(x, y);
         let boton = |pressed| Event::PointerButton {
             pos,
@@ -477,6 +521,53 @@ impl Mesa {
         self.cuadro(vec![boton(true)]);
         self.cuadro(vec![boton(false)]);
         self.cuadro(Vec::new());
+    }
+
+    fn tecla(&mut self, key: Key) {
+        let tecla = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        self.cuadro(vec![tecla(true), tecla(false)]);
+        self.cuadro(Vec::new());
+    }
+
+    fn enfocado(&self, id: &str) -> bool {
+        self.ctx.memory(|m| m.has_focus(Id::unique(id)))
+    }
+
+    /// Pulsa el tabulador hasta llegar a ese control; apunta los que pasa.
+    fn tabular_hasta(&mut self, id: &str) {
+        for _ in 0..40 {
+            self.tecla(Key::Tab);
+            self.pasados.extend(self.ctx.memory(|m| m.focused()));
+            if self.enfocado(id) {
+                return;
+            }
+        }
+        panic!("no se llega a «{id}»");
+    }
+
+    /// El aro de lo elegido con el teclado, si se ve.
+    fn aro(&mut self) -> Option<Rect> {
+        let entrada = self.entrada(Vec::new());
+        let ventana = &mut self.ventana;
+        let mut salida = self.ctx.run_ui(entrada, |ui| ventana.dibujar(ui));
+        salida.textures_delta.clear();
+        salida.shapes.iter().find_map(|c| match &c.shape {
+            Shape::Rect(r) if r.stroke == piezas::ARO => Some(r.rect),
+            _ => None,
+        })
+    }
+
+    /// Cuánto falta para volver a dibujar sin que nadie toque nada, pasadas las
+    /// animaciones.
+    fn proximo_cuadro(&mut self) -> Duration {
+        for _ in 0..30 {
+            self.cuadro(Vec::new());
+        }
+        let entrada = self.entrada(Vec::new());
+        let ventana = &mut self.ventana;
+        let mut salida = self.ctx.run_ui(entrada, |ui| ventana.dibujar(ui));
+        salida.textures_delta.clear();
+        salida.viewport_output[&ViewportId::ROOT].repaint_delay
     }
 
     /// Si algo escrito en pantalla contiene esto.
@@ -491,6 +582,12 @@ impl Mesa {
             .iter()
             .find(|(t, caja)| t == que && caja.min.y > 48.0)
             .unwrap_or_else(|| panic!("no está «{que}»: {escrito:?}"));
+        self.tocar(caja.center().x, caja.center().y);
+    }
+
+    fn tocar_texto_de_la_barra(&mut self, que: &str) {
+        let escrito = self.escrito();
+        let (_, caja) = escrito.iter().find(|(t, caja)| t == que && caja.max.y < 48.0).expect("no está en la barra");
         self.tocar(caja.center().x, caja.center().y);
     }
 
@@ -612,6 +709,537 @@ fn por_app_se_enciende_abajo_y_cada_app_dice_donde_suena() {
     assert!(matches!(mesa.mandado().as_slice(), [Orden::Parlante(false)]));
 }
 
+/// Las salidas de una PC cualquiera, una con el nombre que no cabe.
+const SALIDAS: [&str; 3] =
+    ["Altavoces", "Monitor de la sala con un nombre que no cabe de ninguna manera (High Definition Audio)", "Buds"];
+
+/// Un celular al día que manda su música.
+fn llegando(v: &mut Vista) {
+    (v.llegada, v.mic, v.volumen_musica) = (Llegada::Suena, Mic::Apagado, 80);
+    v.equipo = Some(Some(Equipo { version: Version::ESTA, capacidades: CAP_MUSICA_A_PC }));
+    v.salidas_musica = SALIDAS.map(aparato).into();
+    v.salida_musica = Some(aparato(SALIDAS[0]).id);
+}
+
+/// Una salida con ese nombre: el sistema la conoce por otro.
+fn aparato(nombre: &str) -> Aparato {
+    Aparato { id: format!("sink.pci-0000_00_1f.3.{nombre}"), nombre: nombre.into() }
+}
+
+fn mesa_del_celular(cambiar: impl FnOnce(&mut Vista)) -> Mesa {
+    let (mut mesa, _) = Mesa::con(|v| {
+        llegando(v);
+        cambiar(v);
+    });
+    mesa.ventana.pestana = Pestana::Parlante;
+    mesa.ventana.del_celular = true;
+    mesa.cuadro(Vec::new());
+    mesa
+}
+
+#[test]
+fn el_sentido_cambia_solo_en_el_momento_en_que_algo_empieza() {
+    let (mut mesa, _) = Mesa::nueva();
+    mesa.ventana.pestana = Pestana::Parlante;
+    assert!(mesa.se_lee("El celular no está escuchando"));
+    // Se elige qué mirar sin encender ni apagar nada.
+    mesa.tocar_texto("Celular → PC");
+    assert!(mesa.se_lee("Envía el sonido desde tu celular"));
+    mesa.tocar_texto("PC → celular");
+    assert!(mesa.se_lee("El celular no está escuchando") && mesa.mandado().is_empty());
+
+    // Empieza a llegar: cambia. Quien vuelve al otro se queda en él.
+    llegando(&mut mesa.vista.borrow_mut());
+    assert!(mesa.se_lee("Tu celular suena en la PC"));
+    mesa.tocar_texto("PC → celular");
+    assert!(mesa.se_lee("El celular no está escuchando"));
+    mesa.vista.borrow_mut().llegada = Llegada::Negada("Netflix".into());
+    assert!(mesa.se_lee("El celular no está escuchando"), "ya llegaba");
+    // Un tropiezo de la señal no es volver a empezar.
+    mesa.vista.borrow_mut().conexion = Conexion::Perdida;
+    mesa.cuadro(Vec::new());
+    mesa.vista.borrow_mut().conexion = Conexion::Conectado;
+    assert!(mesa.se_lee("El celular no está escuchando"));
+
+    // Al dejar de llegar no cambia, y al volver a empezar, sí.
+    mesa.tocar_texto("Celular → PC");
+    mesa.vista.borrow_mut().llegada = Llegada::Cortado;
+    assert!(mesa.se_lee("El celular dejó de enviar"));
+    mesa.tocar_texto("PC → celular");
+    mesa.vista.borrow_mut().llegada = Llegada::Suena;
+    assert!(mesa.se_lee("Tu celular suena en la PC"));
+
+    // Al encender el parlante de la PC, al revés.
+    {
+        let mut v = mesa.vista.borrow_mut();
+        (v.llegada, v.parlante, v.oido) = (Llegada::Cortado, true, true);
+    }
+    assert!(mesa.se_lee("Tu PC suena en el celular"));
+    mesa.tocar_texto("Celular → PC");
+    mesa.cuadro(Vec::new());
+    assert!(mesa.se_lee("El celular dejó de enviar"), "ya estaba encendido");
+    assert!(mesa.mandado().is_empty(), "mirar no enciende ni apaga nada");
+}
+
+/// Aplica lo que avisaría la recepción y dibuja tras cada aviso, como al abrir.
+fn avisar(mesa: &mut Mesa, avisos: impl IntoIterator<Item = Recibido>) {
+    for aviso in avisos {
+        mesa.vista.borrow_mut().aplicar(&aviso);
+        mesa.cuadro(Vec::new());
+    }
+}
+
+#[test]
+fn un_tropiezo_de_la_red_no_cambia_el_sentido() {
+    // El parlante de la PC sigue pedido, pero la captura se suelta y se reabre.
+    let (mut mesa, _) = Mesa::con(|v| (v.parlante, v.oido) = (true, true));
+    mesa.ventana.fuente.mezcla().fijar_parlante(true);
+    mesa.ventana.pestana = Pestana::Parlante;
+    mesa.tocar_texto("Celular → PC");
+    let latido = || Recibido::Celular(Mic::Apagado, String::new());
+    avisar(&mut mesa, [Recibido::SinNoticias, Recibido::Parlante(false, false), latido(), Recibido::Parlante(true, true)]);
+    assert!(mesa.ventana.del_celular);
+    // Apagado y vuelto a encender, sí cambia.
+    mesa.ventana.fuente.mezcla().fijar_parlante(false);
+    avisar(&mut mesa, [Recibido::Parlante(false, false)]);
+    mesa.ventana.fuente.mezcla().fijar_parlante(true);
+    avisar(&mut mesa, [Recibido::Parlante(true, true)]);
+    assert!(!mesa.ventana.del_celular);
+}
+
+#[test]
+fn volver_a_conectar_enviando_no_cambia_el_sentido() {
+    let envio = |enviando| Recibido::Envio { enviando, fuente: String::new(), negada: None };
+    let (mut mesa, huella) = Mesa::nueva();
+    avisar(&mut mesa, [envio(true)]);
+    assert!(mesa.ventana.del_celular);
+    mesa.ventana.del_celular = false;
+    let vuelve = |huella| [Recibido::Desconectado(huella, Corte::Otro), Recibido::Conectado(huella, false)];
+    avisar(&mut mesa, vuelve(huella));
+    avisar(&mut mesa, [envio(true)]);
+    assert!(!mesa.ventana.del_celular, "seguía enviando");
+
+    // Si vuelve sin enviar y al rato la persona envía, eso sí es empezar.
+    avisar(&mut mesa, vuelve(huella));
+    let hace = Instant::now().checked_sub(llegada::VUELTA).unwrap();
+    assert!(mesa.ventana.reconectado.replace(hace).is_some());
+    avisar(&mut mesa, [envio(true)]);
+    assert!(mesa.ventana.del_celular);
+
+    // Y si dejó de enviar con el celular conectado, también.
+    mesa.ventana.del_celular = false;
+    avisar(&mut mesa, [envio(false), envio(true)]);
+    assert!(mesa.ventana.del_celular);
+
+    // Otro celular no es una vuelta del mismo.
+    mesa.ventana.del_celular = false;
+    let otro = Identidad::nueva().unwrap().huella();
+    avisar(&mut mesa, [Recibido::Desconectado(huella, Corte::Otro), Recibido::Conectado(otro, false), envio(true)]);
+    assert!(mesa.ventana.del_celular);
+}
+
+#[test]
+fn lo_que_llega_se_ve_en_la_pestana_en_la_escena_y_a_la_derecha() {
+    let mut mesa = mesa_del_celular(|v| v.fuente_musica = "Spotify, Pocket Casts".into());
+    for que in ["Tu celular suena en la PC", "Spotify, Pocket Casts.", "80 %", "Altavoces", "Parar", "Del celular"] {
+        assert!(mesa.se_lee(que), "falta «{que}»");
+    }
+    // Lo del otro sentido no está.
+    for ajeno in ["PC y celular", "Por app", "Apagado", "Algunas apps no permiten"] {
+        assert!(!mesa.se_lee(ajeno), "sobra «{ajeno}»");
+    }
+    assert!(llegada::llega(&mesa.vista.borrow()));
+    // Sin llegar no hay nada que ajustar.
+    mesa.vista.borrow_mut().llegada = Llegada::Cortado;
+    for que in ["80 %", "Altavoces", "Parar", "Del celular"] {
+        assert!(!mesa.se_lee(que), "sobra «{que}»");
+    }
+}
+
+#[test]
+fn los_nombres_largos_de_lo_que_llega_se_recortan() {
+    let largo = "Un reproductor con un nombre larguísimo que no cabe, Otro igual de largo, Y otro más todavía";
+    let mut mesa =
+        mesa_del_celular(|v| (v.fuente_musica, v.salida_musica) = (largo.into(), Some(aparato(SALIDAS[1]).id)));
+    let escrito = mesa.escrito();
+    for que in ["Un reproductor", "Monitor"] {
+        let (_, caja) = escrito.iter().find(|(t, _)| t.starts_with(que)).unwrap_or_else(|| panic!("falta «{que}»"));
+        assert!(caja.min.x >= 23.0 && caja.max.x <= 457.0, "{que}: {caja:?}");
+    }
+    sin_montarse(&mut mesa, "nombres largos");
+}
+
+#[test]
+fn parar_y_el_volumen_mandan_su_orden() {
+    let mut mesa = mesa_del_celular(|_| {});
+    mesa.tocar_texto("Parar");
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::PararMusica]));
+
+    // La barra va de 137 a 327; un toque en cualquier punto, y solo una orden.
+    mesa.tocar(232.0, 376.0);
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::VolumenMusica(50)]));
+    assert!(mesa.se_lee("50 %"), "no espera al motor para moverse");
+    mesa.tocar(232.0, 376.0);
+    assert!(mesa.mandado().is_empty(), "el mismo número no se repite");
+    mesa.vista.borrow_mut().volumen_musica = 50;
+    mesa.cuadro(Vec::new());
+
+    // Arrastrando manda cada número nuevo, sin repetir ninguno.
+    let boton = |x, pressed| Event::PointerButton {
+        pos: pos2(x, 376.0),
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    mesa.cuadro(vec![Event::PointerMoved(pos2(232.0, 376.0)), boton(232.0, true)]);
+    for x in [240.0, 280.0, 280.0, 400.0] {
+        mesa.cuadro(vec![Event::PointerMoved(pos2(x, 376.0))]);
+    }
+    mesa.cuadro(vec![boton(400.0, false)]);
+    let mandado: Vec<u8> = mesa
+        .mandado()
+        .iter()
+        .map(|o| if let Orden::VolumenMusica(n) = o { *n } else { panic!("otra orden") })
+        .collect();
+    assert!(mandado.len() == 3 && mandado.is_sorted() && mandado[2] == 100, "{mandado:?}");
+}
+
+#[test]
+fn la_barra_sigue_al_volumen_que_cambia_el_celular() {
+    let mut mesa = mesa_del_celular(|_| {});
+    mesa.vista.borrow_mut().volumen_musica = 85;
+    assert!(mesa.se_lee("85 %"));
+    assert!(mesa.mandado().is_empty(), "moverse sola no es pedirlo");
+
+    // La persona pide 50 y, antes de que se vea, el celular lo deja en 30: la
+    // barra no se queda en un 50 que ya no es.
+    mesa.tocar(232.0, 376.0);
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::VolumenMusica(50)]));
+    mesa.vista.borrow_mut().volumen_musica = 30;
+    assert!(mesa.se_lee("50 %"));
+    std::thread::sleep(crate::ventana::llegada::PEDIDO);
+    assert!(mesa.se_lee("30 %"));
+    mesa.tecla(Key::ArrowRight);
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::VolumenMusica(35)]));
+}
+
+#[test]
+fn el_volumen_se_mueve_con_el_teclado() {
+    let mut mesa = mesa_del_celular(|_| {});
+    mesa.tocar(232.0, 376.0);
+    mesa.mandado();
+    mesa.tecla(Key::ArrowRight);
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::VolumenMusica(55)]));
+    mesa.tecla(Key::ArrowDown);
+    mesa.tecla(Key::ArrowLeft);
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::VolumenMusica(50), Orden::VolumenMusica(45)]));
+}
+
+#[test]
+fn la_salida_se_elige_en_su_lista() {
+    let mut mesa = mesa_del_celular(|_| {});
+    assert!(!mesa.se_lee("Buds"));
+    // Se cierra con Escape, tocando fuera y tocando otra vez su píldora.
+    let cierres: [fn(&mut Mesa); 3] =
+        [|m| m.tecla(Key::Escape), |m| m.tocar(240.0, 200.0), |m| m.tocar(200.0, 428.0)];
+    for (n, cerrar) in cierres.into_iter().enumerate() {
+        mesa.tocar(200.0, 428.0);
+        assert!(mesa.se_lee("Buds"), "{n}: no se abrió");
+        cerrar(&mut mesa);
+        assert!(!mesa.se_lee("Buds"), "{n}: no se cerró");
+    }
+    assert!(mesa.mandado().is_empty());
+
+    mesa.tocar(200.0, 428.0);
+    // Los nombres no se salen de la lista ni se pisan.
+    let escrito = mesa.escrito();
+    let filas: Vec<Rect> = SALIDAS
+        .iter()
+        .map(|s| escrito.iter().find(|(t, caja)| t == s && caja.max.y < 408.0).expect("falta una salida").1)
+        .collect();
+    assert!(filas.iter().all(|f| f.min.x >= 16.0 && f.max.x <= 464.0), "{filas:?}");
+    assert!(filas.windows(2).all(|f| f[0].max.y < f[1].min.y), "{filas:?}");
+    mesa.tocar_texto("Buds");
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::SalidaMusica(s)] if *s == aparato("Buds").id));
+    assert!(!mesa.se_lee("Buds"), "al elegir se cierra");
+
+    // Lo que hay debajo de la lista no se toca a través de ella.
+    mesa.tocar(200.0, 428.0);
+    mesa.tocar(232.0, 376.0);
+    assert!(!mesa.mandado().iter().any(|o| matches!(o, Orden::VolumenMusica(_))));
+}
+
+#[test]
+fn las_salidas_se_ven_por_su_nombre_y_se_eligen_por_su_identidad() {
+    let dos = ["{1}", "{2}"].map(|id| Aparato { id: id.into(), nombre: "Monitor".into() });
+    let mut mesa = mesa_del_celular(|v| (v.salidas_musica, v.salida_musica) = (dos.into(), Some("{2}".into())));
+    assert!(mesa.se_lee("Monitor") && !mesa.se_lee("{"));
+    mesa.tocar(200.0, 428.0);
+    let filas: Vec<Rect> = mesa.escrito().into_iter().filter(|(t, c)| t == "Monitor" && c.max.y < 402.0).map(|e| e.1).collect();
+    assert_eq!(filas.len(), 2);
+    // Solo la segunda lleva la marca: un trazo de tres puntos a su izquierda.
+    let entrada = mesa.entrada(Vec::new());
+    let ventana = &mut mesa.ventana;
+    let mut salida = mesa.ctx.run_ui(entrada, |ui| ventana.dibujar(ui));
+    salida.textures_delta.clear();
+    let marcada = |fila: &Rect| {
+        salida.shapes.iter().any(|c| match &c.shape {
+            Shape::Path(p) => {
+                let en = c.shape.visual_bounding_rect().center();
+                p.points.len() == 3 && en.x < fila.min.x && fila.y_range().contains(en.y)
+            }
+            _ => false,
+        })
+    };
+    assert_eq!(filas.iter().map(marcada).collect::<Vec<_>>(), [false, true]);
+    mesa.tocar(filas[0].center().x, filas[0].center().y);
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::SalidaMusica(s)] if s == "{1}"));
+}
+
+#[test]
+fn muchas_salidas_se_desplazan_y_ninguna_no_abre_nada() {
+    let mut mesa = mesa_del_celular(|v| v.salidas_musica = (0..20).map(|n| aparato(&format!("Salida {n}"))).collect());
+    mesa.tocar(200.0, 428.0);
+    assert!(mesa.se_lee("Salida 0") && !mesa.se_lee("Salida 19"));
+    let rueda = Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0.0, -2000.0),
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    };
+    mesa.cuadro(vec![Event::PointerMoved(pos2(200.0, 330.0)), rueda]);
+    for _ in 0..40 {
+        mesa.cuadro(Vec::new());
+    }
+    assert!(mesa.se_lee("Salida 19"));
+
+    let mut mesa = mesa_del_celular(|v| {
+        (v.salidas_musica, v.salida_musica, v.sin_salida_musica) = (Vec::new(), None, true);
+    });
+    assert!(mesa.se_lee("Sin salida") && mesa.se_lee("Parar"));
+    assert!(mesa.se_lee("No se puede usar la salida de sonido.") && !mesa.se_lee("Tu celular suena"));
+    mesa.tocar(200.0, 428.0);
+    assert!(!mesa.ventana.eligiendo_salida);
+}
+
+/// Una PC con siete salidas y esa puesta.
+fn con_siete(puesta: usize) -> Mesa {
+    mesa_del_celular(|v| {
+        v.salidas_musica = (1..=7).map(|n| aparato(&format!("Salida {n}"))).collect();
+        v.salida_musica = Some(v.salidas_musica[puesta - 1].id.clone());
+    })
+}
+
+#[test]
+fn con_muchas_salidas_se_ve_la_puesta_y_que_hay_mas() {
+    let mut mesa = con_siete(7);
+    mesa.tocar(200.0, 428.0);
+    let en_la_lista = |mesa: &mut Mesa, que: &str| mesa.escrito().iter().any(|(t, c)| t == que && c.min.y < 402.0);
+    assert!(en_la_lista(&mut mesa, "Salida 7") && !en_la_lista(&mut mesa, "Salida 1"));
+    // La rueda manda: no se vuelve sola a la puesta.
+    let rueda = Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0.0, 2000.0),
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    };
+    mesa.cuadro(vec![Event::PointerMoved(pos2(200.0, 330.0)), rueda]);
+    for _ in 0..40 {
+        mesa.cuadro(Vec::new());
+    }
+    assert!(en_la_lista(&mut mesa, "Salida 1") && !en_la_lista(&mut mesa, "Salida 7"));
+
+    // Con la primera puesta, la sexta asoma.
+    let mut mesa = con_siete(1);
+    mesa.tocar(200.0, 428.0);
+    assert!(en_la_lista(&mut mesa, "Salida 1") && en_la_lista(&mut mesa, "Salida 6"));
+}
+
+#[test]
+fn la_lista_de_salidas_no_deja_una_cifra_a_medias() {
+    for volumen in [5, 80, 100] {
+        let mut mesa = mesa_del_celular(|v| v.volumen_musica = volumen);
+        mesa.tocar(200.0, 428.0);
+        let escrito = mesa.escrito();
+        let caja = |que: &str| escrito.iter().find(|(t, _)| t == que).unwrap_or_else(|| panic!("falta «{que}»")).1;
+        let (fila, cifra) = (caja("Buds"), caja(&format!("{volumen} %")));
+        // Los nombres empiezan a 40 del borde de la lista, de 300 de ancho.
+        let lista = fila.min.x - 40.0..=fila.min.x + 260.0;
+        assert!(lista.contains(&cifra.min.x) && lista.contains(&cifra.max.x), "{lista:?} {cifra:?}");
+    }
+}
+
+#[test]
+fn con_el_teclado_la_salida_se_elige_sin_cortar_la_musica() {
+    let mut mesa = mesa_del_celular(|_| {});
+    mesa.tabular_hasta("salida-celular");
+    assert!(mesa.aro().is_some_and(|a| a.contains(pos2(200.0, 428.0))), "se ve dónde está el teclado");
+    mesa.tecla(Key::Enter);
+    assert!(mesa.ventana.eligiendo_salida && mesa.enfocado("salida-0"), "entra en la puesta");
+    mesa.tecla(Key::Tab);
+    assert!(mesa.aro().is_some_and(|a| a.max.y < 402.0));
+    mesa.tecla(Key::Enter);
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::SalidaMusica(s)] if *s == aparato(SALIDAS[1]).id));
+    assert!(!mesa.ventana.eligiendo_salida && mesa.enfocado("salida-celular"), "vuelve a su píldora");
+    // La segunda vez, ya con el tamaño sabido, tampoco elige sola.
+    mesa.tecla(Key::Enter);
+    assert!(mesa.ventana.eligiendo_salida && mesa.enfocado("salida-0") && mesa.mandado().is_empty());
+    mesa.tecla(Key::Escape);
+    assert!(!mesa.ventana.eligiendo_salida && mesa.enfocado("salida-celular") && mesa.mandado().is_empty());
+
+    // La fila a la que se llega se pone a la vista.
+    let mut mesa = con_siete(1);
+    mesa.tabular_hasta("salida-celular");
+    mesa.tecla(Key::Enter);
+    mesa.tabular_hasta("salida-6");
+    for _ in 0..20 {
+        mesa.cuadro(Vec::new());
+    }
+    assert!(mesa.se_lee("Salida 7"));
+}
+
+#[test]
+fn el_aro_solo_se_ve_con_el_teclado() {
+    let mut mesa = mesa_del_celular(|_| {});
+    mesa.tocar(232.0, 376.0);
+    assert!(mesa.enfocado("volumen-celular") && mesa.aro().is_none());
+    mesa.tecla(Key::ArrowRight);
+    assert!(mesa.aro().is_some_and(|a| a.contains(pos2(241.0, 376.0))));
+    mesa.tocar(200.0, 428.0);
+    assert!(mesa.ventana.eligiendo_salida && mesa.aro().is_none());
+
+    let mut mesa = mesa_del_celular(|_| {});
+    mesa.tabular_hasta("volumen-celular");
+    assert!(mesa.aro().is_some_and(|a| a.width() == 20.0 && a.center().y == 376.0));
+}
+
+#[test]
+fn el_tabulador_pasa_por_el_sentido_antes_que_por_lo_de_abajo() {
+    let mut mesa = mesa_del_celular(|_| {});
+    mesa.tabular_hasta("sentido1");
+    assert!(!mesa.pasados.contains(&Id::unique("volumen-celular")));
+    mesa.tabular_hasta("volumen-celular");
+
+    let (mut mesa, _) = Mesa::nueva();
+    mesa.ventana.pestana = Pestana::Parlante;
+    mesa.tabular_hasta("sentido1");
+    assert!(!mesa.pasados.contains(&Id::unique("parlante0")));
+}
+
+#[test]
+fn si_una_app_no_se_deja_copiar_se_avisa_a_la_derecha() {
+    let mut mesa = mesa_del_celular(|v| v.llegada = Llegada::Negada(String::new()));
+    assert!(mesa.escrito().iter().any(|(t, _)| t.starts_with("Algunas apps no permiten copiar su sonido.")));
+    mesa.tocar_texto("PC → celular");
+    // Quien mira el otro sentido también tiene que saberlo: sigue llegando.
+    assert!(mesa.escrito().iter().any(|(t, _)| t.starts_with("Algunas apps no permiten copiar su sonido.")));
+}
+
+#[test]
+fn solo_se_redibuja_sin_parar_si_llega_y_se_esta_viendo() {
+    let cuadro = |mesa: &mut Mesa| mesa.proximo_cuadro() <= CUADRO;
+    let mut mesa = mesa_del_celular(|_| {});
+    assert!(cuadro(&mut mesa), "llega y se ve");
+    mesa.tocar_texto("PC → celular");
+    assert!(!cuadro(&mut mesa), "se mira el otro sentido");
+    mesa.tocar_texto("Celular → PC");
+    mesa.ventana.pestana = Pestana::Voz;
+    assert!(!cuadro(&mut mesa), "se mira otra pestaña");
+    mesa.ventana.pestana = Pestana::Parlante;
+    mesa.mirar(&[Pagina::Guia]);
+    assert!(!cuadro(&mut mesa), "la guía lo tapa");
+    mesa.mirar(&[]);
+    mesa.vista.borrow_mut().sin_salida_musica = true;
+    assert!(!cuadro(&mut mesa), "no hay dónde tocarlo");
+    for quieta in [Llegada::Espera, Llegada::Cortado] {
+        let mut mesa = mesa_del_celular(|v| v.llegada = quieta);
+        assert!(!cuadro(&mut mesa), "no llega nada");
+    }
+}
+
+/// Donde no se sabe capturar el sonido de la PC, «Parlante» solo recibe.
+#[test]
+fn sin_captura_solo_hay_celular_a_pc() {
+    for idioma in [Idioma::Es, Idioma::En] {
+        for (n, estado) in LLEGADAS.into_iter().enumerate() {
+            let mut mesa = mesa_del_celular(estado);
+            mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+            (mesa.ventana.captura, mesa.ventana.del_celular) = (false, false);
+            let t = idioma.textos();
+            assert!(mesa.escrito().iter().any(|(texto, caja)| texto == t.parlante && caja.max.y < 48.0));
+            // Ni el selector ni nada del otro sentido.
+            for ajeno in [t.sentidos[0], t.sentidos[1], t.donde[0], t.por_app, t.todo, t.t_par_no] {
+                assert!(mesa.escrito().iter().all(|(texto, _)| texto != ajeno), "{n} {idioma:?}: «{ajeno}»");
+            }
+            assert!(!mesa.se_lee("Windows"), "{n} {idioma:?}");
+            sin_montarse(&mut mesa, &format!("sin captura {n} {idioma:?}"));
+        }
+    }
+    let (mut mesa, _) = Mesa::nueva();
+    mesa.ventana.captura = false;
+    mesa.tocar_texto_de_la_barra("Parlante");
+    assert!(mesa.ventana.pestana == Pestana::Parlante && mesa.se_lee("Envía el sonido desde tu celular"));
+}
+
+/// Todos los estados de «Celular → PC», tras [`llegando`].
+const LLEGADAS: [fn(&mut Vista); 9] = [
+    |_| {},
+    |v| v.fuente_musica = "Spotify, YouTube Music, Pocket Casts, V".into(),
+    |v| v.llegada = Llegada::Negada(String::new()),
+    |v| v.llegada = Llegada::Negada("Un reproductor de nombre largo, muy largo".into()),
+    |v| (v.llegada, v.salida_musica) = (Llegada::Negada("Netflix".into()), Some(aparato(SALIDAS[1]).id)),
+    |v| v.llegada = Llegada::Cortado,
+    |v| v.llegada = Llegada::Espera,
+    |v| (v.llegada, v.equipo) = (Llegada::Espera, Some(None)),
+    |v| (v.sin_salida_musica, v.salida_musica, v.volumen_musica) = (true, None, 100),
+];
+
+#[test]
+fn en_celular_a_pc_ningun_texto_se_monta_ni_se_sale() {
+    for idioma in [Idioma::Es, Idioma::En] {
+        for por_cable in [false, true] {
+            for (n, estado) in LLEGADAS.into_iter().enumerate() {
+                let mut mesa = mesa_del_celular(|v| {
+                    estado(v);
+                    v.por_cable = por_cable;
+                });
+                mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+                let donde = format!("estado {n}, cable {por_cable}, {idioma:?}");
+                sin_montarse(&mut mesa, &donde);
+                // El aviso de la derecha acaba antes del botón de emparejar.
+                let aviso = idioma.textos().aviso_negada;
+                let escrito = mesa.escrito();
+                if let Some((_, caja)) = escrito.iter().find(|(t, _)| t == aviso) {
+                    assert!(caja.max.y + 8.0 <= 452.0, "{donde}: {caja:?}");
+                }
+                let negada = matches!(mesa.vista.borrow().llegada, Llegada::Negada(_));
+                assert_eq!(escrito.iter().any(|(t, _)| t == aviso), negada, "{donde}");
+            }
+        }
+        // El otro sentido, con el selector encima: todo, por app y sin nada.
+        for (por_app, apps) in [(false, 0), (true, 0), (true, 1), (true, 3), (true, 4), (true, 6)] {
+            let (mut mesa, _) = Mesa::con(|v| (v.parlante, v.oido) = (true, true));
+            mesa.ventana.pestana = Pestana::Parlante;
+            mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+            let mezcla = mesa.ventana.fuente.mezcla();
+            mezcla.elegir(por_app, &[0]);
+            let app = |id| (App { id, elegida: false, nombre: format!("Programa {id}") }, 0.5);
+            mezcla.publicar_apps((0..apps).map(app).collect(), Vec::new());
+            // Lo que sigue más abajo en la lista no se ve: se recorta.
+            let donde = format!("por app {por_app}, {apps}, {idioma:?}");
+            if apps < 6 {
+                sin_montarse(&mut mesa, &donde);
+            }
+            let primera = mesa.escrito().into_iter().find(|(t, caja)| t == "Programa 0" && caja.min.x < 200.0);
+            assert!(primera.is_none_or(|(_, caja)| caja.min.y > 160.0), "{donde}");
+            // Si hay más de tres, la cuarta asoma: se entiende que sigue.
+            assert!(apps < 4 || mesa.se_lee("Programa 3"), "{donde}");
+        }
+    }
+}
+
 #[test]
 fn si_windows_suena_por_el_cable_se_avisa_en_las_dos_pestanas() {
     let (mut mesa, _) = Mesa::nueva();
@@ -628,10 +1256,10 @@ fn si_windows_suena_por_el_cable_se_avisa_en_las_dos_pestanas() {
 #[test]
 fn la_ayuda_se_abre_y_entendido_la_cierra_sin_mandar_nada() {
     let (mut mesa, _) = Mesa::nueva();
-    mesa.tocar(638.0, 24.0);
-    assert!(mesa.ventana.ayuda);
+    mesa.tocar(INTERROGANTE.0, INTERROGANTE.1);
+    assert_eq!(mesa.arriba(), Some(Pagina::Guia));
     mesa.tocar_texto("Entendido");
-    assert!(!mesa.ventana.ayuda);
+    assert_eq!(mesa.arriba(), None);
     assert!(mesa.mandado().is_empty());
 }
 
@@ -678,10 +1306,33 @@ fn ningun_texto_se_monta_ni_se_sale() {
         revisar(&mut mesa, "emparejar");
         mesa.ventana.no_conecta = true;
         revisar(&mut mesa, "no conecta");
-        for tema in [configurar::Tema::Microfono, configurar::Tema::Parlante, configurar::Tema::Dos] {
-            let (mut mesa, _) = Mesa::nueva();
-            (mesa.ventana.ayuda, mesa.ventana.tema) = (true, Some(tema));
-            revisar(&mut mesa, &format!("guía {tema:?}"));
+        for tema in TEMAS {
+            for (n, estado) in ESTADOS.into_iter().enumerate() {
+                let (mut mesa, _) = Mesa::con(estado);
+                mesa.mirar(&[Pagina::Guia]);
+                // Cada paso se puede tocar aunque no sea el que toca.
+                for cual in [Cual::Celular, Cual::Voz, Cual::Cable, Cual::App, Cual::Sonido, Cual::Volumen, Cual::Dos] {
+                    mesa.ventana.guia.elegir_tema(tema);
+                    mesa.ventana.guia.elegir_paso(cual);
+                    mesa.asentar();
+                    revisar(&mut mesa, &format!("guía {tema:?} {cual:?} {n}"));
+                }
+            }
+        }
+        for (n, estado) in ESTADOS.into_iter().enumerate() {
+            for pagina in HOJAS.map(Pagina::Ajustes).into_iter().chain([Pagina::Conecta]) {
+                for captura in Captura::TODAS {
+                    let (mut mesa, _) = Mesa::con(|v| {
+                        estado(v);
+                        for ficha in v.fichas.values_mut() {
+                            ficha.voz.captura = captura;
+                        }
+                    });
+                    mesa.ventana.fuente.mezcla().ajustar(AjustesVoz { captura, ..Default::default() }, voz::CAPTURA);
+                    mesa.mirar(&[pagina]);
+                    revisar(&mut mesa, &format!("{pagina:?} {n} {captura:?}"));
+                }
+            }
         }
         for pestana in [Pestana::Voz, Pestana::Parlante] {
             let (mut mesa, _) = Mesa::con(|v| v.por_cable = true);
@@ -689,8 +1340,9 @@ fn ningun_texto_se_monta_ni_se_sale() {
             revisar(&mut mesa, "aviso del cable");
         }
         let (mut mesa, _) = Mesa::con(|v| v.cable = false);
+        mesa.asentar();
         revisar(&mut mesa, "guía sin cable");
-        mesa.ventana.ayuda = false;
+        mesa.mirar(&[]);
         revisar(&mut mesa, "voz sin cable");
     }
 }
@@ -702,6 +1354,7 @@ fn en_linux_ningun_texto_es_de_windows() {
     for idioma in [Idioma::Es, Idioma::En] {
         let revisar = |mesa: &mut Mesa, donde: &str| {
             mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+            mesa.ventana.captura = captura::CAPTURAR.is_some();
             for (texto, _) in mesa.escrito() {
                 for ajeno in ["Windows", "VB-C", "VB-Audio", "CABLE", "«privada»", "“private”"] {
                     assert!(!texto.contains(ajeno), "{donde} {idioma:?}: «{texto}»");
@@ -714,15 +1367,16 @@ fn en_linux_ningun_texto_es_de_windows() {
         revisar(&mut mesa, "no conecta");
         for cable in [true, false] {
             let (mut mesa, _) = Mesa::con(|v| v.cable = cable);
-            mesa.ventana.ayuda = false;
+            mesa.mirar(&[]);
             revisar(&mut mesa, &format!("voz, cable {cable}"));
-            mesa.ventana.ayuda = true;
-            revisar(&mut mesa, &format!("guía, cable {cable}"));
+            for pagina in HOJAS.map(Pagina::Ajustes).into_iter().chain([Pagina::Guia, Pagina::Conecta, Pagina::Acerca]) {
+                mesa.mirar(&[pagina]);
+                revisar(&mut mesa, &format!("{pagina:?}, cable {cable}"));
+            }
         }
-        for pest in 0..5 {
-            let (mut mesa, _) = Mesa::nueva();
-            (mesa.ventana.sitio, mesa.ventana.pest) = (Sitio::Ajustes, pest);
-            revisar(&mut mesa, &format!("ajustes {pest}"));
+        for (n, estado) in LLEGADAS.into_iter().enumerate() {
+            let mut mesa = mesa_del_celular(estado);
+            revisar(&mut mesa, &format!("llegada {n}"));
         }
     }
 }
@@ -730,107 +1384,355 @@ fn en_linux_ningun_texto_es_de_windows() {
 #[test]
 fn sin_cable_la_guia_se_abre_sola_una_vez() {
     let (mut mesa, _) = Mesa::con(|v| v.cable = false);
-    assert!(mesa.ventana.ayuda && mesa.se_lee(super::textos::aqui("Instala VB-CABLE", "Falta el micrófono virtual")));
-    mesa.tocar_texto("Entendido");
-    mesa.cuadro(Vec::new());
-    assert!(!mesa.ventana.ayuda);
+    mesa.asentar();
+    assert_eq!(mesa.arriba(), Some(Pagina::Guia));
+    assert!(mesa.se_lee(super::textos::aqui("Instala VB-CABLE", "Falta el micrófono virtual")));
+    mesa.tecla(Key::Escape);
+    mesa.asentar();
+    assert_eq!(mesa.arriba(), None);
 }
 
-/// En Linux no se ofrece «Parlante»: todavía no se sabe capturar el sonido.
+/// En Linux la guía solo habla del micrófono: aún no se captura el sonido.
 #[cfg(windows)]
 #[test]
 fn la_guia_cambia_con_lo_que_se_quiere_hacer() {
     let (mut mesa, _) = Mesa::nueva();
-    mesa.tocar(638.0, 24.0);
+    mesa.tocar(INTERROGANTE.0, INTERROGANTE.1);
     assert!(mesa.se_lee("Cómo configurarlo") && mesa.se_lee("En tu app elige «CABLE Output»"));
-    mesa.tocar_texto("Parlante");
-    assert!(mesa.se_lee("Nada que instalar") && !mesa.se_lee("VB-CABLE, "));
     mesa.tocar_texto("Los dos");
-    assert!(mesa.se_lee("Ponte audífonos en el celular"));
-    assert!(mesa.mandado().is_empty(), "la guía no enciende nada");
+    assert!(mesa.se_lee("Ponte audífonos y enciende los dos"));
+    mesa.tocar_texto("Parlante");
+    assert!(mesa.se_lee("Enciende el parlante") && !mesa.se_lee("VB-CABLE"));
+    mesa.tocar_texto("Celular → PC");
+    assert!(mesa.se_lee("En el celular elige «Enviar»"));
+    assert!(mesa.mandado().is_empty(), "mirar la guía no enciende nada");
+    // Solo su botón enciende el parlante de la PC.
+    mesa.tocar_texto("PC → celular");
+    mesa.tocar_texto("Oír en el celular");
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::Parlante(true)]));
+}
+
+const TUERCA: (f32, f32) = (668.0, 24.0);
+const INTERROGANTE: (f32, f32) = (638.0, 24.0);
+const HOJAS: [Hoja; 7] =
+    [Hoja::Portada, Hoja::Voz, Hoja::Ruido, Hoja::Fino, Hoja::Efectos, Hoja::Conexion, Hoja::Ventana];
+const TEMAS: [Tema; 4] =
+    [Tema::Microfono, Tema::Parlante { del_celular: false }, Tema::Parlante { del_celular: true }, Tema::Dos];
+
+/// Cómo puede estar el celular mientras se miran la ayuda y los ajustes.
+const ESTADOS: [fn(&mut Vista); 6] = [
+    |_| {},
+    |v| (v.parlante, v.oido) = (true, true),
+    |v| v.cable = false,
+    |v| v.usado = Some((Clase::Bluetooth, false, "Audífonos".into())),
+    |v| (v.conexion, v.mic) = (Conexion::Fuera, Mic::Apagado),
+    // Lejos y con un nombre que no cabe.
+    |v| {
+        (v.conexion, v.mic) = (Conexion::Fuera, Mic::Apagado);
+        for ficha in v.fichas.values_mut() {
+            ficha.apodo = "El celular de la sala de reuniones".into();
+        }
+    },
+];
+
+/// Cada página, con las que quedan debajo.
+fn caminos() -> Vec<Vec<Pagina>> {
+    let de = |hojas: &[Hoja]| hojas.iter().map(|&h| Pagina::Ajustes(h)).collect::<Vec<_>>();
+    let mut todos = vec![vec![Pagina::Guia], vec![Pagina::Guia, Pagina::Conecta], vec![Pagina::Guia, Pagina::Acerca]];
+    todos.extend([de(&[Hoja::Portada]), de(&[Hoja::Portada, Hoja::Ruido, Hoja::Fino])]);
+    todos.extend(
+        [Hoja::Voz, Hoja::Ruido, Hoja::Efectos, Hoja::Conexion, Hoja::Ventana].map(|h| de(&[Hoja::Portada, h])),
+    );
+    todos.push(vec![Pagina::Ajustes(Hoja::Portada), Pagina::Acerca]);
+    todos
 }
 
 #[test]
-fn acerca_de_se_ve_en_la_guia() {
-    let (mut mesa, _) = Mesa::nueva();
-    mesa.tocar(638.0, 24.0);
-    mesa.tocar_texto("Acerca de RustWaves");
-    assert!(mesa.se_lee("Licencia MIT"));
+fn volver_y_escape_suben_un_nivel_desde_cada_pagina() {
+    let maneras: [fn(&mut Mesa); 2] = [|m| m.tocar_texto_de_la_barra("Volver"), |m| m.tecla(Key::Escape)];
+    for camino in caminos() {
+        for (n, volver) in maneras.iter().enumerate() {
+            let (mut mesa, _) = Mesa::nueva();
+            mesa.ventana.ir(Sitio::Celulares);
+            mesa.mirar(&camino);
+            for queda in (0..camino.len()).rev() {
+                volver(&mut mesa);
+                mesa.asentar();
+                let debajo = queda.checked_sub(1).map(|i| camino[i]);
+                assert_eq!(mesa.arriba(), debajo, "manera {n}, {camino:?}");
+            }
+            // Y se queda donde se estaba antes de abrir nada.
+            assert!(mesa.ventana.sitio == Sitio::Celulares && mesa.se_lee("Olvidar"));
+        }
+    }
 }
 
 #[test]
-fn la_tuerca_devuelve_a_donde_se_estaba() {
+fn la_tuerca_y_la_ayuda_cierran_lo_suyo_desde_cualquier_pagina() {
+    for camino in caminos() {
+        let (mut mesa, _) = Mesa::nueva();
+        let suyo = if camino[0] == Pagina::Guia { INTERROGANTE } else { TUERCA };
+        mesa.mirar(&camino);
+        mesa.tocar(suyo.0, suyo.1);
+        assert_eq!(mesa.arriba(), None, "{camino:?}");
+
+        // El otro se abre encima, y al cerrarlo se sigue en la misma página.
+        let otro = if suyo == TUERCA { INTERROGANTE } else { TUERCA };
+        mesa.mirar(&camino);
+        mesa.tocar(otro.0, otro.1);
+        assert_ne!(mesa.arriba(), camino.last().copied());
+        mesa.tocar(otro.0, otro.1);
+        assert_eq!(mesa.arriba(), camino.last().copied(), "{camino:?}");
+    }
+}
+
+#[test]
+fn emparejando_la_tuerca_abre_los_ajustes_y_se_vuelve_al_codigo() {
+    let (mut mesa, _) = Mesa::con(sin_emparejar);
+    mesa.tocar(INTERROGANTE.0, INTERROGANTE.1);
+    assert_eq!(mesa.arriba(), None, "los pasos ya están delante");
+    mesa.tocar(TUERCA.0, TUERCA.1);
+    assert_eq!(mesa.arriba(), Some(Pagina::Ajustes(Hoja::Portada)));
+    assert!(!mesa.se_lee("La app en tu celular"));
+    mesa.tocar_texto_de_la_barra("Volver");
+    assert!(mesa.arriba().is_none() && mesa.se_lee("La app en tu celular"));
+    assert!(mesa.mandado().is_empty(), "el código sigue sirviendo");
+}
+
+#[test]
+fn la_primera_vez_dejar_la_ayuda_la_da_por_leida_una_sola_vez() {
+    let maneras: [fn(&mut Mesa); 4] = [
+        |m| m.tocar_texto("Entendido"),
+        |m| m.tocar_texto_de_la_barra("Volver"),
+        |m| m.tecla(Key::Escape),
+        |m| m.tocar(INTERROGANTE.0, INTERROGANTE.1),
+    ];
+    for (n, dejar) in maneras.into_iter().enumerate() {
+        let (mut mesa, _) = Mesa::con(|v| v.recien = true);
+        mesa.asentar();
+        assert_eq!(mesa.arriba(), Some(Pagina::Guia), "se abre sola");
+        // Ir a otra página y volver no es dejarla.
+        mesa.tocar_texto("Acerca de RustWaves");
+        mesa.tocar_texto_de_la_barra("Volver");
+        mesa.tocar(TUERCA.0, TUERCA.1);
+        mesa.tocar_texto_de_la_barra("Volver");
+        assert!(mesa.mandado().is_empty(), "manera {n}");
+        dejar(&mut mesa);
+        assert!(matches!(mesa.mandado().as_slice(), [Orden::Entendido]), "manera {n}");
+        mesa.asentar();
+        assert_eq!(mesa.arriba(), None, "no se vuelve a abrir");
+        // La segunda vez ya no hay nada que dar por leído.
+        mesa.vista.borrow_mut().recien = false;
+        mesa.tocar(INTERROGANTE.0, INTERROGANTE.1);
+        dejar(&mut mesa);
+        assert!(mesa.arriba().is_none() && mesa.mandado().is_empty(), "manera {n}");
+    }
+}
+
+#[test]
+fn si_no_conecta_se_abre_desde_su_paso_y_se_vuelve_a_la_guia() {
+    let (mut mesa, _) = Mesa::con(|v| (v.conexion, v.mic) = (Conexion::Fuera, Mic::Apagado));
+    mesa.tocar(INTERROGANTE.0, INTERROGANTE.1);
+    mesa.tocar_texto("¿No conecta?");
+    assert_eq!(mesa.arriba(), Some(Pagina::Conecta));
+    assert!(mesa.se_lee("Buscando tu celular") && !mesa.se_lee("Seguir con la guía"));
+    // Al llegar el celular se dice, y se sigue.
+    mesa.vista.borrow_mut().conexion = Conexion::Conectado;
+    mesa.tocar_texto("Seguir con la guía");
+    assert_eq!(mesa.arriba(), Some(Pagina::Guia));
+}
+
+#[test]
+fn el_movimiento_no_estorba_al_toque_siguiente() {
     let (mut mesa, _) = Mesa::nueva();
-    let tuerca = |mesa: &mut Mesa| mesa.tocar(668.0, 24.0);
-    // Desde «Voz».
-    tuerca(&mut mesa);
-    assert_eq!(mesa.ventana.sitio, Sitio::Ajustes);
-    tuerca(&mut mesa);
-    assert_eq!(mesa.ventana.sitio, Sitio::Voz);
-    // Desde «Celulares», aunque se pase por la ayuda estando en ajustes.
-    mesa.ventana.ir(Sitio::Celulares);
-    tuerca(&mut mesa);
-    mesa.ventana.ayuda = true;
-    tuerca(&mut mesa);
-    tuerca(&mut mesa);
-    assert_eq!(mesa.ventana.sitio, Sitio::Celulares);
+    // Sin esperar: la portada, «Ruido y pitidos», «Ajuste fino» y de vuelta.
+    mesa.pulsar(TUERCA.0, TUERCA.1);
+    mesa.pulsar(290.0, 310.0);
+    mesa.pulsar(290.0, 464.0);
+    assert_eq!(mesa.arriba(), Some(Pagina::Ajustes(Hoja::Fino)));
+    mesa.pulsar(235.0, 24.0);
+    mesa.pulsar(235.0, 24.0);
+    assert_eq!(mesa.arriba(), Some(Pagina::Ajustes(Hoja::Portada)));
+}
+
+/// En «Cómo suena tu voz», con «Mi ajuste» y un volumen propio.
+fn mesa_de_voz() -> Mesa {
+    let (mut mesa, _) = Mesa::nueva();
+    mesa.ventana.fuente.mezcla().ajustar(AjustesVoz { volumen: 70, ..Default::default() }, voz::VOLUMEN);
+    mesa.tocar(TUERCA.0, TUERCA.1);
+    mesa.tocar_texto("Cómo suena tu voz");
+    mesa
+}
+
+const CAMBIO: &str = "cambió tus ajustes.";
+
+#[test]
+fn deshacer_vuelve_a_mi_ajuste_y_a_un_modo_con_nombre() {
+    let mut mesa = mesa_de_voz();
+    let suya = mesa.ventana.fuente.mezcla().voz();
+    assert!(suya.perfil == Perfil::Propio && !mesa.se_lee(CAMBIO));
+    mesa.tocar_texto("Llamada");
+    let llamada = mesa.ventana.fuente.mezcla().voz();
+    assert!(llamada != suya && mesa.se_lee("«Llamada» cambió tus ajustes."));
+    mesa.mandado();
+    mesa.tocar_texto("Deshacer");
+    assert_eq!(mesa.ventana.fuente.mezcla().voz(), suya);
+    let (_, campos) = mesa.ajuste();
+    assert_eq!(campos, voz::TODOS & !voz::PERFIL);
+    assert!(!mesa.se_lee(CAMBIO), "deshecho, ya no hay nada que deshacer");
+
+    // De un modo con nombre a otro, vuelve al primero.
+    mesa.tocar_texto("Llamada");
+    mesa.tocar_texto("Grabación");
+    assert!(mesa.se_lee("«Grabación» cambió tus ajustes."));
+    mesa.mandado();
+    mesa.tocar_texto("Deshacer");
+    assert_eq!(mesa.ventana.fuente.mezcla().voz(), llamada);
+    assert_eq!(mesa.ajuste().1, voz::PERFIL);
+}
+
+#[test]
+fn deshacer_se_olvida_cuando_toca() {
+    let otro = Identidad::nueva().unwrap().huella();
+    type Olvido<'a> = (&'static str, &'a dyn Fn(&mut Mesa));
+    let olvidos: [Olvido; 5] = [
+        ("mover otro control", &|m| m.tocar(120.0, 421.0)),
+        ("moverlo en el celular", &|m| {
+            m.ventana.fuente.mezcla().ajustar(AjustesVoz { volumen: 12, ..Default::default() }, voz::VOLUMEN);
+        }),
+        ("cambiar de celular", &|m| {
+            let mut v = m.vista.borrow_mut();
+            v.conocidos.push(otro);
+            v.huella = Some(otro);
+        }),
+        ("desconectarse", &|m| m.vista.borrow_mut().conexion = Conexion::Fuera),
+        ("cerrar los ajustes", &|m| m.tocar(TUERCA.0, TUERCA.1)),
+    ];
+    for (como, olvidar) in olvidos {
+        let mut mesa = mesa_de_voz();
+        mesa.tocar_texto("Llamada");
+        // Ir a otra página de los ajustes y volver no lo olvida.
+        mesa.tocar_texto_de_la_barra("Volver");
+        mesa.tocar_texto("Cómo suena tu voz");
+        assert!(mesa.se_lee(CAMBIO), "{como}");
+        olvidar(&mut mesa);
+        mesa.cuadro(Vec::new());
+        assert!(mesa.ventana.deshacer.is_none(), "{como}");
+    }
+}
+
+#[test]
+fn sin_cambiar_nada_no_se_ofrece_deshacer() {
+    let mut mesa = mesa_de_voz();
+    mesa.tocar_texto("Llamada");
+    mesa.tocar_texto_de_la_barra("Volver");
+    mesa.tocar_texto_de_la_barra("Volver");
+    mesa.tocar(TUERCA.0, TUERCA.1);
+    mesa.tocar_texto("Cómo suena tu voz");
+    mesa.mandado();
+    // «Mi ajuste» se queda con lo que hay.
+    mesa.tocar_texto("Mi ajuste");
+    assert_eq!(mesa.ajuste().1, voz::PERFIL);
+    assert!(!mesa.se_lee(CAMBIO));
+}
+
+#[test]
+fn escucharme_dice_lo_que_queda_y_se_para() {
+    let (mut mesa, _) = Mesa::nueva();
+    mesa.mirar(&[Pagina::Ajustes(Hoja::Portada)]);
+    mesa.tocar_texto("Escucharme");
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::Modo(Modo::Prueba)]));
+    mesa.ventana.fuente.mezcla().fijar_modo(Modo::Prueba);
+    assert!(mesa.se_lee("Te oyes en esta PC."));
+    mesa.tocar_texto("Parar · 8 s");
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::Modo(Modo::Vivo)]));
+}
+
+#[test]
+fn sin_tratar_se_apaga_por_bluetooth() {
+    for (clase, puede) in [(Clase::Bluetooth, false), (Clase::Celular, true)] {
+        let (mut mesa, _) = Mesa::con(|v| v.usado = Some((clase, false, String::new())));
+        mesa.mirar(&[Pagina::Ajustes(Hoja::Ruido)]);
+        mesa.tocar_texto("Sin tratar");
+        assert_eq!(mesa.mandado().len(), usize::from(puede));
+    }
+}
+
+#[test]
+fn el_idioma_y_la_luz_cambian_al_tocarlos() {
+    let (mut mesa, _) = Mesa::nueva();
+    mesa.tocar(TUERCA.0, TUERCA.1);
+    mesa.tocar_texto("Idioma y ventana");
+    mesa.tocar(734.0, 290.0);
+    assert!(!mesa.ventana.ajustes.luz);
+    mesa.tocar_texto("English");
+    assert!(mesa.se_lee("Settings › Language and window"));
+    let _ = std::fs::remove_dir_all(&mesa.ventana.carpeta);
 }
 
 #[test]
 fn los_ajustes_piden_justo_lo_que_se_toca() {
     let (mut mesa, _) = Mesa::nueva();
-    mesa.tocar(668.0, 24.0);
-    assert_eq!(mesa.ventana.sitio, Sitio::Ajustes);
-    mesa.mandado();
+    mesa.tocar(TUERCA.0, TUERCA.1);
+    mesa.tocar_texto("Cómo suena tu voz");
+    assert!(mesa.mandado().is_empty(), "mirar no cambia nada");
 
-    mesa.tocar(729.0, 249.0);
+    // El interruptor de «Igualar la voz».
+    mesa.tocar(734.0, 400.0);
     let (voz, campos) = mesa.ajuste();
-    assert!(voz.nivelar && campos == enlace::voz::NIVELAR);
+    assert!(voz.nivelar && campos == voz::NIVELAR);
+    mesa.tocar_texto("Llamada");
+    let (voz, campos) = mesa.ajuste();
+    assert!(voz.perfil == Perfil::Llamada && campos == voz::PERFIL);
 
-    // «Filtros», con la captura «Limpia».
-    mesa.tocar(557.0, 72.0);
-    mesa.tocar(706.0, 142.0);
+    // Con la captura «Limpia» los pitidos los apaga el celular: aquí no se toca.
+    mesa.tocar_texto_de_la_barra("Volver");
+    mesa.tocar_texto("Ruido y pitidos");
+    mesa.tocar(330.0, 299.0);
     let (voz, campos) = mesa.ajuste();
-    assert!(voz.graves == Graves::Hz150 && campos == enlace::voz::GRAVES);
-    mesa.tocar(643.0, 214.0);
-    let (voz, campos) = mesa.ajuste();
-    assert!(voz.agudos == Agudos::K12 && campos == enlace::voz::AGUDOS);
-    mesa.tocar(720.0, 280.0);
-    let (voz, campos) = mesa.ajuste();
-    assert!(voz.ruido > 80 && campos == enlace::voz::RUIDO);
-    // El anti-acople es del celular: aquí no se toca.
-    mesa.tocar(674.0, 346.0);
+    assert!(voz.ruido > 80 && campos == voz::RUIDO);
+    mesa.tocar_texto("Firme");
     assert!(mesa.mandado().is_empty());
 
-    // Con la captura cruda «No» queda apagado y el anti-acople se puede elegir.
-    mesa.tocar(502.0, 72.0);
-    mesa.tocar(695.0, 202.0);
+    // Sin tratar, se puede elegir; y el ruido no baja del mínimo.
+    mesa.tocar_texto("Sin tratar");
     let (voz, campos) = mesa.ajuste();
-    assert!(voz.captura == Captura::SinTratar && campos == enlace::voz::CAPTURA);
-    mesa.tocar(557.0, 72.0);
-    mesa.tocar(518.0, 142.0);
-    mesa.tocar(518.0, 214.0);
-    // Ni la barra de ruido baja del mínimo: tocar ahí pide 20, no menos.
-    mesa.tocar(488.0, 280.0);
+    assert!(voz.captura == Captura::SinTratar && campos == voz::CAPTURA);
+    mesa.tocar(30.0, 299.0);
     let (voz, campos) = mesa.ajuste();
-    assert!(voz.ruido == enlace::voz::RUIDO_MINIMO && campos == enlace::voz::RUIDO);
-    mesa.tocar(488.0, 280.0);
+    assert!(voz.ruido == voz::RUIDO_MINIMO && campos == voz::RUIDO);
+    mesa.tocar(30.0, 299.0);
     assert!(mesa.mandado().is_empty());
-    mesa.tocar(674.0, 346.0);
+    mesa.tocar_texto("Firme");
     let (voz, campos) = mesa.ajuste();
-    assert!(voz.acople == Acople::Firme && campos == enlace::voz::ACOPLE);
+    assert!(voz.acople == Acople::Firme && campos == voz::ACOPLE);
 
-    mesa.tocar(130.0, 414.0);
+    // «Ajuste fino»: así «No» queda apagado en las dos filas.
+    mesa.tocar_texto("Ajuste fino");
+    mesa.tocar(464.0, 289.0);
+    mesa.tocar(464.0, 370.0);
+    assert!(mesa.mandado().is_empty());
+    mesa.tocar(704.0, 289.0);
     let (voz, campos) = mesa.ajuste();
-    assert!(voz.perfil == Perfil::Llamada && campos == enlace::voz::PERFIL);
+    assert!(voz.graves == Graves::Hz150 && campos == voz::GRAVES);
+    // Cuanto más se quita, más bajo es el corte. Sin tratar, ya estaba en «Poco».
+    for (x, agudos) in [(624.0, Agudos::K12), (704.0, Agudos::K8), (544.0, Agudos::K16)] {
+        mesa.tocar(x, 370.0);
+        let (voz, campos) = mesa.ajuste();
+        assert!(voz.agudos == agudos && campos == voz::AGUDOS);
+    }
 
-    mesa.tocar(612.0, 72.0);
-    mesa.tocar(620.0, 293.0);
+    mesa.mirar(&[Pagina::Ajustes(Hoja::Efectos)]);
+    mesa.tocar_texto("Eco");
     let (voz, campos) = mesa.ajuste();
-    assert!(voz.efecto == Efecto::Eco && campos == enlace::voz::EFECTO);
-
-    mesa.tocar(239.0, 457.0);
-    assert!(matches!(mesa.mandado().as_slice(), [Orden::Modo(Modo::Prueba)]));
+    assert!(voz.efecto == Efecto::Eco && campos == voz::EFECTO);
+    mesa.mirar(&[Pagina::Ajustes(Hoja::Conexion)]);
+    mesa.tocar_texto("Estable");
+    let (voz, campos) = mesa.ajuste();
+    assert!(voz.respuesta == Respuesta::Estable&& campos == voz::RESPUESTA);
+    mesa.tocar_texto("Alta");
+    let (voz, campos) = mesa.ajuste();
+    assert!(voz.calidad == Calidad::Alta && campos == voz::CALIDAD);
 }
 
 #[test]

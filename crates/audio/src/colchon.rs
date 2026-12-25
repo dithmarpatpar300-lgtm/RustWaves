@@ -14,7 +14,8 @@ const MAXIMO: usize = 12;
 const MARGEN: usize = 4;
 /// Tramas seguidas que se disimulan con el colchón vacío antes de reiniciar.
 const DISIMULO: u8 = 5;
-/// Un salto de secuencia mayor que esto (5 s) no es de la red.
+/// Un salto de secuencia mayor que esto (5 s) no es de la red, salvo que venga
+/// tras un corte y el colchón ya esté vacío.
 const SALTO: u32 = 500;
 /// Tras tantos paquetes seguidos fuera de lugar (0,5 s), se empieza de nuevo:
 /// el emisor reinició su cuenta.
@@ -33,6 +34,11 @@ const OLVIDO: u32 = 1_000;
 const MARGEN_ADAPTABLE: usize = 20;
 /// Más atraso que este no es la red que titubea sino un corte: no se aprende.
 const CORTE_MS: f64 = 1000.0;
+/// El de la música que llega a la PC, que aguanta más retraso: espera 250 ms,
+/// aprende hasta 600 y un atraso así de largo ya es un corte.
+const SUELO_LARGO: usize = 25;
+const MAXIMO_LARGO: usize = 60;
+const CORTE_LARGO_MS: f64 = 600.0;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Paso {
@@ -71,6 +77,11 @@ pub struct Colchon {
     pico: usize,
     /// Llegadas desde el último atraso del tamaño de `pico`.
     calma: u32,
+    /// Hasta dónde pueden crecer el objetivo y `pico`, y desde qué atraso es
+    /// un corte.
+    maximo: usize,
+    pico_maximo: usize,
+    corte_ms: f64,
 }
 
 impl Colchon {
@@ -89,13 +100,28 @@ impl Colchon {
             adaptable: false,
             pico: 0,
             calma: 0,
+            maximo: MAXIMO,
+            pico_maximo: PICO_MAXIMO,
+            corte_ms: CORTE_MS,
+        }
+    }
+
+    pub fn largo() -> Colchon {
+        Colchon {
+            objetivo: SUELO_LARGO,
+            suelo: SUELO_LARGO,
+            adaptable: true,
+            maximo: MAXIMO_LARGO,
+            pico_maximo: MAXIMO_LARGO,
+            corte_ms: CORTE_LARGO_MS,
+            ..Colchon::nuevo()
         }
     }
 
     /// Cuántas tramas guardar como mínimo: menos es menos retraso, más aguanta
     /// mejor una red floja.
     pub fn fijar_suelo(&mut self, tramas: usize) {
-        let tramas = tramas.clamp(MINIMO, MAXIMO);
+        let tramas = tramas.clamp(MINIMO, self.maximo);
         if tramas != self.suelo {
             self.suelo = tramas;
             // Al bajar, la siguiente medida lo acomoda.
@@ -120,11 +146,15 @@ impl Colchon {
     }
 
     pub fn meter(&mut self, t: Trama, llegada: Duration) {
-        let lejos = self.ultimo.is_some_and(|u| t.seq.wrapping_sub(u as u32).cast_signed().unsigned_abs() > SALTO);
+        let salto = self.ultimo.map_or(0, |u| t.seq.wrapping_sub(u as u32).cast_signed());
+        let lejos = salto.unsigned_abs() > SALTO;
         let tardia = !lejos && self.ultimo.is_some() && self.extension(t.seq) < self.siguiente;
         if lejos || tardia {
             self.fuera += 1;
-            if self.fuera < DESFASE {
+            // Vacío y callado, un salto hacia adelante es lo que sigue a un
+            // corte largo: esperar solo perdería su principio.
+            let tras_corte = lejos && salto > 0 && self.tramas.is_empty() && !self.sonando;
+            if !tras_corte && self.fuera < DESFASE {
                 return;
             }
             // La red sigue igual de irregular: se conserva el objetivo.
@@ -134,6 +164,9 @@ impl Colchon {
                 suelo: self.suelo,
                 adaptable: self.adaptable,
                 pico: self.pico,
+                maximo: self.maximo,
+                pico_maximo: self.pico_maximo,
+                corte_ms: self.corte_ms,
                 ..Colchon::nuevo()
             };
         }
@@ -176,7 +209,7 @@ impl Colchon {
             self.siguiente = primera;
         }
         // Un salto mayor que todo el colchón no se rellena con pérdidas.
-        if primera - self.siguiente > (MAXIMO + MARGEN) as u64 {
+        if primera - self.siguiente > (self.maximo + MARGEN) as u64 {
             self.siguiente = primera;
         }
         let actual = self.siguiente;
@@ -227,7 +260,7 @@ impl Colchon {
             *d = v - mejor;
         }
         let (_, &mut p95, _) = desvios[..n].select_nth_unstable_by((n - 1) * 95 / 100, f64::total_cmp);
-        let red = ((p95 / TRAMA_MS).ceil() as usize + 1).clamp(self.suelo, MAXIMO);
+        let red = ((p95 / TRAMA_MS).ceil() as usize + 1).clamp(self.suelo, self.maximo);
         if self.adaptable {
             self.recordar(self.viajes[n - 1] - mejor);
         }
@@ -236,10 +269,10 @@ impl Colchon {
 
     /// Guarda el peor atraso reciente y lo va olvidando.
     fn recordar(&mut self, atraso_ms: f64) {
-        if atraso_ms >= CORTE_MS {
+        if atraso_ms >= self.corte_ms {
             return;
         }
-        let pide = ((atraso_ms / TRAMA_MS).ceil() as usize + 1).min(PICO_MAXIMO);
+        let pide = ((atraso_ms / TRAMA_MS).ceil() as usize + 1).min(self.pico_maximo);
         if pide >= self.pico {
             self.pico = pide;
             self.calma = 0;

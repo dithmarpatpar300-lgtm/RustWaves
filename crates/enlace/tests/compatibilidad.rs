@@ -2,7 +2,7 @@
 //! programa nuevo tiene que seguir leyendo y escribiendo exactamente esto. Si
 //! una de estas pruebas falla, lo que está mal es el cambio, no la prueba.
 
-use enlace::estado::{App, Clase, Escucha, Mensaje, Mic, Modo, Pedido};
+use enlace::estado::{App, CAP_VOLUMEN, Clase, Escucha, Mensaje, Mic, Modo, Pedido};
 use enlace::voz::Voz;
 
 /// La voz de fábrica, igual desde la 0.1.0.
@@ -45,4 +45,14 @@ fn los_avisos_de_la_0_4_0() {
     let lista = vec![App { id: 9, elegida: true, nombre: "Opera".into() }];
     comprobar(&apps, Mensaje::Apps { visto: 8, por_app: true, apps: lista });
     comprobar(&[2, 8, 0, 10, 1, 2, 0, 9, 1, 0], Mensaje::Elegir { n: 10, por_app: true, ids: vec![9, 256] });
+}
+
+/// Celular → PC: el «Recibe» de antes de las teclas de volumen, y el de ahora,
+/// que empieza igual.
+#[test]
+fn el_recibe_sin_volumen_y_con_el() {
+    comprobar(&[2, 10, 1, 0, 7], Mensaje::Recibe { sonando: true, parar: 7, volumen: None });
+    comprobar(&[2, 10, 1, 0, 7, 85, 0, 9], Mensaje::Recibe { sonando: true, parar: 7, volumen: Some((85, 9)) });
+    comprobar(&[2, 12, 0, 9, 85], Mensaje::Volumen { n: 9, valor: 85 });
+    assert_eq!(CAP_VOLUMEN, 8);
 }

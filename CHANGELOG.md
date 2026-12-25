@@ -1,0 +1,256 @@
+<h1 align="center">Changelog</h1>
+
+<p align="center"><b>English</b> · <a href="CHANGELOG.es.md">Español</a></p>
+
+What changed in each version of [RustWaves](README.md), what was measured and what is still untested. Newest first.
+
+The first five versions came out on the same day, 2026-12-24, and 0.5.0 one day later. None of them had weeks of use before the next one. Times are UTC−5.
+
+## 0.5.0 · 2026-12-25
+
+The phone also plays on the PC, as if the PC were its speaker. The first try on a real phone did not go well; after the fixes, the second one did, but it was **short: two sends, of 42 and 4 seconds, on one phone**.
+
+**New**
+
+- **Hear on the PC what is playing on the phone,** in stereo: everything, or only the apps you pick. You turn it on with **Send** on the phone. On the PC you choose the volume and the output, and you can tap **Stop**.
+- The PC cannot turn sending on or choose what is sent. The sound never goes out through the microphone's cable.
+- While you send, the phone goes silent and its volume keys turn the PC up and down. To hear it on both, untick **Mute this phone**. When you stop, it gets its volume back.
+- Android asks for permission every time, with the same dialog it uses for recording the screen. RustWaves only copies the sound, not the screen. The microphone permission is needed too, because Android requires it; sending does not turn the microphone on.
+- No sound is saved. The phone remembers which apps you picked and tells your PC their names so it can show them.
+- **Settings and help, redesigned** on the PC and the phone, with a new **About RustWaves** page. On the phone, the panels follow your finger when you drag their handle.
+
+**Fixed**
+
+- After a short Wi-Fi dropout, your voice and the PC's sound stayed silent even though the network was fine again. This happens in 0.4.1. On a simulated network they now come back almost at once.
+- After more than 5 seconds with nothing arriving, the first half second of sound was lost.
+- On the phone, turning off **Hear PC** could freeze the screen for 1 second. It no longer waits for the sound to finish, and it did not freeze in the second try on a real phone.
+
+**Measured**
+
+On a simulated network inside a single PC, not on real Wi-Fi.
+
+| Situation | 0.4.1 | 0.5.0 | |
+| :--- | :--- | :--- | :--- |
+| Dropout of 0.5 to 6 s: the voice is back in | 0.6 to 2.4 s | 8 to 37 ms | Better * |
+| Same, the PC's sound | up to 2 s; with 4 and 6 s dropouts it did not come back during the test | 3 to 49 ms | Better * |
+| Network very slow to answer (400 ms round trip): voice delay | 210 ms | 308 ms | **Worse** * |
+| Network extremely slow to answer (500 ms), with the music at its peak | everything arrives | 83 % of the voice and 80 % of the music arrive | **Worse** |
+| Wi-Fi almost down (25 KB/s): voice that arrives | 90 to 92 % | 100 % in one test and 77 % in another | Depends on the network |
+
+\* Measured before the last network adjustment and not repeated since.
+
+- **Phone to PC:** 260 to 270 ms of delay over one simulated hour, with no silences; 320 to 390 ms with 1 to 5 % loss and stalls of up to 300 ms. That is only the network and the PC's wait, not the total delay.
+- **Copying the sound with the phone locked and silent:** 6 min 40 s without gaps, once, on a real phone but with a test app.
+
+**Not yet**
+
+- **First try on a real phone, with an earlier build:** the phone started playing again when its volume was turned up, and there were dropouts. One of them lost about 0.8 seconds: Samsung froze the app when switching to the recent apps, and RustWaves cannot prevent that.
+- **Second try, with this version:** the volume-up key went to the PC and the phone went back to silent at each step; its volume came back when stopping. Dropouts were not measured.
+- **Untested while sending, on a real phone:** the volume-down key, the screen off, switching to the recent apps, **Stop** on the PC, Bluetooth headsets and a Wi-Fi dropout. Also one hour in a row, Android 10 to 16, other models, and sound output on Linux.
+- Some apps don't let their sound be copied. Calls, notifications and alarms are not sent.
+- **Send** and **Hear PC** don't run at the same time. The microphone can stay on.
+- A call stops the sending, and so do about 30 seconds without signal. It does not come back on its own: you have to tap **Send** and accept the permission again.
+- The PC waits at least 250 ms so the sound does not break up. Fine for music and podcasts; with a video, the sound will be late.
+- If the only app you picked can't be copied and the phone is silent, you hear nothing anywhere. There is a new warning for that case, tested only on the emulator.
+- If Android force-closes the app while you send, the phone stays silent until you open it again. If you had also unplugged your headphones by then, you may have to touch the volume.
+- With all the sound selected, a video that an app shows muted could be heard on the PC. This has not been checked.
+
+**Updating**
+
+- To send the phone's sound, update **both the PC and the phone**. With 0.4.1 on one side, your voice and the PC's sound keep working (tested on a PC, not with devices, and before the Wi-Fi dropout fixes).
+- Even if you don't use **Send**, it is best to update both. Coming back sooner after a dropout depends on the device that sends: the phone for your voice, the PC for its sound. If the one that receives is still on 0.4.1 and the Wi-Fi holds more than about 4 seconds and releases them all at once, new sound could take up to about 1 second, longer than today. This comes from reading the code; it was not measured with mixed versions.
+
+## 0.4.1 · 2026-12-24, 22:35
+
+RustWaves tells you when there is a new version and updates from the app. The sound and the connection did not change.
+
+**New**
+
+- It looks for a new version once a day and tells you. You can turn that off. Nothing is downloaded or installed until you tap.
+- **Update** works on Windows (installed with `setup-rustwaves.exe`, or portable) and on Android. Copies installed with the `.msi`, and Linux, open the download page.
+- Every download is checked against our own signature.
+- On Windows, if the new version does not open, the previous one comes back. On Android there is no way back.
+- The download bar draws three waves that move with the speed.
+- From this version on, RustWaves reads one small file from GitHub on its own once a day. GitHub sees your IP address; nothing of yours is sent.
+
+**Better**
+
+- The PC and the phone share their version and say which one needs updating.
+
+**Fixed**
+
+- With the `.msi`, if installing a new version failed, you could be left with none. It was found by reading the code, not from a real case, and it has not been tried with an install that fails. It was not in the release notes.
+
+**Not yet**
+
+- Updating was rehearsed with test versions on a PC, on the emulator and on a real phone, always with Android 17. A real update from GitHub has not happened yet: the next version will be the first.
+- Play Protect blocked the update on the emulator and on the real phone. It only installed with **More details → Install anyway**.
+- Not rehearsed: the portable version on a FAT32 or exFAT drive, and updating from a Windows account without administrator rights.
+- After updating on Windows, the downloaded file is left behind: about 4.6 MB for the installed copy. The portable version leaves its own too, according to the code.
+- If you open the portable version through a folder link, two copies may be left open after updating.
+- The Windows programs are still not signed.
+- After a short Wi-Fi dropout, the sound takes a while to come back, as in 0.4.0. This was found after publishing it.
+
+**Updating**
+
+- Coming from 0.4.0 or earlier, update **both the PC and the phone** by hand, just this once.
+- 0.4.1 and 0.4.0 work together in both directions: tested with a real phone and an early build of 0.4.1. With 0.1.0 to 0.3.0 there are only automatic tests and a reading of the code.
+
+## 0.4.0 · 2026-12-24, 18:49
+
+The phone is also the PC's speaker, and there is an experimental version for Linux.
+
+**New**
+
+- **Speaker:** listen on the phone to what is playing on your Windows PC, in stereo. It starts off on every connection.
+- **By app:** you pick which programs go to the phone and the rest stays on the PC. When you turn it off, each one gets its volume back; if you closed it earlier, it gets it back once it is open again together with RustWaves.
+- **Phone only:** the PC goes quiet while the phone plays it. Its sound comes back when you turn it off, lose the phone or close RustWaves; after a crash, when you open RustWaves again.
+- A warning if Windows is playing through **CABLE Input**: in that case your calls would hear everything on the PC.
+- A setup guide inside the app, on the PC and on the phone, with VB-CABLE detection.
+- **Linux x64, experimental:** the phone as the microphone, with no extra driver.
+
+**Better**
+
+- The waves are drawn from the bass, mids and treble of what is really sounding, the same way on the PC and on the phone.
+- New phone screen: listening on one side and talking on the other.
+- When the network is jammed, the oldest sound is dropped instead of being sent late. This applies to your voice too. It was not measured against 0.3.0.
+
+**Fixed**
+
+- **Copy** on the PC did not reach the Windows clipboard: pasting gave you nothing new. The fault had been there since 0.1.0.
+- If the PC changed networks with the phone connected and you tapped **Forget**, the phone could keep sending voice until it left. It was found by reading the code, not from a real case. It was not in the release notes.
+
+**Measured**
+
+- **Speaker, 10.5 minutes:** 1 skip of 210 ms, when a notification arrived, and about 0.15 s without sound in total. One real phone, home Wi-Fi, screen off almost all the time, a single run and with a build older than the published one.
+- There is no measurement of what the speaker or the new waves use.
+
+**Not yet**
+
+- Linux was tried only inside Windows (WSL), with a real phone. The voice arrived, but in the automatic test the sound comes out with gaps. Nobody has tried it on a real Linux PC. On Linux there is no speaker, and the key is not stored encrypted: the file permission protects it.
+- Untested on the speaker: the pause with a real call, wired, USB-C or Bluetooth headphones, and Wi-Fi that goes away and comes back.
+- Untested: the first steps from scratch with the new guide.
+- With **By app**, if you pick a program that opens others (a game store, for example) and a game opened from it is playing, the store may arrive with no sound; if you pick both, the game may arrive doubled. This comes from reading the code.
+- After a short Wi-Fi dropout, your voice and the PC's sound take a while to come back even though the network is fine again. This was found after publishing it; earlier versions were not checked.
+- Tested only on Windows 11 and one phone model.
+
+**Updating**
+
+- To use the speaker, update **both the PC and the phone**. With an earlier version on one side, your voice keeps working; that comes from reading the code, not from a test with devices.
+
+## 0.3.0 · 2026-12-24, 11:14
+
+A portable version, and everything in one download. The sound did not change.
+
+**New**
+
+- **Portable:** extract it and it runs without installing, also from a USB stick. Its data stays in the `datos` folder, next to the program. It was tried on a single PC, also from a USB stick.
+- A `.zip` with the installer and the VB-CABLE package together.
+
+**Better**
+
+- **Start with Windows** only refers to the copy you are using: the installed one and the portable one don't overwrite each other.
+- If another RustWaves is already open, it says so.
+
+**Not yet**
+
+- VB-CABLE has to be installed once on each PC, as administrator, also with the portable version.
+- The portable version has to be paired again on each PC and for each Windows user.
+- Anyone who can write to the portable folder can change the program and authorize another phone: don't lend that drive.
+- Untested at the time: wired headsets, uninstalling, the `.msi`, VB-CABLE on a clean PC, the portable version on a second PC, **Start with Windows** with both copies, and the 0.3.0 app on a phone.
+- No new measurements were made.
+
+**Updating**
+
+- Updating **the PC** is enough. On the phone it is optional: the app is the same as in 0.2.0, except for the version number.
+
+## 0.2.0 · 2026-12-24, 10:39
+
+You choose which of the phone's microphones listens, and part of the voice lost on the network is recovered.
+
+**New**
+
+- Choose the phone's microphone, a wired one or, from Android 12, the one in your Bluetooth headset. RustWaves never switches to Bluetooth on its own.
+- The PC and the phone show which microphone is really listening. In 0.1.0, with a Bluetooth headset on, it could be listening through the phone's without saying so.
+- If the chosen microphone drops out while you talk, it carries on with the phone's and tells you. From then on, whatever is around the phone is transmitted.
+
+**Better**
+
+- A lost piece of voice is recovered from the next one, at **Normal** and **High** quality. Not at **Saver**.
+
+**Measured**
+
+- **Recovered voice:** in an automatic test with a generated signal, the error in the lost piece drops to half or less. How many dropouts it avoids on a real Wi-Fi was not measured.
+- How much detail the voice loses by carrying that copy, and whether the phone uses more, was not measured either.
+
+**Not yet**
+
+- Over Bluetooth the voice has call quality, the headset's noise cancelling may switch off, and **Raw** capture does not work: **Natural** is used instead. Seen with a single headset model.
+- Untested at the time: wired headsets, uninstalling, the `.msi`, and VB-CABLE on a clean PC. Tested only on Windows 11 and one phone model.
+
+**Updating**
+
+- Update **both the PC and the phone**. It installs over the previous version and keeps your pairing.
+- If you update only one, your voice should keep working, but you won't see which microphone is listening and lost voice may not be recovered. This comes from reading the code and from automatic tests, not from a test with devices.
+
+## 0.1.0 · 2026-12-24, 01:02
+
+First public version: the phone as the PC's microphone.
+
+**New**
+
+- Discord, WhatsApp, Meet, Zoom or another program receives your voice when you pick **CABLE Output**. It needs VB-CABLE, a driver by another author.
+- You pair by scanning a QR code once; the first scan needs internet. The PC remembers several phones and plays one at a time.
+- Everything travels encrypted over the local network and only paired devices get in. The microphone only turns on with a tap on the phone. No audio is saved.
+- The connection comes back on its own after a dropout. If it lasts more than about 30 seconds, you have to tap the microphone again.
+- It keeps sending with the screen off, with a persistent notification to mute.
+- If a call comes in, the microphone is muted and locked. It does not come back on its own when you hang up.
+- Volume, three kinds of capture, voice levelling, filters, effects and three profiles, shared between the PC and the phone.
+- Protection against howling. It cuts it sooner and it lasts less; it does not guarantee there will be none with the speakers very loud.
+- Choice of quality and response. English and Spanish.
+- A Windows installer that can also download VB-CABLE, an `.msi` with the program only, and the Android app.
+
+**Measured**
+
+On December 22 and 23, almost everything only once, with builds slightly older than the published one. Unless stated otherwise: one phone with Android 17 on Wi-Fi and the PC on a cable, on the same router.
+
+| Situation | Result |
+| :--- | :--- |
+| Normal use, about 55 s | 2 pieces lost and 4 dropouts; each piece lasts 10 ms and about 100 arrive per second |
+| Screen off for 2 min, with the phone connected by USB | Nothing lost; about 70 brief dropouts (around 0.6 % of the time) and 20 to 30 ms more delay |
+| Phone's Wi-Fi off for 10 s | Comes back on its own; about 12 s of silence |
+| PC at 100 % load, without phone or Wi-Fi | 1 or 2 gaps in 30 s and 3 in 60 s; the goal was none |
+| PC speaker | Adds about 32 ms. This is not the total delay |
+| PC window | Weighs about 8 MB; about 80 MB of memory; 11 to 13 % of one core while drawing the voice and about 1 % when idle. How it was measured was not written down. Another reading on the 23rd, with no phone connected: 71 MB and 0.3 % |
+
+**Not yet**
+
+- Not measured: the total voice delay, one hour of continuous use, and the phone's battery and temperature.
+- Closing the PC window stops the microphone.
+- If the PC's address on the network changes, you have to pair again.
+- Someone inside your network could get in the way of pairing, and the encryption is not quantum-resistant.
+- The Windows programs are not signed: Windows may say "Windows protected your PC".
+- Untested at the time: uninstalling, the `.msi`, and VB-CABLE on a clean PC. Tested only on Windows 11 and one phone model.
+- The **Copy** button on the PC did not work. We did not say so at the time; it was fixed in 0.4.0.
+
+## Download sizes
+
+In MB (one million bytes), from the files published on GitHub. This is what you download, not what it takes up once installed.
+
+| Version | Installer | Portable | All in one | `.msi` | Android | `.deb` | `.tar.gz` |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.4.1 | 4.60 | 6.10 | 5.76 | 3.78 | 8.20 | 3.96 | 4.78 |
+| 0.4.0 | 4.52 | 6.02 | 5.68 | 3.72 | 8.11 | 3.92 | 4.73 |
+| 0.3.0 | 4.26 | 5.72 | 5.42 | 3.50 | 7.92 | – | – |
+| 0.2.0 | 4.26 | – | – | 3.50 | 7.92 | – | – |
+| 0.1.0 | 4.25 | – | – | 3.49 | 7.89 | – | – |
+
+## How we measure, and what we can't promise
+
+- **These are few tests.** Almost everything was measured once, on one Windows 11 PC and with one phone model. On your devices and your Wi-Fi it may be different.
+- **A simulated network is not your Wi-Fi.** It is good for comparing two versions under the same conditions, not for promising a figure.
+- **There is no measured performance improvement between the published versions.** The usage figures are from 0.1.0, with the microphone only, and were not repeated.
+- **"Untested" does not mean it fails.** It means we don't know.
+- **Security was reviewed by the project itself,** mostly by reading the code. There is no external audit, and several of the fixes that came out of those reviews were not reviewed again.
+- **If you build it yourself:** the published code of 0.2.0 and 0.3.0 did not build the Android app on a clean machine, and that of 0.4.0 did not build the Linux package. The downloads were not affected.
+- If something does not match what you see, tell us in [Issues](https://github.com/dithmarpatpar300-lgtm/RustWaves/issues).

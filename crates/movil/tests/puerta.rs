@@ -14,6 +14,14 @@ fn un_identificador_inventado_o_cerrado_no_tumba_nada() {
     // Sin que la PC diga nada de sí, ni sí ni no.
     assert_eq!((puerta::sabe_parlante(id), puerta::sabe_parlante(99)), (-1, -1));
     assert_eq!((puerta::version_pc(id), puerta::version_pc(99)), (String::new(), String::new()));
+    assert_eq!((puerta::sabe_recibir(id), puerta::sabe_recibir(99)), (-1, -1));
+    assert_eq!((puerta::recibe(id), puerta::recibe(99)), (0, 0));
+    puerta::avisar_envio(id, true, "Spotify", None);
+    puerta::avisar_envio(99, true, "", Some(""));
+    assert!(puerta::enviar_musica(id, &[0; 960]));
+    // Ni un número inventado ni una trama que no mide 10 ms.
+    assert!(!puerta::enviar_musica(99, &[0; 960]));
+    assert!(!puerta::enviar_musica(id, &[0; 480]));
     puerta::cerrar(id);
     assert_eq!(puerta::estado(id), puerta::SIN_CLIENTE);
     assert!(!puerta::enviar(id, &[0; 480]));

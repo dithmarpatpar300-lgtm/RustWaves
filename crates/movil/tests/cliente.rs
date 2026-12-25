@@ -7,11 +7,13 @@ use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use audio::MAX_CARGA;
-use audio::codec::CodificadorMusica;
+use audio::codec::{CodificadorMusica, DecodificadorMusica};
 use audio::trama::{CABECERA, Trama};
+use audio::{MAX_CARGA, MUESTRAS_MUSICA};
 use enlace::confianza::Confianza;
-use enlace::estado::{App, CAP_PARLANTE, CAP_POR_APP, Clase, Equipo, Escucha, Mensaje, Mic, Modo};
+use enlace::estado::{
+    App, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo, Escucha, Mensaje, Mic, Modo,
+};
 use novedad::Version;
 use enlace::identidad::Identidad;
 use enlace::sesion::{Servidor, Sesion};
@@ -129,7 +131,8 @@ fn escuchar(
                 *oido = Some((clase, respaldo, nombre));
             }
         }
-        Aviso::Voz(_) | Aviso::Parlante(..) | Aviso::SinCaptura(_) | Aviso::SinNoticias | Aviso::NoSeGuardo(_) => {}
+        Aviso::Voz(_) | Aviso::Parlante(..) | Aviso::Envio { .. } | Aviso::SinCaptura(_) => {}
+        Aviso::SinNoticias | Aviso::NoSeGuardo(_) => {}
         Aviso::Equipo(equipo) => {
             if let Ok(mut oido) = suyo.equipo.lock() {
                 *oido = equipo;
@@ -431,10 +434,11 @@ fn unos_ajustes_que_no_se_entienden_no_borran_los_que_habia() {
 fn el_celular_y_la_pc_se_dicen_que_son() {
     let pc = Pc::abrir("equipo");
     let (cliente, _) = emparejar(&pc);
-    // Esta PC no captura, así que no ofrece el parlante.
-    let suyo = Equipo { version: Version::ESTA, capacidades: 0 };
+    // Esta PC no captura, así que no ofrece el parlante; tocar lo del celular, sí.
+    let suyo = Equipo { version: Version::ESTA, capacidades: CAP_MUSICA_A_PC | CAP_VOLUMEN };
     hasta("el celular sabe qué PC es", || cliente.equipo() == Some(suyo));
-    let del_celular = Equipo { version: Version::ESTA, capacidades: CAP_PARLANTE | CAP_POR_APP };
+    let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC;
+    let del_celular = Equipo { version: Version::ESTA, capacidades };
     hasta("la PC sabe qué celular es", || *pc.oido.equipo.lock().unwrap() == Some(del_celular));
 }
 
@@ -446,6 +450,290 @@ fn tras_un_corte_no_se_recuerda_que_pc_era() {
     hasta("el celular sabe qué PC es", || cliente.equipo().is_some());
     sesion.cerrar();
     hasta("lo olvida al cortarse", || cliente.equipo().is_none());
+}
+
+/// Lo primero que mande el celular que sirva.
+fn del_celular<T>(pc: &Pc, sesion: &Sesion, que: &str, sirve: impl Fn(&[u8]) -> Option<T>) -> T {
+    pc.entorno.block_on(async {
+        let buscar = async {
+            loop {
+                if let Some(visto) = sirve(&sesion.recibir().await.unwrap()) {
+                    break visto;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(3), buscar).await.unwrap_or_else(|_| panic!("no llegó: {que}"))
+    })
+}
+
+fn envio(datos: &[u8]) -> Option<Mensaje> {
+    Mensaje::leer(datos).filter(|m| matches!(m, Mensaje::Envio { .. }))
+}
+
+fn decir_que_recibe(sesion: &Sesion, capacidades: u32) {
+    decir(sesion, Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades }));
+}
+
+const MUSICA: [i16; MUESTRAS_MUSICA] = [3_000; MUESTRAS_MUSICA];
+
+#[test]
+fn sin_que_la_pc_sepa_recibir_no_se_manda_nada() {
+    let (pc, cliente, sesion) = pc_de_mentira("no-recibe");
+    assert_eq!(cliente.sabe_recibir(), -1);
+    cliente.avisar_envio(true, "", None);
+    cliente.enviar_musica(&MUSICA);
+    decir_que_recibe(&sesion, CAP_PARLANTE | CAP_POR_APP);
+    hasta("la PC dice que no sabe", || cliente.sabe_recibir() == 0);
+    for _ in 0..20 {
+        cliente.enviar_musica(&MUSICA);
+        sleep(Duration::from_millis(10));
+    }
+    // Dos latidos y pico: nada de música ni de avisos de envío.
+    pc.entorno.block_on(async {
+        let oir = async {
+            loop {
+                let datos = sesion.recibir().await.unwrap();
+                assert!(Trama::leer_musica(&datos).is_err() && envio(&datos).is_none(), "{datos:?}");
+            }
+        };
+        assert!(tokio::time::timeout(Duration::from_millis(2_300), oir).await.is_err());
+    });
+}
+
+#[test]
+fn la_musica_del_celular_llega_numerada_y_con_sus_huecos() {
+    let (pc, cliente, sesion) = pc_de_mentira("musica-a-pc");
+    decir_que_recibe(&sesion, CAP_MUSICA_A_PC);
+    hasta("la PC sabe recibir", || cliente.sabe_recibir() == 1);
+    for _ in 0..3 {
+        cliente.enviar_musica(&MUSICA);
+        sleep(Duration::from_millis(10));
+    }
+    sleep(Duration::from_millis(300));
+    cliente.enviar_musica(&MUSICA);
+    let tramas: Vec<Trama> = (0..4)
+        .map(|_| del_celular(&pc, &sesion, "la música", |d| Trama::leer_musica(d).ok()))
+        .collect();
+    let seqs: Vec<u32> = tramas.iter().map(|t| t.seq).collect();
+    assert_eq!(seqs[..3], [0, 1, 2], "{seqs:?}");
+    // La pausa salta la cuenta: la PC calla ese rato en vez de atrasarse.
+    assert!(seqs[3] >= 28, "{seqs:?}");
+    let mut decodificador = DecodificadorMusica::nuevo().unwrap();
+    for trama in &tramas {
+        decodificador.decodificar(Some(&trama.carga)).unwrap();
+    }
+}
+
+#[test]
+fn la_pc_solo_puede_pedir_parar() {
+    let (pc, cliente, sesion) = pc_de_mentira("parar");
+    assert_eq!(cliente.recibe(), 0);
+    decir_que_recibe(&sesion, CAP_MUSICA_A_PC);
+    let dice = |sonando, parar| decir(&sesion, Mensaje::Recibe { sonando, parar, volumen: None });
+    // Un «Parar» de antes de empezar.
+    dice(false, 4);
+    hasta("llega lo de la PC", || cliente.recibe() == 2);
+    cliente.avisar_envio(true, "", None);
+    assert_eq!(cliente.recibe(), 0);
+    dice(true, 4);
+    hasta("suena, sin pedir parar", || cliente.recibe() == 1);
+    dice(true, 5);
+    hasta("uno nuevo sí pide parar", || cliente.recibe() == 3);
+    // Seguir enviando, cambiando de fuente, no lo da por atendido.
+    cliente.avisar_envio(true, "Spotify", Some("Netflix"));
+    assert_eq!(cliente.recibe(), 3);
+    let dicho = Mensaje::Envio { enviando: true, parado: 4, fuente: "Spotify".into(), negada: Some("Netflix".into()) };
+    del_celular(&pc, &sesion, "lo que envía", |d| envio(d).filter(|m| *m == dicho));
+    cliente.avisar_envio(false, "Spotify", None);
+    assert_eq!(cliente.recibe(), 1);
+    let parado = Mensaje::Envio { enviando: false, parado: 5, fuente: "Spotify".into(), negada: None };
+    del_celular(&pc, &sesion, "que paró", |d| envio(d).filter(|m| *m == parado));
+    // Uno llegado mientras no enviaba no corta el siguiente envío.
+    dice(false, 6);
+    hasta("llega el otro", || cliente.recibe() == 2);
+    cliente.avisar_envio(true, "", None);
+    assert_eq!(cliente.recibe(), 0);
+}
+
+/// Tras un corte se olvida lo de la PC, pero no lo que el celular está haciendo.
+#[test]
+fn al_volver_la_senal_el_celular_cuenta_que_sigue_enviando() {
+    let (pc, cliente, sesion) = pc_de_mentira("envio-corte");
+    decir_que_recibe(&sesion, CAP_MUSICA_A_PC);
+    decir(&sesion, Mensaje::Recibe { sonando: true, parar: 3, volumen: None });
+    hasta("llega lo de la PC", || cliente.recibe() & 1 == 1);
+    cliente.avisar_envio(true, "Spotify", Some(""));
+    let servidor = pc.servidor.clone().unwrap();
+    sesion.cerrar();
+    hasta("olvida lo de la PC", || cliente.recibe() == 0);
+    let otra = pc.entorno.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), servidor.aceptar()).await.unwrap().unwrap()
+    });
+    decir_que_recibe(&otra, CAP_MUSICA_A_PC);
+    let dicho = Mensaje::Envio { enviando: true, parado: 0, fuente: "Spotify".into(), negada: Some(String::new()) };
+    del_celular(&pc, &otra, "que sigue enviando", |d| envio(d).filter(|m| *m == dicho));
+}
+
+/// El primer cambio de volumen que mande el celular con ese valor.
+fn numero_de(pc: &Pc, sesion: &Sesion, pide: u8) -> u16 {
+    del_celular(pc, sesion, &format!("el volumen {pide}"), |d| match Mensaje::leer(d) {
+        Some(Mensaje::Volumen { n, valor }) if valor == pide => Some(n),
+        _ => None,
+    })
+}
+
+/// Que en algo más de un latido no llegue ningún cambio de volumen.
+fn sin_pedir_volumen(pc: &Pc, sesion: &Sesion) {
+    pc.entorno.block_on(async {
+        let oir = async {
+            loop {
+                let datos = sesion.recibir().await.unwrap();
+                assert!(!matches!(Mensaje::leer(&datos), Some(Mensaje::Volumen { .. })), "{datos:?}");
+            }
+        };
+        assert!(tokio::time::timeout(Duration::from_millis(1_300), oir).await.is_err());
+    });
+}
+
+/// La PC dice su volumen; `parar` cambia en cada uno para saber que llegó.
+fn decir_volumen(cliente: &Cliente, sesion: &Sesion, parar: u16, volumen: Option<(u8, u16)>) {
+    // Atender el anterior deja a la vista el nuevo.
+    cliente.avisar_envio(false, "", None);
+    cliente.avisar_envio(true, "", None);
+    assert_eq!(cliente.recibe() & 2, 0);
+    decir(sesion, Mensaje::Recibe { sonando: true, parar, volumen });
+    hasta("llega lo de la PC", || cliente.recibe() & 2 != 0);
+}
+
+#[test]
+fn las_teclas_suman_sobre_lo_pedido_y_se_repiten_hasta_que_la_pc_confirma() {
+    let (pc, cliente, sesion) = pc_de_mentira("volumen");
+    assert_eq!(cliente.sabe_volumen(), -1);
+    decir_que_recibe(&sesion, CAP_MUSICA_A_PC | CAP_VOLUMEN);
+    hasta("la PC sabe", || cliente.sabe_volumen() == 1);
+    // Aún no se sabe a cuánto está: no hay de dónde sumar.
+    cliente.avisar_envio(true, "", None);
+    cliente.mover_volumen(1);
+    sin_pedir_volumen(&pc, &sesion);
+
+    decir_volumen(&cliente, &sesion, 1, Some((80, 0)));
+    cliente.mover_volumen(1);
+    let n = numero_de(&pc, &sesion, 85);
+    assert_ne!(n, 0);
+    // Se repite solo, con su número, y lo siguiente se suma a lo pedido.
+    assert_eq!(numero_de(&pc, &sesion, 85), n);
+    cliente.mover_volumen(2);
+    let otro = numero_de(&pc, &sesion, 95);
+    assert_ne!(otro, n);
+    // Confirmado, y luego movido en la PC: se sigue desde ahí.
+    decir(&sesion, Mensaje::Recibe { sonando: true, parar: 2, volumen: Some((95, otro)) });
+    decir(&sesion, Mensaje::Recibe { sonando: true, parar: 2, volumen: Some((40, otro)) });
+    sleep(Duration::from_millis(300));
+    cliente.mover_volumen(-1);
+    numero_de(&pc, &sesion, 35);
+}
+
+/// Otro «Recibe» de la PC, con el envío en marcha; `sonando` alterna para saber
+/// que llegó.
+fn y_luego_dice(cliente: &Cliente, sesion: &Sesion, volumen: (u8, u16)) {
+    let sonando = cliente.recibe() & 1 == 0;
+    decir(sesion, Mensaje::Recibe { sonando, parar: 1, volumen: Some(volumen) });
+    hasta("llega lo de la PC", || (cliente.recibe() & 1 != 0) == sonando);
+}
+
+#[test]
+fn si_mueven_la_barra_de_la_pc_gana_a_lo_pendiente() {
+    let (pc, cliente, sesion) = pc_de_mentira("volumen-barra");
+    decir_que_recibe(&sesion, CAP_MUSICA_A_PC | CAP_VOLUMEN);
+    decir_volumen(&cliente, &sesion, 1, Some((80, 0)));
+    cliente.mover_volumen(1);
+    let n = numero_de(&pc, &sesion, 85);
+    // Aún no le llega: el mismo volumen de antes no olvida lo pedido.
+    y_luego_dice(&cliente, &sesion, (80, 0));
+    assert_eq!(numero_de(&pc, &sesion, 85), n);
+    assert_eq!(numero_de(&pc, &sesion, 85), n);
+    // Otro volumen sin haber aplicado nada nuevo es la barra.
+    y_luego_dice(&cliente, &sesion, (40, 0));
+    sin_pedir_volumen(&pc, &sesion);
+    cliente.mover_volumen(1);
+    numero_de(&pc, &sesion, 45);
+}
+
+#[test]
+fn un_volumen_atrasado_de_la_pc_no_cuenta() {
+    let (pc, cliente, sesion) = pc_de_mentira("volumen-atrasado");
+    decir_que_recibe(&sesion, CAP_MUSICA_A_PC | CAP_VOLUMEN);
+    decir_volumen(&cliente, &sesion, 1, Some((80, 0)));
+    cliente.mover_volumen(1);
+    let n = numero_de(&pc, &sesion, 85);
+    y_luego_dice(&cliente, &sesion, (85, n));
+    y_luego_dice(&cliente, &sesion, (30, 0));
+    cliente.mover_volumen(1);
+    let n = numero_de(&pc, &sesion, 90);
+    // La cuenta da la vuelta: el 1 va detrás del último número.
+    for dicho in [(90, n), (50, 30_000), (55, 60_000), (60, u16::MAX), (65, 1), (10, u16::MAX)] {
+        y_luego_dice(&cliente, &sesion, dicho);
+    }
+    cliente.mover_volumen(1);
+    numero_de(&pc, &sesion, 70);
+}
+
+#[test]
+fn en_el_tope_no_se_pide_nada() {
+    let (pc, cliente, sesion) = pc_de_mentira("volumen-tope");
+    decir_que_recibe(&sesion, CAP_MUSICA_A_PC | CAP_VOLUMEN);
+    decir_volumen(&cliente, &sesion, 1, Some((100, 0)));
+    cliente.mover_volumen(3);
+    sin_pedir_volumen(&pc, &sesion);
+}
+
+/// Una PC que no dice que sabe, o que no dice a cuánto está, no recibe nada.
+#[test]
+fn a_una_pc_que_no_sabe_no_se_le_pide_volumen() {
+    let (pc, cliente, sesion) = pc_de_mentira("volumen-antes");
+    decir_que_recibe(&sesion, CAP_MUSICA_A_PC);
+    hasta("la PC dice qué es", || cliente.sabe_volumen() == 0);
+    decir_volumen(&cliente, &sesion, 1, Some((80, 0)));
+    cliente.mover_volumen(1);
+    sin_pedir_volumen(&pc, &sesion);
+}
+
+#[test]
+fn al_dejar_de_enviar_se_olvida_lo_pedido() {
+    let (pc, cliente, sesion) = pc_de_mentira("volumen-parar");
+    decir_que_recibe(&sesion, CAP_MUSICA_A_PC | CAP_VOLUMEN);
+    decir_volumen(&cliente, &sesion, 1, Some((80, 0)));
+    cliente.mover_volumen(1);
+    numero_de(&pc, &sesion, 85);
+    cliente.avisar_envio(false, "", None);
+    let paro = |d: &[u8]| envio(d).filter(|m| matches!(m, Mensaje::Envio { enviando: false, .. }));
+    del_celular(&pc, &sesion, "que paró", paro);
+    sin_pedir_volumen(&pc, &sesion);
+    // Sin enviar, las teclas no son de la PC.
+    cliente.mover_volumen(1);
+    sin_pedir_volumen(&pc, &sesion);
+}
+
+/// Con la PC de verdad, también tras un corte: allí la cuenta empieza de cero.
+#[test]
+fn las_teclas_mueven_el_volumen_de_la_pc() {
+    let mut pc = Pc::abrir("volumen-pc");
+    let (cliente, _) = emparejar(&pc);
+    pc.mezcla.fijar_volumen_musica(80);
+    cliente.avisar_envio(true, "", None);
+    let subir_a = |pc: &Pc, pasos, queda| {
+        // Lo pulsado antes de saber a cuánto está la PC no cuenta.
+        hasta("la PC sabe", || cliente.sabe_volumen() == 1);
+        sleep(Duration::from_millis(400));
+        cliente.mover_volumen(pasos);
+        hasta("la PC cambia", || pc.mezcla.volumen_musica() == queda);
+    };
+    subir_a(&pc, 2, 90);
+    pc.mezcla.fijar_volumen_musica(30);
+    subir_a(&pc, -1, 25);
+    pc.reiniciar();
+    hasta("se da cuenta del corte", || cliente.sabe_volumen() == -1);
+    subir_a(&pc, 1, 30);
 }
 
 #[test]

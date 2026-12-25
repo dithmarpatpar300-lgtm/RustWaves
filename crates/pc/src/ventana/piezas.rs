@@ -1,10 +1,13 @@
 //! Las piezas de la maqueta, dibujadas a mano: colores, texto, botones,
 //! selectores de vidrio, interruptores e iconos.
 
+use std::sync::Arc;
+
 use eframe::egui::epaint::{CubicBezierShape, PathShape, PathStroke};
+use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
 use eframe::egui::{
-    Align2, Color32, CornerRadius, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Id, Pos2, Rect,
-    Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Align, Align2,Color32, Context, CornerRadius, CursorIcon, Event, EventFilter, FontData, FontDefinitions, FontFamily, FontId, Galley, Id,
+    Key, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
 pub const TEXTO: Color32 = Color32::WHITE;
@@ -58,12 +61,71 @@ pub fn texto(ui: &Ui, en: Pos2, ancla: Align2, que: &str, fuente: FontId, color:
     ui.painter().text(en, ancla, que, fuente, color)
 }
 
+/// Un párrafo con su fuente y alto de línea, desde lo alto de `en`. Con
+/// `lado` en el centro o al final, `en` marca el centro o la derecha. Devuelve
+/// su alto.
+pub fn lineas(ui: &Ui, en: Pos2, ancho: f32, que: &str, (fuente, alto): (FontId, f32), color: Color32, lado: Align) -> f32 {
+    let galera = en_lineas(ui, que, (fuente, alto), color, ancho, lado);
+    let ocupa = galera.size().y;
+    ui.painter().galley(en, galera, color);
+    ocupa
+}
+
+fn en_lineas(ui: &Ui, que: &str, (fuente, alto): (FontId, f32), color: Color32, ancho: f32, lado: Align) -> Arc<Galley> {
+    let mut trabajo = LayoutJob { halign: lado, ..Default::default() };
+    trabajo.wrap.max_width = ancho;
+    let formato = TextFormat { font_id: fuente, color, line_height: Some(alto), valign: Align::Center, ..Default::default() };
+    trabajo.append(que, 0.0, formato);
+    ui.painter().layout_job(trabajo)
+}
+
+/// Como `lineas`, centrado y con los renglones de largo parecido.
+pub fn equilibrado(ui: &Ui, en: Pos2, ancho: f32, que: &str, fuente: (FontId, f32), color: Color32) -> f32 {
+    let filas = |ancho: f32| en_lineas(ui, que, fuente.clone(), color, ancho, Align::Center).rows.len();
+    let hay = filas(ancho);
+    let (mut corto, mut largo) = (ancho / hay.max(1) as f32 * 0.8, ancho);
+    while hay > 1 && largo - corto > 4.0 {
+        let medio = (corto + largo) / 2.0;
+        if filas(medio) > hay { corto = medio } else { largo = medio }
+    }
+    lineas(ui, en, largo, que, fuente, color, Align::Center)
+}
+
+/// Una línea lista para escribir: lo que no quepa en `ancho` acaba en puntos
+/// suspensivos.
+pub fn recortado(ui: &Ui, que: &str, fuente: FontId, color: Color32, ancho: f32) -> Arc<Galley> {
+    let mut trabajo = LayoutJob::simple_singleline(que.to_string(), fuente, color);
+    trabajo.wrap = TextWrapping::truncate_at_width(ancho);
+    ui.painter().layout_job(trabajo)
+}
+
 /// Texto que puede pasar de línea, sin salirse de `ancho`. Devuelve su alto.
 pub fn parrafo(ui: &Ui, en: Pos2, ancho: f32, que: &str, fuente: FontId, color: Color32) -> f32 {
     let galera = ui.painter().layout(que.to_string(), fuente, color, ancho);
     let alto = galera.size().y;
     ui.painter().galley(en, galera, color);
     alto
+}
+
+/// El aro de lo elegido con el teclado.
+pub const ARO: Stroke = Stroke { width: 1.5, color: TEXTO };
+
+/// Anota si lo último que se usó fue el teclado o el ratón.
+pub fn seguir_teclado(ctx: &Context) {
+    let (tecla, raton) = ctx.input(|i| {
+        (i.events.iter().any(|e| matches!(e, Event::Key { pressed: true, .. })), i.pointer.any_pressed())
+    });
+    if tecla || raton {
+        ctx.data_mut(|d| d.insert_temp(Id::unique("con-teclado"), !raton));
+    }
+}
+
+/// Rodea lo que tiene el teclado; con el ratón no hace falta.
+pub fn aro(ui: &Ui, id: &str, rect: Rect, redondez: u8) {
+    let con_teclado = ui.data(|d| d.get_temp(Id::unique("con-teclado"))).unwrap_or(false);
+    if con_teclado && ui.memory(|m| m.has_focus(Id::unique(id))) {
+        ui.painter().rect_stroke(rect, CornerRadius::same(redondez), ARO, StrokeKind::Inside);
+    }
 }
 
 /// Una zona que se puede tocar. Devuelve si la tocaron y si el ratón está encima.
@@ -97,8 +159,6 @@ pub enum Tono {
     Normal,
     /// Lo que se espera que se toque.
     Principal,
-    /// Lo mismo, en blanco: el naranja queda para la voz.
-    Claro,
 }
 
 pub fn boton(ui: &Ui, id: &str, rect: Rect, que: &str, tono: Tono) -> bool {
@@ -106,13 +166,38 @@ pub fn boton(ui: &Ui, id: &str, rect: Rect, que: &str, tono: Tono) -> bool {
     let (fondo, color) = match tono {
         Tono::Normal => (velo(if encima { 0.09 } else { 0.045 }), TEXTO),
         Tono::Principal => (if encima { ENLACE } else { VOZ }, Color32::BLACK),
-        Tono::Claro => (if encima { TEXTO } else { CLARO }, Color32::BLACK),
     };
     let borde = Stroke::new(1.0, if matches!(tono, Tono::Normal) { FILO } else { velo(0.09) });
     ui.painter().rect(rect, CornerRadius::same(6), fondo, borde, StrokeKind::Inside);
     let fuente = if matches!(tono, Tono::Normal) { letra(14.0) } else { negrita(14.0) };
     texto(ui, rect.center(), Align2::CENTER_CENTER, que, fuente, color);
     tocado
+}
+
+/// Un botón gris o blanco con letra de 13, y su dibujo delante si lleva.
+/// `redondez` es la de sus esquinas.
+pub fn boton_chico(ui: &Ui, id: &str, rect: Rect, que: &str, claro: bool, dibujo: Option<Icono>, redondez: u8) -> bool {
+    let (tocado, encima) = zona(ui, id, rect);
+    let (fondo, borde, color) = if claro {
+        (if encima { TEXTO } else { CLARO }, velo(0.09), Color32::BLACK)
+    } else {
+        (velo(if encima { 0.09 } else { 0.045 }), FILO, TEXTO)
+    };
+    ui.painter().rect(rect, CornerRadius::same(redondez), fondo, Stroke::new(1.0, borde), StrokeKind::Inside);
+    let galera = ui.painter().layout_no_wrap(que.into(), if claro { negrita(13.0) } else { letra(13.0) }, color);
+    let hueco = if dibujo.is_some() { 24.0 } else { 0.0 };
+    let izq = rect.center().x - (galera.size().x + hueco) / 2.0;
+    if let Some(dibujo) = dibujo {
+        icono(ui, dibujo, pos2(izq + 8.0, rect.center().y), 16.0, color);
+    }
+    ui.painter().galley(pos2(izq + hueco, rect.center().y - galera.size().y / 2.0), galera, color);
+    aro(ui, id, rect, redondez);
+    tocado
+}
+
+/// Lo que ocupa a lo ancho una línea.
+pub fn ancho_de(ui: &Ui, que: &str, fuente: FontId) -> f32 {
+    ui.painter().layout_no_wrap(que.into(), fuente, TEXTO).size().x
 }
 
 /// Lo puesto se ve claro y neutro: el naranja es solo la voz.
@@ -128,7 +213,11 @@ pub fn interruptor(ui: &Ui, id: &str, en: Rect, puesto: bool) -> bool {
     tocado
 }
 
-/// Una barra de 0 a 100 en `rect`. Devuelve el valor nuevo si se movió.
+/// Lo que mueve una barra cada toque de flecha.
+const POR_TECLA: i16 = 5;
+
+/// Una barra de 0 a 100 en `rect`, con el ratón o, tras tocarla o llegar a ella
+/// con el tabulador, con las flechas. Devuelve el valor nuevo si se movió.
 pub fn deslizante(ui: &Ui, id: &str, rect: Rect, valor: u8, activo: bool) -> Option<u8> {
     let apagado = if activo { 1.0 } else { 0.4 };
     let via = Rect::from_center_size(rect.center(), vec2(rect.width(), 3.0));
@@ -141,8 +230,22 @@ pub fn deslizante(ui: &Ui, id: &str, rect: Rect, valor: u8, activo: bool) -> Opt
         return None;
     }
     let r = ui.interact(rect, Id::unique(id), Sense::click_and_drag()).on_hover_cursor(CursorIcon::PointingHand);
-    let en = r.interact_pointer_pos().filter(|_| r.is_pointer_button_down_on() || r.clicked())?;
-    let nuevo = ((en.x - via.min.x - 7.0) / (via.width() - 14.0) * 100.0).round().clamp(0.0, 100.0) as u8;
+    if r.clicked() || r.drag_started() {
+        r.request_focus();
+    }
+    aro(ui, id, Rect::from_center_size(pos2(x, via.center().y), vec2(20.0, 20.0)), 10);
+    let nuevo = match r.interact_pointer_pos().filter(|_| r.is_pointer_button_down_on() || r.clicked()) {
+        Some(en) => ((en.x - via.min.x - 7.0) / (via.width() - 14.0) * 100.0).round().clamp(0.0, 100.0) as u8,
+        None if r.has_focus() => {
+            // Con ella elegida, las flechas no saltan a otro control.
+            let flechas = EventFilter { horizontal_arrows: true, vertical_arrows: true, ..EventFilter::default() };
+            ui.memory_mut(|m| m.set_focus_lock_filter(r.id, flechas));
+            let veces = |teclas: [Key; 2]| ui.input(|i| teclas.map(|k| i.num_presses(k)).iter().sum::<usize>() as i16);
+            let pasos = veces([Key::ArrowRight, Key::ArrowUp]) - veces([Key::ArrowLeft, Key::ArrowDown]);
+            (i16::from(valor) + pasos * POR_TECLA).clamp(0, 100) as u8
+        }
+        None => return None,
+    };
     (nuevo != valor).then_some(nuevo)
 }
 
@@ -165,18 +268,18 @@ pub fn vidrio(ui: &Ui, rect: Rect, redondez: u8, apagado: f32) {
 /// El selector de vidrio: la pieza que marca se desliza hasta la elegida, si
 /// hay alguna. Devuelve la que se tocó.
 pub fn selector(ui: &Ui, id: &str, rect: Rect, opciones: &[Opcion], elegida: Option<usize>, activo: bool) -> Option<usize> {
-    selector_desde(ui, id, rect, opciones, elegida, activo, 0)
+    selector_de(ui, id, rect, opciones, elegida, activo, 0..opciones.len())
 }
 
-/// Como `selector`, con las opciones anteriores a `desde` apagadas.
-pub fn selector_desde(
+/// Como `selector`, con las opciones que no están entre `cuales` apagadas.
+pub fn selector_de(
     ui: &Ui,
     id: &str,
     rect: Rect,
     opciones: &[Opcion],
     elegida: Option<usize>,
     activo: bool,
-    desde: usize,
+    cuales: std::ops::Range<usize>,
 ) -> Option<usize> {
     let pintor = ui.painter();
     let apagado = if activo { 1.0 } else { 0.4 };
@@ -200,14 +303,14 @@ pub fn selector_desde(
     for (i, o) in opciones.iter().enumerate() {
         let celda = Rect::from_min_size(dentro.min + vec2(ancho * i as f32, 0.0), vec2(ancho, dentro.height()));
         let esta = elegida == Some(i);
-        let puede = activo && i >= desde;
+        let puede = activo && cuales.contains(&i);
         let (toco, encima) = if puede { zona(ui, &format!("{id}{i}"), celda) } else { (false, false) };
         if toco && !esta {
             tocada = Some(i);
         }
         let color = if esta || encima {
             TEXTO
-        } else if i < desde {
+        } else if !cuales.contains(&i) {
             Color32::from_rgb(0x4d, 0x4d, 0x4d)
         } else {
             Color32::from_rgb(0x9a, 0x9a, 0x9a)
@@ -258,8 +361,20 @@ pub enum Icono {
     Web,
     Alerta,
     Bajar,
+    /// La punta de lo que abre una lista, y el cuadrado de «Parar».
+    Abajo,
+    Alto,
     /// Ida y vuelta: lo que se comparte con el otro equipo.
     Compartido,
+    /// Las puntas de volver y de entrar.
+    Volver,
+    Seguir,
+    /// Los de las fichas de «Ajustes».
+    Info,
+    Ruido,
+    Efecto,
+    Conexion,
+    Idioma,
     /// El punto de «encendido» de una pestaña, del color que se diga.
     Punto(Color32),
 }
@@ -329,6 +444,8 @@ pub fn icono(ui: &Ui, que: Icono, centro: Pos2, lado: f32, color: Color32) {
             linea(&[(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)]);
             linea(&[(5.0, 20.0), (19.0, 20.0)]);
         }
+        Icono::Abajo => linea(&[(8.0, 10.0), (12.0, 14.0), (16.0, 10.0)]),
+        Icono::Alto => caja(7.0, 7.0, 10.0, 10.0, 2.0),
         Icono::Alerta => {
             linea(&[(12.0, 4.0), (3.0, 20.0), (21.0, 20.0), (12.0, 4.0)]);
             linea(&[(12.0, 10.0), (12.0, 14.0)]);
@@ -398,6 +515,53 @@ pub fn icono(ui: &Ui, que: Icono, centro: Pos2, lado: f32, color: Color32) {
             linea(&[(3.0, 8.0), (17.0, 8.0)]);
             linea(&[(17.0, 12.0), (21.0, 16.0), (17.0, 20.0)]);
             linea(&[(21.0, 16.0), (7.0, 16.0)]);
+        }
+        Icono::Volver => linea(&[(14.0, 6.0), (8.0, 12.0), (14.0, 18.0)]),
+        Icono::Seguir => linea(&[(10.0, 6.0), (16.0, 12.0), (10.0, 18.0)]),
+        Icono::Info => {
+            pintor.circle_stroke(centro, 8.5 * e, trazo);
+            linea(&[(12.0, 11.0), (12.0, 16.0)]);
+            linea(&[(12.0, 7.6), (12.0, 8.4)]);
+        }
+        Icono::Ruido => {
+            for (x, medio) in [(4.0, 2.0), (8.0, 5.0), (12.0, 8.0), (16.0, 4.0), (20.0, 1.5)] {
+                linea(&[(x, 12.0 - medio), (x, 12.0 + medio)]);
+            }
+        }
+        Icono::Efecto => {
+            // Una voz que sube cada vez más y se calla de golpe.
+            let hitos = [(2.5, 12.0), (6.8, 6.5), (11.2, 18.0), (15.6, 3.5), (19.0, 12.0), (21.5, 12.0)];
+            let onda = |i: u8| {
+                let (tramo, u) = (usize::from(i / 8), f32::from(i % 8) / 8.0);
+                let ((x0, y0), (x1, y1)) = (hitos[tramo], hitos[tramo + 1]);
+                let sube = (1.0 - (u * std::f32::consts::PI).cos()) / 2.0;
+                (x0 + (x1 - x0) * u, y0 + (y1 - y0) * sube)
+            };
+            let mut puntos: Vec<_> = (0..40).map(onda).collect();
+            puntos.push(hitos[5]);
+            linea(&puntos);
+        }
+        Icono::Conexion => {
+            // Tres arcos sobre el mismo punto.
+            for radio in [3.5f32, 7.8, 12.0] {
+                let punto = |i: i8| {
+                    let (sen, cos) = (f32::from(i) * 5.6f32).to_radians().sin_cos();
+                    (12.0 + radio * sen, 18.6 - radio * cos)
+                };
+                linea(&(-8..=8).map(punto).collect::<Vec<_>>());
+            }
+            linea(&[(12.0, 18.9), (12.0, 19.7)]);
+        }
+        Icono::Idioma => {
+            pintor.circle_stroke(centro, 9.0 * e, trazo);
+            linea(&[(3.0, 12.0), (21.0, 12.0)]);
+            for lado in [-1.0, 1.0] {
+                let punto = |i: u8| {
+                    let g = f32::from(i) / 16.0 * std::f32::consts::PI;
+                    (12.0 + lado * 3.75 * g.sin(), 12.0 - 9.0 * g.cos())
+                };
+                linea(&(0..=16).map(punto).collect::<Vec<_>>());
+            }
         }
         Icono::Punto(propio) => {
             pintor.circle_filled(centro, 3.0, propio);

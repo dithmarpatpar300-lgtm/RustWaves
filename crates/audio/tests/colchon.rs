@@ -14,6 +14,35 @@ fn suena(seq: u32) -> Paso {
     Paso::Sonar(seq.to_be_bytes().to_vec())
 }
 
+/// El de la música que llega a la PC, con `n` tramas llegando a su hora.
+fn largo_con(n: u32) -> Colchon {
+    let mut c = Colchon::largo();
+    for s in 0..n {
+        c.meter(trama(s), TICK * s);
+        c.sacar();
+    }
+    c
+}
+
+#[test]
+fn el_largo_espera_250_ms() {
+    assert_eq!(largo_con(100).objetivo(), 25);
+}
+
+#[test]
+fn el_largo_aprende_un_atraso() {
+    let mut c = largo_con(100);
+    c.meter(trama(100), TICK * 100 + Duration::from_millis(400));
+    assert_eq!(c.objetivo(), 41);
+}
+
+#[test]
+fn el_largo_no_aprende_un_corte() {
+    let mut c = largo_con(100);
+    c.meter(trama(100), TICK * 100 + Duration::from_millis(800));
+    assert_eq!(c.objetivo(), 25);
+}
+
 #[test]
 fn ordena_lo_que_llega_revuelto() {
     let mut c = Colchon::nuevo();
@@ -88,6 +117,60 @@ fn un_salto_enorme_de_secuencia_no_deja_mudo() {
         matches!(c.sacar(), Paso::Sonar(_))
     });
     assert!(oido);
+}
+
+/// Sonó hasta la 19 y lleva 6 s sin que llegue nada.
+fn vacio_tras_un_hueco() -> Colchon {
+    let mut c = Colchon::nuevo();
+    for s in 0..20 {
+        c.meter(trama(s), TICK * s);
+    }
+    for _ in 0..620 {
+        c.sacar();
+    }
+    assert_eq!((c.nivel(), c.sacar()), (0, Paso::Esperar));
+    c
+}
+
+#[test]
+fn tras_un_hueco_largo_suena_desde_la_primera_que_llega() {
+    let mut c = vacio_tras_un_hueco();
+    let suenan: Vec<Paso> = (620..640)
+        .map(|s| {
+            c.meter(trama(s), TICK * s);
+            c.sacar()
+        })
+        .filter(|p| *p != Paso::Esperar)
+        .collect();
+    assert_eq!(suenan.first(), Some(&suena(620)));
+}
+
+#[test]
+fn tras_un_hueco_un_salto_hacia_atras_sigue_esperando() {
+    let mut c = vacio_tras_un_hueco();
+    let vieja = 0u32.wrapping_sub(1_000);
+    for s in 0..49 {
+        c.meter(trama(vieja + s), TICK * 620);
+        assert_eq!(c.nivel(), 0);
+    }
+    c.meter(trama(vieja + 49), TICK * 620);
+    assert_eq!(c.nivel(), 1);
+}
+
+#[test]
+fn un_salto_mientras_suena_sigue_esperando() {
+    let mut c = Colchon::nuevo();
+    for s in 0..2 {
+        c.meter(trama(s), TICK * s);
+    }
+    // Sin tramas guardadas, pero disimulando: todavía suena.
+    assert_eq!([c.sacar(), c.sacar(), c.sacar()], [suena(0), suena(1), Paso::Vacio]);
+    for s in 0..49 {
+        c.meter(trama(620 + s), TICK * 3);
+        assert_eq!(c.nivel(), 0);
+    }
+    c.meter(trama(2), TICK * 3);
+    assert_eq!(c.sacar(), suena(2));
 }
 
 #[test]

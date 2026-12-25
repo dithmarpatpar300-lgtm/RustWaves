@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
+use audio::MUESTRAS_MUSICA;
 use audio::bandas::Bandas;
 use enlace::Error;
 use enlace::estado::{CAP_PARLANTE, Clase, Escucha, Mic, Modo};
@@ -55,6 +56,45 @@ pub fn enviar(id: i64, pcm: &[i16]) -> bool {
     };
     cliente.enviar(trama);
     true
+}
+
+/// Lo que suena en el celular. `false` si el número no existe o la trama no
+/// mide 10 ms.
+pub fn enviar_musica(id: i64, pcm: &[i16]) -> bool {
+    let (Some(cliente), Ok(trama)) = (cliente(id), <&[i16; MUESTRAS_MUSICA]>::try_from(pcm)) else {
+        return false;
+    };
+    cliente.enviar_musica(trama);
+    true
+}
+
+/// `negada`: la app que no deja copiar (vacío, no se sabe cuál).
+pub fn avisar_envio(id: i64, enviando: bool, fuente: &str, negada: Option<&str>) {
+    if let Some(cliente) = cliente(id) {
+        cliente.avisar_envio(enviando, fuente, negada);
+    }
+}
+
+/// -1 si la PC no ha dicho qué es; 0, no sabe tocar lo del celular; 1, sí.
+pub fn sabe_recibir(id: i64) -> i32 {
+    cliente(id).map_or(-1, |c| c.sabe_recibir())
+}
+
+/// Bit 0, la PC está sonando lo del celular; bit 1, pide parar.
+pub fn recibe(id: i64) -> i32 {
+    cliente(id).map_or(0, |c| c.recibe())
+}
+
+/// Si la PC deja que el celular mueva su volumen: -1 no ha dicho qué es; 0, no;
+/// 1, sí.
+pub fn sabe_volumen(id: i64) -> i32 {
+    cliente(id).map_or(-1, |c| c.sabe_volumen())
+}
+
+pub fn mover_volumen(id: i64, pasos: i32) {
+    if let Some(cliente) = cliente(id) {
+        cliente.mover_volumen(pasos);
+    }
 }
 
 /// El mismo orden que en Kotlin (`Nativo`).

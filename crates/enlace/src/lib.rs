@@ -8,6 +8,7 @@ pub mod protocolo;
 pub mod red;
 pub mod sesion;
 mod tls;
+mod ventana;
 pub mod voz;
 
 use std::fmt;

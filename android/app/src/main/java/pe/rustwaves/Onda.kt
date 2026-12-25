@@ -109,9 +109,10 @@ class Pulso {
         private set
     var cuadro = 0
         private set
-    /** La voz y lo que suena de la PC. */
+    /** La voz, lo que suena de la PC y lo que se le envía. */
     val voz = Estela()
     val pc = Estela()
+    val envio = Estela()
 
     val animando get() = vivo || limpieza < 1f || despues < PAUSA + REGRESO
 
@@ -159,6 +160,7 @@ class Pulso {
     fun avanzar(segundos: Float) {
         cuadro++
         if (Enlace.oyendo) pc.empujar(Enlace.ondaPc)
+        if (Enlace.enviando) envio.empujar(Enlace.ondaEnvio)
         if (!vivo) {
             // La última señal queda quieta y solo se va apagando.
             if (limpieza >= 1f) despues = min(PAUSA + REGRESO, despues + segundos)
@@ -309,8 +311,8 @@ private const val TRAMOS = Estela.CUERDA - 1
 
 /**
  * El enlace, de pie: la PC arriba y, abajo, sus dos caminos: a la derecha tu
- * voz, que sube, y a la izquierda el sonido de la PC, que baja. Los recuadros
- * no se mueven: baila su borde.
+ * voz, que sube, y a la izquierda el sonido: el de la PC, que baja, o el del
+ * celular, que sube. Los recuadros no se mueven: baila su borde.
  */
 @SuppressLint("ViewConstructor")
 class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
@@ -349,6 +351,16 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
             if (!valor) pulso.pc.limpiar()
         }
 
+    /** Si se envía a la PC lo que suena aquí. */
+    var enviando = false
+        set(valor) {
+            field = valor
+            if (!valor) pulso.envio.limpiar()
+        }
+
+    /** Si lo que se envía llega: hay conexión y algo elegido. Sin eso, ni hilos ni PC iluminada. */
+    var sube = false
+
     /** Si hay conexión: sin ella la línea va a trazos. */
     var enlazado = false
 
@@ -381,9 +393,9 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
         linea.pathEffect = if (enlazado) null else rayas
     }
 
-    /** El sonido de la PC: hilos blancos que bajan. */
+    /** El sonido: hilos blancos que bajan de la PC o, al enviar, suben a ella. */
     private fun sonido(canvas: Canvas, x: Float) {
-        if (!oyendo) {
+        if (!oyendo && !sube) {
             curva(x, -1f) { _, _ -> 0f }
             lineaEnReposo()
             canvas.drawPath(camino, linea)
@@ -391,8 +403,12 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
         }
         trazo.shader = null
         trazo.color = CLARO
-        // Sale de la PC, arriba: así la onda baja.
-        haz(canvas, x, -1f, pulso.pc) { u -> 1f - u }
+        if (sube) {
+            haz(canvas, x, -1f, pulso.envio) { u -> u }
+        } else {
+            // Sale de la PC, arriba: así la onda baja.
+            haz(canvas, x, -1f, pulso.pc) { u -> 1f - u }
+        }
     }
 
     /**
@@ -440,11 +456,13 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
         val vivo = pulso.vivo
         // Lo nuevo sale del micrófono y viaja hacia arriba.
         val sale = media(pulso.voz, Estela.PUNTOS - 5, vivo)
-        val llega = media(pulso.voz, 0, vivo)
-        val oida = media(pulso.pc, Estela.PUNTOS - 5, oyendo)
+        // Al enviar, la PC se ilumina de blanco con lo que le llega.
+        val llega = if (sube) media(pulso.envio, 0, true) else media(pulso.voz, 0, vivo)
+        val suena = if (enviando) pulso.envio else pulso.pc
+        val aqui = media(suena, Estela.PUNTOS - 5, oyendo || enviando)
         recuadro(canvas, boton, 52 * d, x + brazo, height - 128 * d, -1f, sale, encendido)
-        recuadro(canvas, boton, 52 * d, x - brazo, height - 128 * d, -1f, oida, oyendo, blanco = true)
-        recuadro(canvas, nodo, 36 * d, x, 60 * d, 1f, llega, false)
+        recuadro(canvas, boton, 52 * d, x - brazo, height - 128 * d, -1f, aqui, oyendo || enviando, blanco = true)
+        recuadro(canvas, nodo, 36 * d, x, 60 * d, 1f, llega, sube, blanco = sube)
         if (height < 330 * d) return
         sonido(canvas, x)
         gris(canvas, x)

@@ -108,7 +108,7 @@ object Actualizar {
         // Ya bajada y comprobada: Android solo deja confirmar con la app a la vista.
         if (paso == "bajada") instalar(app, ahora)
         // Con el diálogo pendiente se encendió algo: confirmarlo lo cortaría.
-        if (paso == "instalando" && (Enlace.hablando || Enlace.oyendo)) abandonar(app)
+        if (paso == "instalando" && Enlace.enMarcha) abandonar(app)
         if (!abierto) {
             abierto = true
             // Lo que quedó de una actualización anterior.
@@ -250,7 +250,7 @@ object Actualizar {
 
     private fun instalar(app: Context, ahora: Long) {
         val apk = lista ?: return
-        if (Enlace.hablando || Enlace.oyendo) {
+        if (Enlace.enMarcha) {
             // Puede estar apagándose tras «Apagar y actualizar». Si sigue, se
             // encendió mientras bajaba: se vuelve a ofrecer y lo bajado queda.
             if (ahora - bajadaEn > APAGANDO) paso = ""

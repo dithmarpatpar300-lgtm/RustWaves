@@ -46,7 +46,12 @@ impl Reloj {
 
     /// Para tramas de dos lados entrelazados.
     pub fn musica() -> Result<Reloj, Error> {
-        Reloj::con(FRECUENCIA, 2)
+        Reloj::musica_para(FRECUENCIA)
+    }
+
+    /// La música hacia una salida que funciona a `frecuencia`.
+    pub fn musica_para(frecuencia: u32) -> Result<Reloj, Error> {
+        Reloj::con(frecuencia, 2)
     }
 
     fn con(frecuencia: u32, canales: usize) -> Result<Reloj, Error> {

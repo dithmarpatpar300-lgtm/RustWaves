@@ -11,6 +11,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 
 pub use crate::plataforma::CABLE;
+use crate::musica::ReproductorMusica;
 use crate::plataforma::{anfitrion, formato, nombre, se_oye};
 use crate::{Mezcla, Reproductor, TRAMA, Testigo, a_compas, prioridad};
 
@@ -92,6 +93,114 @@ pub fn abrir(mezcla: &Arc<Mezcla>, destino: Destino, testigo: Option<Testigo>) -
     Ok(Salida::Altavoz(stream))
 }
 
+/// Una salida donde puede sonar el celular: lo que la distingue para el sistema
+/// y el nombre con que se enseña, que puede repetirse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Aparato {
+    pub id: String,
+    pub nombre: String,
+}
+
+fn identidad(salida: &cpal::Device) -> Option<String> {
+    salida.id().ok().map(|id| id.id().to_string())
+}
+
+/// Las salidas donde puede sonar el celular: todas menos las del cable.
+pub fn salidas_de_musica() -> Vec<Aparato> {
+    let Some(todas) = anfitrion().ok().and_then(|h| h.output_devices().ok()) else { return Vec::new() };
+    // El cable se reconoce por `nombre`, que en Linux no es el que se enseña.
+    sin_el_cable(todas.filter_map(|d| {
+        let visible = d.description().ok()?.name().to_string();
+        Some((nombre(&d), Aparato { id: identidad(&d)?, nombre: visible }))
+    }))
+}
+
+fn sin_el_cable(todas: impl Iterator<Item = (String, Aparato)>) -> Vec<Aparato> {
+    let cable = CABLE.to_lowercase();
+    let sirve = |(n, _): &(String, Aparato)| !es_el_cable(n) && !n.to_lowercase().contains(&cable);
+    let mut hay: Vec<Aparato> = todas.filter(sirve).map(|(_, aparato)| aparato).collect();
+    // A los repetidos, un número delante: por la derecha se recortan.
+    for n in (1..hay.len()).rev() {
+        let antes = hay[..n].iter().filter(|a| a.nombre == hay[n].nombre).count();
+        if antes > 0 {
+            hay[n].nombre = format!("({}) {}", antes + 1, hay[n].nombre);
+        }
+    }
+    hay
+}
+
+/// Dónde suena: la elegida si está; si no, la general del sistema; si no, otra.
+/// Nunca el cable del micrófono, que no está entre las que `hay`. `None` si no
+/// hay ninguna.
+pub fn destino_de_musica(elegida: Option<&str>, por_defecto: Option<&str>, hay: &[Aparato]) -> Option<String> {
+    let preferida = [elegida, por_defecto].into_iter().flatten().find_map(|id| hay.iter().find(|a| a.id == id));
+    preferida.or(hay.first()).map(|a| a.id.clone())
+}
+
+/// La identidad de la salida general del sistema.
+pub fn general() -> Option<String> {
+    identidad(&anfitrion().ok()?.default_output_device()?)
+}
+
+/// Abre la salida con esa identidad para tocar la música del celular.
+pub fn abrir_musica(mezcla: &Arc<Mezcla>, elegida: &str) -> Result<Salida, Box<dyn Error>> {
+    let dispositivo = anfitrion()?.output_devices()?.find(|d| identidad(d).as_deref() == Some(elegida));
+    let dispositivo = dispositivo.ok_or("no se encontró la salida de sonido")?;
+    let (mut config, formato) = formato(&dispositivo)?;
+    // En Linux el formato se pide, y el de la voz es mono.
+    if cfg!(target_os = "linux") {
+        config.channels = 2;
+    }
+    let reproductor = ReproductorMusica::nuevo(mezcla.clone(), config.sample_rate)?;
+    let stream = match formato {
+        cpal::SampleFormat::F32 => emitir_musica_en::<f32>(&dispositivo, config, reproductor)?,
+        cpal::SampleFormat::I16 => emitir_musica_en::<i16>(&dispositivo, config, reproductor)?,
+        otro => return Err(format!("formato de salida no previsto: {otro}").into()),
+    };
+    stream.play()?;
+    Ok(Salida::Altavoz(stream))
+}
+
+fn emitir_musica_en<T: SizedSample + FromSample<f32>>(
+    dispositivo: &cpal::Device,
+    config: cpal::StreamConfig,
+    mut reproductor: ReproductorMusica,
+) -> Result<cpal::Stream, Box<dyn Error>> {
+    let canales = usize::from(config.channels);
+    let mut estereo = Vec::with_capacity(2 * config.sample_rate as usize);
+    let rota = reproductor.mezcla();
+    Ok(dispositivo.build_output_stream(
+        config,
+        move |datos: &mut [T], _: &cpal::OutputCallbackInfo| {
+            estereo.resize(2 * (datos.len() / canales), 0.0);
+            reproductor.llenar(&mut estereo);
+            repartir(&estereo, datos, canales);
+        },
+        // Con su propia bandera: la voz no se toca.
+        move |e| {
+            if mata_la_salida(e.kind()) {
+                rota.musica_rota.store(true, Ordering::Relaxed);
+            }
+        },
+        None,
+    )?)
+}
+
+/// Pone izquierda y derecha en los dos primeros canales y calla el resto; a un
+/// dispositivo mono le llega el promedio.
+fn repartir<T: SizedSample + FromSample<f32>>(estereo: &[f32], datos: &mut [T], canales: usize) {
+    for (cuadro, &[izquierda, derecha]) in datos.chunks_mut(canales).zip(estereo.as_chunks::<2>().0) {
+        match cuadro {
+            [uno] => *uno = T::from_sample((izquierda + derecha) / 2.0),
+            [i, d, resto @ ..] => {
+                (*i, *d) = (T::from_sample(izquierda), T::from_sample(derecha));
+                resto.fill(T::from_sample(0.0));
+            }
+            [] => {}
+        }
+    }
+}
+
 /// Ante cualquier error la librería cierra la salida, salvo estos avisos.
 fn mata_la_salida(error: cpal::ErrorKind) -> bool {
     use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
@@ -133,7 +242,7 @@ fn emitir_en<T: SizedSample + FromSample<f32>>(
 
 #[cfg(test)]
 mod pruebas {
-    use super::{Destino, mata_la_salida, por_defecto};
+    use super::{Aparato, Destino, destino_de_musica, mata_la_salida, por_defecto, sin_el_cable};
     use cpal::ErrorKind;
 
     #[cfg(target_os = "linux")]
@@ -164,6 +273,46 @@ mod pruebas {
         for n in ["Speakers (Realtek(R) Audio)", "Cableado (USB Audio)", ""] {
             assert!(!super::es_el_cable(n), "{n}");
         }
+    }
+
+    #[test]
+    fn la_musica_suena_en_la_elegida_y_nunca_en_el_cable() {
+        // El nombre con que se reconoce el cable, la identidad y lo que se enseña.
+        let cable = if cfg!(windows) { "CABLE Input (VB-Audio Virtual Cable)" } else { "rustwaves_interno" };
+        let todas = [
+            (cable, "{0}", "RustWaves-interno"),
+            ("CABLE In 16ch (VB-Audio Virtual Cable)", "{1}", "CABLE In 16ch"),
+            ("alsa_output.hdmi1", "{2}", "Monitor"),
+            ("alsa_output.hdmi2", "{3}", "Monitor"),
+        ];
+        let aparato = |id: &str, nombre: &str| Aparato { id: id.into(), nombre: nombre.into() };
+        let hay = sin_el_cable(todas.map(|(n, id, visible)| (n.to_string(), aparato(id, visible))).into_iter());
+        assert_eq!(hay, [aparato("{2}", "Monitor"), aparato("{3}", "(2) Monitor")]);
+        let destino = |elegida, general| destino_de_musica(elegida, general, &hay);
+        let es = |id: &str| Some(id.to_string());
+        // Con el mismo nombre, manda la identidad.
+        assert_eq!(destino(Some("{3}"), Some("{2}")), es("{3}"));
+        assert_eq!(destino(Some("desenchufada"), Some("{3}")), es("{3}"));
+        assert_eq!(destino(None, Some("{3}")), es("{3}"));
+        // Ni como la general del sistema ni como la elegida.
+        assert_eq!(destino(None, Some("{0}")), es("{2}"));
+        assert_eq!(destino(Some("{1}"), Some("{0}")), es("{2}"));
+        assert_eq!(destino(None, None), es("{2}"));
+        assert_eq!(destino_de_musica(Some("{0}"), Some("{0}"), &[]), None);
+    }
+
+    #[test]
+    fn un_mono_recibe_el_promedio_y_los_demas_canales_callan() {
+        let estereo = [0.5, -0.25, 1.0, 0.0];
+        let mut cuatro = [9.0f32; 8];
+        super::repartir(&estereo, &mut cuatro, 4);
+        assert_eq!(cuatro, [0.5, -0.25, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+        let mut dos = [9.0f32; 4];
+        super::repartir(&estereo, &mut dos, 2);
+        assert_eq!(dos, estereo);
+        let mut uno = [9.0f32; 2];
+        super::repartir(&estereo, &mut uno, 1);
+        assert_eq!(uno, [0.125, 0.5]);
     }
 
     #[test]

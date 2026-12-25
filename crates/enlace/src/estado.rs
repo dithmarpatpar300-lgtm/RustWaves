@@ -23,12 +23,19 @@ const DE_LOS_ALTAVOCES: u8 = 6;
 const DE_LAS_APPS: u8 = 7;
 const DEL_ELEGIR: u8 = 8;
 const DEL_EQUIPO: u8 = 9;
+const DEL_RECIBE: u8 = 10;
+const DEL_ENVIO: u8 = 11;
+const DEL_VOLUMEN: u8 = 12;
 
 /// Lo que un equipo sabe hacer, en los bits de [`Equipo::capacidades`]. Solo
 /// se suman bits nuevos: ninguno cambia de significado.
 pub const CAP_PARLANTE: u32 = 1;
 /// «Por app» y «Solo el celular».
 pub const CAP_POR_APP: u32 = 2;
+/// Lo que suena en el celular, en la PC. La PC: sabe recibirlo.
+pub const CAP_MUSICA_A_PC: u32 = 4;
+/// La PC: el celular puede cambiar el volumen de lo que manda.
+pub const CAP_VOLUMEN: u32 = 8;
 /// Bytes de un nombre (del celular o de su micrófono), como mucho.
 pub const MAX_NOMBRE: usize = 40;
 
@@ -38,6 +45,12 @@ pub const LATIDO_HABLANDO: Duration = Duration::from_millis(500);
 pub const LATIDO_QUIETO: Duration = Duration::from_secs(1);
 /// Sin noticias este tiempo, la señal se perdió.
 pub const SILENCIO: Duration = Duration::from_millis(2500);
+
+/// Si el número `n` es más nuevo que el `visto` (0, ninguno): un datagrama que
+/// llega tarde no deshace lo posterior. La cuenta da la vuelta al pasar de 65535.
+pub fn es_posterior(n: u16, visto: u16) -> bool {
+    visto == 0 || (1..32768).contains(&n.wrapping_sub(visto))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mic {
@@ -118,6 +131,18 @@ pub enum Mensaje {
     /// Qué versión corre el otro y qué sabe hacer. Lo mandan los dos con cada
     /// latido; si no llega, es un programa 0.4.0 o anterior.
     Equipo(Equipo),
+    /// La PC: si está sonando lo que manda el celular y el número de la última
+    /// vez que la persona le dio a «Parar» (0, ninguna). Nunca pide encender.
+    /// `volumen`: a cuánto suena, de 0 a 100, y el último [`Mensaje::Volumen`]
+    /// aplicado en esta conexión (0, ninguno); `None` si no lo dice.
+    Recibe { sonando: bool, parar: u16, volumen: Option<(u8, u16)> },
+    /// El celular, mientras manda su sonido: a qué volumen, de 0 a 100, tiene
+    /// que quedar en la PC. Se repite como `Oir`.
+    Volumen { n: u16, valor: u8 },
+    /// El celular: si manda su sonido, el último «Parar» que atendió, qué
+    /// manda (vacío, todo) y si una app no se deja copiar (vacío, no se sabe
+    /// cuál).
+    Envio { enviando: bool, parado: u16, fuente: String, negada: Option<String> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,6 +255,27 @@ impl Mensaje {
                 let cabeza = [MARCA, DEL_EQUIPO, version.mayor, version.menor, version.parche];
                 [&cabeza[..], &capacidades.to_be_bytes()].concat()
             }
+            Mensaje::Recibe { sonando, parar, volumen } => {
+                let [n0, n1] = parar.to_be_bytes();
+                let mut bytes = vec![MARCA, DEL_RECIBE, u8::from(*sonando), n0, n1];
+                if let Some((valor, visto)) = volumen {
+                    bytes.push(*valor);
+                    bytes.extend(visto.to_be_bytes());
+                }
+                bytes
+            }
+            Mensaje::Volumen { n, valor } => {
+                let [n0, n1] = n.to_be_bytes();
+                vec![MARCA, DEL_VOLUMEN, n0, n1, *valor]
+            }
+            Mensaje::Envio { enviando, parado, fuente, negada } => {
+                let [n0, n1] = parado.to_be_bytes();
+                let fuente = limpiar(fuente);
+                let cabeza = [MARCA, DEL_ENVIO, u8::from(*enviando), n0, n1];
+                let medio = [u8::from(negada.is_some()), fuente.len() as u8];
+                let negada = negada.as_deref().map(limpiar).unwrap_or_default();
+                [&cabeza[..], &medio, fuente.as_bytes(), negada.as_bytes()].concat()
+            }
         }
     }
 
@@ -315,6 +361,30 @@ impl Mensaje {
                     ids: ids.iter().map(|id| u16::from_be_bytes(*id)).collect(),
                 })
             }
+            [MARCA, DEL_RECIBE, sonando @ 0..=1, n0, n1, resto @ ..] => {
+                let volumen = match resto {
+                    [valor @ 0..=100, v0, v1, ..] => Some((*valor, u16::from_be_bytes([*v0, *v1]))),
+                    _ => None,
+                };
+                Some(Mensaje::Recibe { sonando: *sonando == 1, parar: u16::from_be_bytes([*n0, *n1]), volumen })
+            }
+            [MARCA, DEL_VOLUMEN, n0, n1, valor @ 0..=100, ..] => {
+                let n = u16::from_be_bytes([*n0, *n1]);
+                (n != 0).then_some(Mensaje::Volumen { n, valor: *valor })
+            }
+            [MARCA, DEL_ENVIO, enviando @ 0..=1, n0, n1, hay @ 0..=1, largo, resto @ ..] => {
+                let (fuente, negada) = resto.split_at_checked(usize::from(*largo))?;
+                if fuente.len() > MAX_NOMBRE || negada.len() > MAX_NOMBRE || (*hay == 0 && !negada.is_empty()) {
+                    return None;
+                }
+                let texto = |t| Some(limpiar(std::str::from_utf8(t).ok()?));
+                Some(Mensaje::Envio {
+                    enviando: *enviando == 1,
+                    parado: u16::from_be_bytes([*n0, *n1]),
+                    fuente: texto(fuente)?,
+                    negada: if *hay == 1 { Some(texto(negada)?) } else { None },
+                })
+            }
             _ => None,
         }
     }
@@ -323,6 +393,17 @@ impl Mensaje {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn un_pedido_repetido_o_atrasado_no_cuenta() {
+        assert!(es_posterior(7, 0), "el primero de la sesión, sea cual sea");
+        assert!(es_posterior(8, 7));
+        assert!(es_posterior(1, u16::MAX), "al dar la vuelta");
+        assert!(!es_posterior(7, 7));
+        assert!(!es_posterior(6, 7));
+        assert!(!es_posterior(u16::MAX, 1));
+        assert!(es_posterior(201, 1), "tras perderse muchos pedidos seguidos");
+    }
 
     fn celular(mic: Mic, pedido: Option<Pedido>, nombre: &str) -> Mensaje {
         Mensaje::Celular { mic, pedido, nombre: nombre.into() }
@@ -352,6 +433,13 @@ mod pruebas {
             Mensaje::Apps { visto: 0, por_app: false, apps: Vec::new() },
             Mensaje::Elegir { n: 40_000, por_app: true, ids: vec![1, 40_000] },
             Mensaje::Elegir { n: 1, por_app: false, ids: Vec::new() },
+            Mensaje::Recibe { sonando: true, parar: 40_000, volumen: None },
+            Mensaje::Recibe { sonando: false, parar: 0, volumen: Some((100, 40_000)) },
+            Mensaje::Volumen { n: 40_000, valor: 0 },
+            Mensaje::Volumen { n: 1, valor: 100 },
+            Mensaje::Envio { enviando: true, parado: 0, fuente: String::new(), negada: None },
+            Mensaje::Envio { enviando: true, parado: 3, fuente: "Spotify".into(), negada: Some(String::new()) },
+            Mensaje::Envio { enviando: false, parado: 40_000, fuente: "a, b".into(), negada: Some("Netflix".into()) },
         ] {
             assert_eq!(Mensaje::leer(&m.codificar()), Some(m));
         }
@@ -416,6 +504,28 @@ mod pruebas {
     }
 
     #[test]
+    fn los_avisos_del_envio_mal_formados_no_son_avisos() {
+        let largo = [&[2, 11, 1, 0, 0, 0, 41][..], &[b'a'; 41]].concat();
+        for malo in [
+            &[2, 10, 2, 0, 1][..],
+            &[2, 10, 1, 0],
+            &[2, 11, 2, 0, 0, 0, 0],
+            &[2, 11, 1, 0, 0, 2, 0],
+            // Sin negada no sobra nada.
+            &[2, 11, 1, 0, 0, 0, 0, b'a'],
+            &[2, 11, 1, 0, 0, 0, 2, b'a'],
+            &[2, 11, 1, 0, 0, 0, 1, 0xff],
+            &largo,
+        ] {
+            assert_eq!(Mensaje::leer(malo), None, "{malo:?}");
+        }
+        let entero = Mensaje::Envio { enviando: true, parado: 0, fuente: "Spotify".into(), negada: None }.codificar();
+        for corto in 0..entero.len() {
+            assert_eq!(Mensaje::leer(&entero[..corto]), None, "{corto}");
+        }
+    }
+
+    #[test]
     fn el_equipo_dice_su_version_y_lo_que_sabe() {
         let version = "0.4.1".parse().unwrap();
         let equipo = Mensaje::Equipo(Equipo { version, capacidades: CAP_PARLANTE | CAP_POR_APP });
@@ -438,9 +548,33 @@ mod pruebas {
             Mensaje::Parlante { suena: true, visto: 3 },
             Mensaje::Callar { n: 3, quiere: true },
             Mensaje::Altavoces { solo_celular: true, visto: 3 },
+            Mensaje::Recibe { sonando: true, parar: 3, volumen: Some((80, 3)) },
+            Mensaje::Volumen { n: 3, valor: 85 },
         ] {
             let mas = [m.codificar(), vec![9, 9]].concat();
             assert_eq!(Mensaje::leer(&mas), Some(m));
+        }
+    }
+
+    /// El volumen va al final: sin él, a medias o fuera de rango, lo demás vale.
+    #[test]
+    fn un_recibe_sin_volumen_sigue_valiendo() {
+        let entero = [2, 10, 1, 0, 3, 85, 1, 2];
+        let recibe = |volumen| Some(Mensaje::Recibe { sonando: true, parar: 3, volumen });
+        assert_eq!(recibe(Some((85, 258))).unwrap().codificar(), entero);
+        assert_eq!(Mensaje::leer(&entero), recibe(Some((85, 258))));
+        for corto in 5..entero.len() {
+            assert_eq!(Mensaje::leer(&entero[..corto]), recibe(None), "{corto}");
+        }
+        assert_eq!(Mensaje::leer(&[2, 10, 1, 0, 3, 101, 1, 2]), recibe(None));
+    }
+
+    #[test]
+    fn un_volumen_mal_formado_no_es_un_aviso() {
+        assert_eq!(Mensaje::Volumen { n: 258, valor: 85 }.codificar(), [2, 12, 1, 2, 85]);
+        // Sin número, fuera de rango y a medias.
+        for malo in [&[2, 12, 0, 0, 85][..], &[2, 12, 0, 1, 101], &[2, 12, 0, 1, 255], &[2, 12, 0, 1], &[2, 12]] {
+            assert_eq!(Mensaje::leer(malo), None, "{malo:?}");
         }
     }
 

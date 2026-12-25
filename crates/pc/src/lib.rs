@@ -10,6 +10,7 @@ pub mod filtros;
 #[cfg(windows)]
 pub mod instalar;
 pub mod motor;
+mod musica;
 mod plataforma;
 mod porapp;
 pub mod prioridad;
@@ -21,7 +22,7 @@ mod silencio;
 pub mod ventana;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -35,7 +36,7 @@ use crate::captura::{Fuente, Toma};
 
 pub use crate::plataforma::{CABLE_SALIDA, al_apagar, carpeta};
 pub use crate::reproductor::{Reproductor, Testigo};
-pub use crate::salida::{CABLE, Destino, Salida, abrir, por_defecto, salidas};
+pub use crate::salida::{Aparato, CABLE, Destino, Salida, abrir, por_defecto, salidas};
 
 /// Cada cuánto sale una trama.
 pub const TRAMA: Duration = Duration::from_millis(10);
@@ -92,6 +93,21 @@ pub struct Mezcla {
     mirada: Mutex<Option<Instant>>,
     /// Cambió qué apps se quieren: se aplica en el momento.
     pub eleccion: Notify,
+    /// El colchón de lo que suena en el celular.
+    pub colchon_musica: Mutex<Colchon>,
+    /// La salida de esa música dejó de funcionar y hay que abrirla de nuevo.
+    pub musica_rota: AtomicBool,
+    /// El celular dice que está mandando su sonido.
+    llega_musica: AtomicBool,
+    /// Hay una salida abierta tocándolo.
+    musica_sonando: AtomicBool,
+    volumen_musica: AtomicU8,
+    /// Lo movió la barra o el celular: se guarda y se enseña en el momento.
+    pub volumen_movido: Notify,
+    /// El número del último «Parar» de esta sesión; 0, ninguno.
+    parar_musica: AtomicU16,
+    /// Empezó o dejó de llegar: la salida se abre o se cierra en el momento.
+    pub envio: Notify,
     /// Mientras el celular la oiga, la PC se queda en silencio.
     solo_celular: AtomicBool,
     /// Lo de «Por app».
@@ -189,6 +205,14 @@ impl Mezcla {
             ondas: Mutex::default(),
             mirada: Mutex::default(),
             eleccion: Notify::new(),
+            colchon_musica: Mutex::new(Colchon::largo()),
+            musica_rota: AtomicBool::new(false),
+            llega_musica: AtomicBool::new(false),
+            musica_sonando: AtomicBool::new(false),
+            volumen_musica: AtomicU8::new(musica::Ajustes::default().volumen),
+            volumen_movido: Notify::new(),
+            parar_musica: AtomicU16::new(0),
+            envio: Notify::new(),
             solo_celular: AtomicBool::new(false),
             apps: Mutex::default(),
             muestras: Mutex::default(),
@@ -239,6 +263,56 @@ impl Mezcla {
 
     pub fn fijar_parlante(&self, parlante: bool) {
         self.parlante.store(parlante, Ordering::Relaxed);
+    }
+
+    pub fn llega_musica(&self) -> bool {
+        self.llega_musica.load(Ordering::Relaxed)
+    }
+
+    /// Anota si el celular manda su sonido y devuelve lo que había. Al cambiar,
+    /// el colchón se vacía: lo que llegó tarde no es del envío que empieza.
+    pub fn fijar_llega_musica(&self, llega: bool) -> bool {
+        let antes = self.llega_musica.swap(llega, Ordering::Relaxed);
+        if antes != llega {
+            *cerrojo(&self.colchon_musica) = Colchon::largo();
+            self.envio.notify_one();
+        }
+        antes
+    }
+
+    /// Cada sesión empieza sin música y sin ningún «Parar»: si no, un celular
+    /// que reconecta se apagaría solo.
+    pub fn reiniciar_musica(&self) {
+        self.parar_musica.store(0, Ordering::Relaxed);
+        self.fijar_llega_musica(false);
+        *cerrojo(&self.colchon_musica) = Colchon::largo();
+    }
+
+    /// Pide al celular que deje de enviar. El 0 es «ninguno»: se salta.
+    pub fn parar_musica(&self) {
+        let sube = |n: u16| Some(n.checked_add(1).unwrap_or(1));
+        let _ = self.parar_musica.try_update(Ordering::Relaxed, Ordering::Relaxed, sube);
+    }
+
+    /// Lo que hay que contarle al celular de su música: si suena y el último
+    /// «Parar».
+    pub(crate) fn recibe(&self) -> (bool, u16) {
+        let sonando = self.llega_musica() && self.musica_sonando.load(Ordering::Relaxed);
+        (sonando, self.parar_musica.load(Ordering::Relaxed))
+    }
+
+    pub(crate) fn fijar_musica_sonando(&self, sonando: bool) {
+        self.musica_sonando.store(sonando, Ordering::Relaxed);
+    }
+
+    pub fn volumen_musica(&self) -> u8 {
+        self.volumen_musica.load(Ordering::Relaxed)
+    }
+
+    /// Lo mueven la barra y las teclas del celular: gana lo último.
+    pub fn fijar_volumen_musica(&self, volumen: u8) {
+        self.volumen_musica.store(volumen.min(100), Ordering::Relaxed);
+        self.volumen_movido.notify_one();
     }
 
     pub fn solo_celular(&self) -> bool {

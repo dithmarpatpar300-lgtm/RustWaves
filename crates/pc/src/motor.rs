@@ -20,13 +20,14 @@ use tokio::time::MissedTickBehavior;
 
 use crate::captura;
 use crate::fichas::{self, Fecha, Fichas};
+use crate::musica;
 use crate::plataforma::Microfono;
 use crate::porapp::{PorApp, Sesiones, Turno};
 use crate::recepcion::{Aviso, atender};
 use crate::red::{PUERTO, direccion_local, direcciones_privadas};
-use crate::salida::suena_por_el_cable;
+use crate::salida::{abrir_musica, destino_de_musica, general, salidas_de_musica, suena_por_el_cable};
 use crate::silencio::{self, Salidas, Silencio};
-use crate::{CABLE, Destino, Estado, Mezcla, Salida, abrir, cerrojo, clave, por_defecto, prioridad, salidas};
+use crate::{Aparato, CABLE, Destino, Estado, Mezcla, Salida, abrir, cerrojo, clave, por_defecto, prioridad, salidas};
 
 /// Lo que dura una prueba de micrófono.
 pub const PRUEBA: Duration = Duration::from_secs(8);
@@ -48,6 +49,13 @@ fn toca_reabrir(puesto: Option<(bool, bool)>, cable: bool, elegida: bool) -> boo
     puesto.is_some_and(|(esta, recien)| recien || !elegida && esta != cable)
 }
 
+/// Si en esta vuelta del reloj se miran otra vez las salidas para la música.
+/// En Linux, con ella `abierta`, siempre: al quitar la salida, el sistema pasa
+/// el sonido a otra sin avisar, y puede ser la muda del micrófono.
+fn toca_mirar(vuelta: u32, abierta: bool, en_linux: bool) -> bool {
+    vuelta == 0 || en_linux && abierta
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Conexion {
     #[default]
@@ -57,6 +65,19 @@ pub enum Conexion {
     Perdida,
     /// El celular se despidió.
     Fuera,
+}
+
+/// Lo que pasa con la música del celular.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Llegada {
+    /// No ha enviado nada en esta sesión.
+    #[default]
+    Espera,
+    Suena,
+    /// Suena, pero una app no se deja copiar (vacío, no se sabe cuál).
+    Negada(String),
+    /// Enviaba y dejó de hacerlo.
+    Cortado,
 }
 
 /// Por qué no hay un código que enseñar.
@@ -104,6 +125,17 @@ pub struct Vista {
     pub oido: bool,
     /// Se pidió, pero no se pudo capturar.
     pub sin_captura: bool,
+    /// Lo que pasa con la música del celular, y de qué es (vacío, de todo).
+    pub llegada: Llegada,
+    pub fuente_musica: String,
+    /// El volumen de esa música, de 0 a 100 (80 de fábrica).
+    pub volumen_musica: u8,
+    /// Por dónde suena (su `id`) y por dónde puede sonar. Se miran mientras
+    /// llega.
+    pub salida_musica: Option<String>,
+    pub salidas_musica: Vec<Aparato>,
+    /// Llega música y no hay dónde tocarla.
+    pub sin_salida_musica: bool,
     /// Hay más de una red: el código puede apuntar a la que no es.
     pub varias_redes: bool,
     pub codigo_fallido: Option<FalloCodigo>,
@@ -116,7 +148,19 @@ pub struct Vista {
 impl Vista {
     /// Si cerrar el programa ahora cortaría algún sonido.
     pub fn suena(&self) -> bool {
-        self.conexion == Conexion::Conectado && (self.mic != Mic::Apagado || self.parlante)
+        self.conexion == Conexion::Conectado && (self.mic != Mic::Apagado || self.parlante || self.llega())
+    }
+
+    /// Si el celular está mandando su música.
+    pub(crate) fn llega(&self) -> bool {
+        matches!(self.llegada, Llegada::Suena | Llegada::Negada(_))
+    }
+
+    /// Si enviaba, se cortó; si no, todo sigue como estaba.
+    fn cortar_llegada(&mut self) {
+        if self.llega() {
+            self.llegada = Llegada::Cortado;
+        }
     }
 
     /// Cómo se llama, o algo legible si no lo dijo o vino en blanco.
@@ -148,6 +192,7 @@ impl Vista {
                 (self.parlante, self.oido, self.sin_captura) = (false, false, false);
                 // Del celular anterior no se hereda la versión.
                 self.equipo = None;
+                (self.llegada, self.fuente_musica) = (Llegada::Espera, String::new());
                 self.visto(*huella);
                 // De quien ya estaba emparejado sin ficha no se inventa la fecha.
                 if *por_codigo {
@@ -156,7 +201,13 @@ impl Vista {
                 }
             }
             // Lo último que manda un celular recién olvidado no cuenta.
-            Aviso::Celular(..) | Aviso::Microfono(..) | Aviso::Voz(_) | Aviso::Equipo(_) if self.huella.is_none() => {}
+            Aviso::Celular(..) | Aviso::Microfono(..) | Aviso::Voz(_) | Aviso::Equipo(_) | Aviso::Envio { .. }
+                if self.huella.is_none() => {}
+            Aviso::Envio { enviando: true, fuente, negada } => {
+                self.llegada = negada.clone().map_or(Llegada::Suena, Llegada::Negada);
+                self.fuente_musica.clone_from(fuente);
+            }
+            Aviso::Envio { enviando: false, .. } => self.cortar_llegada(),
             Aviso::Equipo(equipo) => self.equipo = Some(*equipo),
             Aviso::Celular(mic, nombre) => {
                 (self.conexion, self.mic) = (Conexion::Conectado, *mic);
@@ -182,6 +233,7 @@ impl Vista {
                 self.conexion = if *corte == Corte::Adios { Conexion::Fuera } else { Conexion::Perdida };
                 (self.mic, self.usado) = (Mic::Apagado, None);
                 (self.parlante, self.oido) = (false, false);
+                self.cortar_llegada();
                 self.visto(*huella);
             }
             Aviso::Desconectado(..) => {}
@@ -296,6 +348,12 @@ pub enum Orden {
     PorApp(bool),
     /// Mandar esa app al celular, o dejarla en la PC.
     ElegirApp(u16, bool),
+    /// A qué volumen suena la música del celular, de 0 a 100.
+    VolumenMusica(u8),
+    /// Por qué salida suena, con el `id` de [`Vista::salidas_musica`].
+    SalidaMusica(String),
+    /// Pedir al celular que deje de enviar.
+    PararMusica,
     /// Crear un código de emparejamiento nuevo.
     Invitar,
     /// Cerrar el aviso de recién emparejado o el código.
@@ -463,7 +521,7 @@ impl Escucha {
                 Aviso::Desconectado(h, _) => suyo.decir(format!("Se desconectó: {h}")),
                 Aviso::NoSeGuardo(e) => suyo.decir(format!("No se pudo guardar el emparejamiento: {e}")),
                 Aviso::Celular(..) | Aviso::Microfono(..) | Aviso::Voz(_) | Aviso::Parlante(..) | Aviso::SinNoticias => {}
-                Aviso::Equipo(_) => {}
+                Aviso::Equipo(_) | Aviso::Envio { .. } => {}
             }
             // Uno que se olvidó mientras entraba ya no cuenta.
             if let Aviso::Conectado(huella, _) = &aviso
@@ -478,6 +536,7 @@ impl Escucha {
             let usado = vista.usado.clone();
             let parlante = (vista.parlante, vista.oido, vista.sin_captura);
             let equipo = vista.equipo;
+            let musica = (vista.llegada.clone(), vista.fuente_musica.clone());
             let ficha = de(&vista);
             // La voz se relee con el cerrojo: la ventana pudo cambiarla después.
             let aviso = match aviso {
@@ -496,6 +555,8 @@ impl Escucha {
             let cambio = ficha != ahora
                 || usado != vista.usado
                 || equipo != vista.equipo
+                || musica.0 != vista.llegada
+                || musica.1 != vista.fuente_musica
                 || parlante != (vista.parlante, vista.oido, vista.sin_captura)
                 || antes != (vista.conexion, vista.mic, vista.huella, vista.codigo_fallido);
             drop(vista);
@@ -557,6 +618,58 @@ fn reabrir(salida: &mut Option<Salida>, mezcla: &Arc<Mezcla>, nombre: &Option<St
     *salida = abrir_salida(mezcla, nombre, compartido).ok();
 }
 
+/// Abre, cambia o cierra la salida de la música según lo que llegue. `mirar`:
+/// releer qué salidas hay.
+fn seguir_musica(
+    abierta: &mut Option<(String, Salida)>,
+    elegida: Option<&str>,
+    mirar: bool,
+    mezcla: &Arc<Mezcla>,
+    compartido: &Compartido,
+) {
+    if !mezcla.llega_musica() {
+        *abierta = None;
+        mezcla.musica_rota.store(false, Ordering::Relaxed);
+        mezcla.fijar_musica_sonando(false);
+        compartido.marcar(|v| &mut v.sin_salida_musica, false);
+        return;
+    }
+    if mezcla.musica_rota.swap(false, Ordering::Relaxed) {
+        *abierta = None;
+        compartido.decir("Falló la salida de la música.");
+    }
+    if mirar || abierta.is_none() {
+        let hay = salidas_de_musica();
+        let destino = destino_de_musica(elegida, general().as_deref(), &hay);
+        if abierta.as_ref().map(|(id, _)| id) != destino.as_ref() {
+            // La anterior se cierra antes de abrir la otra.
+            drop(abierta.take());
+            *abierta = destino.clone().and_then(|id| abrir_musica(mezcla, &id).ok().map(|salida| (id, salida)));
+        }
+        let mut vista = cerrojo(&compartido.vista);
+        let cambio = vista.salidas_musica != hay || vista.salida_musica != destino;
+        (vista.salidas_musica, vista.salida_musica) = (hay, destino);
+        drop(vista);
+        if cambio {
+            (compartido.oyente.cambio)();
+        }
+    }
+    mezcla.fijar_musica_sonando(abierta.is_some());
+    compartido.marcar(|v| &mut v.sin_salida_musica, abierta.is_none());
+}
+
+/// Anota y enseña el volumen de la música, lo haya movido la barra o el
+/// celular; `true` si cambió y hay que guardarlo.
+fn anotar_volumen(mezcla: &Mezcla, ajustes: &mut musica::Ajustes, compartido: &Compartido) -> bool {
+    let volumen = mezcla.volumen_musica();
+    if volumen == ajustes.volumen {
+        return false;
+    }
+    ajustes.volumen = volumen;
+    compartido.cambiar(|v| v.volumen_musica = volumen);
+    true
+}
+
 fn anunciar(escucha: &Escucha, ip_elegida: bool, compartido: &Compartido) {
     compartido.decir(format!("RustWaves escucha en {}.", escucha.servidor.direccion()));
     let privadas = direcciones_privadas();
@@ -582,7 +695,9 @@ async fn correr(
     let mut ip = o.ip.or_else(direccion_local);
     // Antes de escuchar: el primero que entre ya encuentra sus ajustes.
     let fichas = fichas::cargar(&o.carpeta);
-    compartido.cambiar(|v| v.fichas = fichas);
+    let mut ajustes = musica::cargar(&o.carpeta);
+    mezcla.fijar_volumen_musica(ajustes.volumen);
+    compartido.cambiar(|v| (v.fichas, v.volumen_musica) = (fichas, ajustes.volumen));
     let mut escucha = ip.map(|ip| Escucha::abrir(&o.carpeta, ip, &mezcla, &compartido)).transpose()?;
     // Con el candado de la escucha ya tomado. Va antes que `salida`: al cerrar
     // primero se corta el sonido y después se quita el micrófono.
@@ -593,6 +708,11 @@ async fn correr(
     let mut revision: Option<JoinHandle<Option<(bool, bool)>>> = None;
     let mut sin_revisar = 0;
     let mut salida = abrir_salida(&mezcla, &o.salida, &compartido).ok();
+    // La de la música solo se abre mientras el celular envía; las salidas se
+    // vuelven a mirar cada cinco vueltas del reloj, o según `toca_mirar`.
+    let mut musica_abierta: Option<(String, Salida)> = None;
+    let mut vueltas_musica = 0;
+    let mut ajustes_sin_guardar = false;
     // Sin red la lista se puede ver y olvidar igual.
     if escucha.is_none() && let Ok(c) = confianza(&o.carpeta) {
         compartido.cambiar(|v| v.conocidos = c.lista());
@@ -663,6 +783,14 @@ async fn correr(
                     mezcla.elegir_app(id, si);
                     (compartido.oyente.cambio)();
                 }
+                // Se anota abajo, igual que el que pide el celular.
+                (Some(Orden::VolumenMusica(volumen)), _) => mezcla.fijar_volumen_musica(volumen),
+                (Some(Orden::SalidaMusica(id)), _) => {
+                    (ajustes.salida, ajustes_sin_guardar) = (Some(id), true);
+                    seguir_musica(&mut musica_abierta, ajustes.salida.as_deref(), true, &mezcla, &compartido);
+                }
+                // La sesión abierta se lo dice al celular enseguida.
+                (Some(Orden::PararMusica), _) => mezcla.parar_musica(),
                 (Some(Orden::Invitar), Some(e)) => e.invitar(&compartido),
                 (Some(Orden::Entendido), e) => {
                     if let Some(e) = e {
@@ -685,6 +813,7 @@ async fn correr(
                         }
                         if v.huella == Some(huella) {
                             (v.huella, v.conexion, v.mic) = (None, Conexion::Esperando, Mic::Apagado);
+                            v.llegada = Llegada::Espera;
                         }
                     });
                     match &hecho {
@@ -763,6 +892,14 @@ async fn correr(
                 }
             }
             _ = mezcla.eleccion.notified() => mirar_apps(&mut por_app, &mezcla, &compartido),
+            // Empezó o dejó de llegar: no se espera al reloj.
+            _ = mezcla.envio.notified() => {
+                vueltas_musica = 0;
+                seguir_musica(&mut musica_abierta, ajustes.salida.as_deref(), true, &mezcla, &compartido);
+            }
+            _ = mezcla.volumen_movido.notified() => {
+                ajustes_sin_guardar |= anotar_volumen(&mezcla, &mut ajustes, &compartido);
+            }
             _ = medidor.tick(), if mezcla.mirando() => mezcla.publicar_niveles(&por_app.niveles()),
             _ = reloj.tick() => {
                 // Red: se reabre si la escucha murió o si la PC cambió de dirección.
@@ -810,6 +947,15 @@ async fn correr(
                     }
                 }
                 compartido.guardar_fichas(&o.carpeta);
+                // Si no se pudo, se reintenta en la vuelta siguiente.
+                if ajustes_sin_guardar {
+                    ajustes_sin_guardar = musica::guardar(&o.carpeta, &ajustes).is_err();
+                }
+
+                // Una salida de música rota o sin abrir se reintenta aquí.
+                vueltas_musica = (vueltas_musica + 1) % 5;
+                let mirar = toca_mirar(vueltas_musica, musica_abierta.is_some(), cfg!(target_os = "linux"));
+                seguir_musica(&mut musica_abierta, ajustes.salida.as_deref(), mirar, &mezcla, &compartido);
 
                 if mezcla.salida_rota.swap(false, Ordering::Relaxed) {
                     if let Some(fallo) = cerrojo(&mezcla.fallo_salida).take() {
@@ -866,6 +1012,10 @@ async fn correr(
         }
     }
     compartido.guardar_fichas(&o.carpeta);
+    // El último pudo moverse justo antes de salir.
+    if anotar_volumen(&mezcla, &mut ajustes, &compartido) || ajustes_sin_guardar {
+        let _ = musica::guardar(&o.carpeta, &ajustes);
+    }
     mezcla.fin.store(true, Ordering::Relaxed);
     Ok(())
 }
@@ -942,6 +1092,41 @@ mod pruebas {
         v.aplicar(&buds);
         v.aplicar(&Aviso::Conectado(h, false));
         assert_eq!(v.usado, None);
+    }
+
+    #[test]
+    fn la_musica_del_celular_se_cuenta_segun_lo_que_dice() {
+        let h = huella();
+        let envio = |enviando, negada: Option<&str>| Aviso::Envio {
+            enviando,
+            fuente: "Spotify".into(),
+            negada: negada.map(str::to_string),
+        };
+        let mut v = Vista::default();
+        // De un celular que no está no queda nada.
+        v.aplicar(&envio(true, None));
+        assert_eq!(v.llegada, Llegada::Espera);
+        v.aplicar(&Aviso::Conectado(h, false));
+        // Sin haber enviado nunca, no hay nada que se corte.
+        v.aplicar(&envio(false, None));
+        assert_eq!((v.llegada.clone(), v.suena()), (Llegada::Espera, false));
+        v.aplicar(&envio(true, None));
+        assert_eq!((v.llegada.clone(), v.fuente_musica.as_str()), (Llegada::Suena, "Spotify"));
+        assert!(v.suena(), "cerrar o actualizar lo cortaría");
+        v.aplicar(&envio(true, Some("")));
+        assert_eq!(v.llegada, Llegada::Negada(String::new()));
+        v.aplicar(&envio(true, Some("Netflix")));
+        assert_eq!(v.llegada, Llegada::Negada("Netflix".into()));
+        assert!(v.suena());
+        v.aplicar(&envio(false, None));
+        assert_eq!((v.llegada.clone(), v.suena()), (Llegada::Cortado, false));
+        v.aplicar(&envio(false, None));
+        assert_eq!(v.llegada, Llegada::Cortado, "el latido lo repite");
+        v.aplicar(&envio(true, None));
+        v.aplicar(&Aviso::Desconectado(h, Corte::Otro));
+        assert_eq!(v.llegada, Llegada::Cortado);
+        v.aplicar(&Aviso::Conectado(huella(), false));
+        assert_eq!((v.llegada, v.fuente_musica.as_str()), (Llegada::Espera, ""));
     }
 
     #[test]
@@ -1060,6 +1245,25 @@ mod pruebas {
     }
 
     #[test]
+    fn el_volumen_se_anota_lo_mueva_quien_lo_mueva() {
+        let oyente = Oyente { cambio: Box::new(|| {}), decir: Box::new(|_| {}) };
+        let compartido = Compartido { vista: Mutex::default(), oyente, sin_guardar: AtomicBool::new(false) };
+        let mezcla = Mezcla::nueva(Duration::ZERO);
+        let mut ajustes = musica::Ajustes::default();
+        assert!(!anotar_volumen(&mezcla, &mut ajustes, &compartido), "sin cambios no se toca el disco");
+        prioridad::entorno().unwrap().block_on(async {
+            // Dos seguidos, como con la tecla mantenida: queda el último.
+            mezcla.fijar_volumen_musica(85);
+            mezcla.fijar_volumen_musica(90);
+            let aviso = tokio::time::timeout(Duration::from_secs(1), mezcla.volumen_movido.notified());
+            assert!(aviso.await.is_ok(), "el motor no se entera");
+        });
+        assert!(anotar_volumen(&mezcla, &mut ajustes, &compartido), "hay que guardarlo");
+        assert_eq!((ajustes.volumen, cerrojo(&compartido.vista).volumen_musica), (90, 90));
+        assert!(!anotar_volumen(&mezcla, &mut ajustes, &compartido));
+    }
+
+    #[test]
     fn la_salida_se_reabre_solo_si_el_microfono_cambio() {
         // Recién puesto: la que hubiera abierta ya no es la suya.
         assert!(toca_reabrir(Some((true, true)), true, false));
@@ -1072,6 +1276,15 @@ mod pruebas {
         assert!(!toca_reabrir(Some((false, false)), false, false));
         assert!(!toca_reabrir(Some((false, false)), true, true));
         assert!(!toca_reabrir(None, false, false));
+    }
+
+    #[test]
+    fn en_linux_las_salidas_se_miran_en_cada_vuelta_mientras_suena() {
+        assert!((0..5).all(|vuelta| toca_mirar(vuelta, true, true)));
+        for (abierta, en_linux) in [(true, false), (false, true), (false, false)] {
+            let miradas = (0..5).filter(|vuelta| toca_mirar(*vuelta, abierta, en_linux));
+            assert_eq!(miradas.count(), 1, "abierta {abierta}, Linux {en_linux}");
+        }
     }
 
     #[test]

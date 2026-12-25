@@ -3,6 +3,9 @@ package pe.rustwaves
 import android.content.Context
 import android.content.SharedPreferences
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /**
  * Lo que este celular recuerda. La voz se comparte con la PC, que es quien la
@@ -16,6 +19,7 @@ object Ajustes {
         datos = context.applicationContext.getSharedPreferences("ajustes", Context.MODE_PRIVATE)
         ingles = datos.getBoolean("ingles", Locale.getDefault().language != "es")
         voz = Voz.desempacar(datos.getInt("voz", Voz.DE_FABRICA.empacar()))
+        volumenes = leerVolumenes()
     }
 
     /** En memoria: se consulta en cada texto. */
@@ -56,6 +60,69 @@ object Ajustes {
     var pantalla: Boolean
         get() = datos.getBoolean("pantalla", false)
         set(valor) = datos.edit().putBoolean("pantalla", valor).apply()
+
+    // --- Lo que se envía a la PC. ---
+
+    /** El sentido del botón de la izquierda: enviar a la PC o, si no, oírla. */
+    var enviar: Boolean
+        get() = datos.getBoolean("enviar", false)
+        set(valor) = datos.edit().putBoolean("enviar", valor).apply()
+
+    /** Todo lo que suene; si no, solo [apps]. */
+    var todo: Boolean
+        get() = datos.getBoolean("enviarTodo", true)
+        set(valor) = datos.edit().putBoolean("enviarTodo", valor).apply()
+
+    /** Los paquetes elegidos. Sin [todo] y sin ninguno, no se envía nada. */
+    var apps: Set<String>
+        get() = datos.getStringSet("enviarApps", null)?.toSet() ?: emptySet()
+        set(valor) = datos.edit().putStringSet("enviarApps", valor).apply()
+
+    /** Si el celular calla mientras envía. */
+    var silenciar: Boolean
+        get() = datos.getBoolean("silenciar", true)
+        set(valor) = datos.edit().putBoolean("silenciar", valor).apply()
+
+    /** Ya se leyó el aviso propio que va antes del de Android. */
+    var avisoVisto: Boolean
+        get() = datos.getBoolean("avisoVisto", false)
+        set(valor) = datos.edit().putBoolean("avisoVisto", valor).apply()
+
+    /**
+     * El volumen que tenía cada salida que silenció el envío y aún no se
+     * devolvió, como lo anota [Envio]. En memoria: el disco va detrás.
+     */
+    var volumenes = emptyMap<Int, Int>()
+        private set
+
+    /** Las notas del volumen se escriben de a una y en orden. */
+    private val disco = Executors.newSingleThreadExecutor()
+
+    private fun leerVolumenes() = datos.getString("volumenes", "").orEmpty().split(' ').mapNotNull { nota ->
+        val partes = nota.split(':').mapNotNull(String::toIntOrNull)
+        if (partes.size == 2) partes[0] to partes[1] else null
+    }.toMap()
+
+    private fun escribirVolumenes(): Future<Boolean> {
+        val texto = volumenes.entries.joinToString(" ") { "${it.key}:${it.value}" }
+        return disco.submit(Callable { datos.edit().putString("volumenes", texto).commit() })
+    }
+
+    /** Espera al disco: si la app muere en silencio, la nota tiene que estar. */
+    fun anotarVolumen(salida: Int, volumen: Int): Boolean {
+        val antes = volumenes
+        volumenes = antes + (salida to volumen)
+        return escribirVolumenes().get().also { if (!it) volumenes = antes }
+    }
+
+    /**
+     * No espera al disco, que al apagar detendría la pantalla. Si la app muere
+     * antes, la nota sobra: al abrirla se ve que ya suena y se borra.
+     */
+    fun olvidarVolumen(salida: Int) {
+        volumenes = volumenes - salida
+        escribirVolumenes()
+    }
 }
 
 /** El texto en el idioma elegido. */

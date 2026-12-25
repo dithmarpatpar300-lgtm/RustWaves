@@ -1,0 +1,256 @@
+<h1 align="center">Historial de cambios</h1>
+
+<p align="center"><a href="CHANGELOG.md">English</a> · <b>Español</b></p>
+
+Qué cambió en cada versión de [RustWaves](README.es.md), qué se midió y qué sigue sin probar. La más nueva va primero.
+
+Las cinco primeras versiones salieron el mismo día, el 2026-12-24, y la 0.5.0 un día después. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+
+## 0.5.0 · 2026-12-25
+
+El celular también suena en la PC, como si la PC fuera su parlante. La primera prueba en un celular real no salió bien; tras los arreglos, la segunda sí, pero fue **corta: dos envíos, de 42 y 4 segundos, en un solo celular**.
+
+**Nuevo**
+
+- **Oír en la PC lo que suena en el celular,** en estéreo: todo o solo las apps que elijas. Se enciende con **Enviar** en el celular. En la PC eliges el volumen y la salida, y puedes tocar **Parar**.
+- La PC no puede encender el envío ni elegir qué se manda. El sonido nunca sale por el cable del micrófono.
+- Mientras envías, el celular se queda en silencio y sus teclas de volumen suben y bajan la PC. Para oírlo en los dos, desmarca **Silenciar este celular**. Al parar recupera su volumen.
+- Android pide permiso cada vez, con el mismo diálogo que usa para grabar la pantalla. RustWaves solo copia el sonido, no la pantalla. También hace falta el permiso del micrófono, porque Android lo exige; enviar no enciende el micrófono.
+- No se guarda sonido. El celular recuerda qué apps elegiste y le dice su nombre a tu PC para mostrarlo.
+- **Ajustes y ayuda, rediseñados** en la PC y en el celular, con una página nueva: **Acerca de RustWaves**. En el celular, las hojas siguen tu dedo al arrastrar su barrita.
+
+**Arreglado**
+
+- Tras un corte breve de wifi, la voz y el sonido de la PC seguían callados aunque la red ya estuviera bien. Pasa en la 0.4.1. En una red simulada ahora vuelven casi al momento.
+- Tras más de 5 segundos sin que llegara nada, se perdía el primer medio segundo de sonido.
+- En el celular, al apagar **Oír la PC** la pantalla podía quedarse quieta 1 segundo. Ya no espera a que termine el sonido, y en la segunda prueba en un celular real no se quedó quieta.
+
+**Medido**
+
+En una red simulada dentro de una sola PC, no en un wifi real.
+
+| Situación | 0.4.1 | 0.5.0 | |
+| :--- | :--- | :--- | :--- |
+| Corte de 0,5 a 6 s: la voz vuelve en | 0,6 a 2,4 s | 8 a 37 ms | Mejor * |
+| Lo mismo, el sonido de la PC | hasta 2 s; en los de 4 y 6 s no volvió durante la prueba | 3 a 49 ms | Mejor * |
+| Red muy lenta en responder (400 ms de ida y vuelta): retraso de la voz | 210 ms | 308 ms | **Peor** * |
+| Red lentísima en responder (500 ms), con la música al máximo | llega todo | llega el 83 % de la voz y el 80 % de la música | **Peor** |
+| Wifi casi caído (25 KB/s): voz que llega | 90 a 92 % | 100 % en una prueba y 77 % en otra | Depende de la red |
+
+\* Medido antes del último ajuste de la red y no repetido después.
+
+- **Del celular a la PC:** 260 a 270 ms de retraso en una hora simulada, sin silencios; 320 a 390 ms con pérdidas del 1 al 5 % y atascos de hasta 300 ms. Es solo el tramo de la red y la espera de la PC, no el retraso total.
+- **Copiar el sonido con el celular bloqueado y en silencio:** 6 min 40 s sin cortes, una sola vez, en un celular real pero con una app de prueba.
+
+**Todavía no**
+
+- **Primera prueba en un celular real, con una versión anterior:** el celular volvió a sonar al subirle el volumen, y hubo cortes. En uno faltaron unos 0,8 segundos: Samsung congeló la app al pasar a las apps recientes, y eso no se puede evitar desde RustWaves.
+- **Segunda prueba, con esta versión:** la tecla de subir volumen fue a la PC y el celular volvió a callar en cada paso; al parar recuperó su volumen. No se midieron los cortes.
+- **Sin probar mientras se envía, en un celular real:** la tecla de bajar volumen, la pantalla apagada, pasar por las apps recientes, **Parar** en la PC, los audífonos Bluetooth y un corte de wifi. Tampoco una hora seguida, Android 10 a 16, otros modelos ni la salida de sonido en Linux.
+- Algunas apps no dejan copiar su sonido. No se envían llamadas, avisos ni alarmas.
+- **Enviar** y **Oír la PC** no van a la vez. El micrófono sí puede seguir encendido.
+- Una llamada corta el envío, y también unos 30 segundos sin señal. No vuelve solo: hay que tocar **Enviar** y aceptar otra vez el permiso.
+- La PC espera al menos 250 ms para que el sonido no se corte. Sirve para música y pódcast; con un video, el sonido irá tarde.
+- Si la única app elegida no deja copiar y el celular está en silencio, no se oye en ningún lado. Hay un aviso nuevo para ese caso, probado solo en el emulador.
+- Si Android cierra la app a la fuerza mientras envías, el celular sigue en silencio hasta que la abras otra vez. Si además ya habías quitado los audífonos, puede que tengas que tocar el volumen.
+- Con todo el sonido elegido, un video que una app muestra sin sonido podría oírse en la PC. No se ha comprobado.
+
+**Al actualizar**
+
+- Para enviar el sonido del celular, actualiza **la PC y el celular**. Con la 0.4.1 en un lado, la voz y el sonido de la PC siguen funcionando (prueba en una PC, no con aparatos, y anterior a los arreglos del corte de wifi).
+- Aunque no uses **Enviar**, conviene actualizar los dos. Volver antes tras un corte depende del equipo que envía: el celular para la voz, la PC para su sonido. Si el que recibe sigue en la 0.4.1 y el wifi retiene más de unos 4 segundos y los suelta de golpe, lo nuevo podría tardar hasta cerca de 1 segundo, más que hoy. Sale de leer el código; no se midió con versiones mezcladas.
+
+## 0.4.1 · 2026-12-24, 22:35
+
+RustWaves avisa cuando hay una versión nueva y se actualiza desde la app. El sonido y la conexión no cambiaron.
+
+**Nuevo**
+
+- Busca una versión nueva una vez al día y avisa. Se puede apagar. Nada se baja ni se instala sin tu toque.
+- **Actualizar** funciona en Windows (instalado con `setup-rustwaves.exe`, o portable) y en Android. Las copias del `.msi` y Linux abren la página de descarga.
+- Cada descarga se comprueba con nuestra propia firma.
+- En Windows, si la versión nueva no abre, vuelve la anterior. En Android no hay vuelta atrás.
+- La barra de descarga dibuja tres ondas que se mueven según la velocidad.
+- Desde esta versión, RustWaves lee por su cuenta un archivo pequeño de GitHub una vez al día. GitHub ve tu dirección IP; no se manda nada tuyo.
+
+**Mejor**
+
+- La PC y el celular se dicen su versión y avisan cuál hay que actualizar.
+
+**Arreglado**
+
+- Con el `.msi`, si la instalación de una versión nueva fallaba, podías quedarte sin ninguna. Se halló leyendo el código, no por un caso real, y no se ha probado con una instalación que falle. No salió en las notas de la versión.
+
+**Todavía no**
+
+- La actualización se ensayó con versiones de prueba en una PC, en el emulador y en un celular real, siempre con Android 17. Una actualización real desde GitHub no ha ocurrido: la primera será la siguiente versión.
+- Play Protect bloqueó la actualización en el emulador y en el celular real. Solo se instaló con **Más detalles → Instalar de todas formas**.
+- Sin ensayar: la portable en una memoria FAT32 o exFAT, y actualizar desde una cuenta de Windows sin permisos de administrador.
+- Tras actualizar en Windows, el archivo bajado queda guardado: unos 4,6 MB en la copia instalada. En la portable también, según el código.
+- Si abres la portable por un enlace de carpeta, pueden quedar dos copias abiertas al actualizar.
+- Los programas de Windows siguen sin estar firmados.
+- Tras un corte breve de wifi, el sonido tarda en volver, igual que en la 0.4.0. Se descubrió después de publicarla.
+
+**Al actualizar**
+
+- Desde la 0.4.0 o una anterior, actualiza **la PC y el celular** a mano, por única vez.
+- La 0.4.1 y la 0.4.0 funcionan juntas en los dos sentidos: probado con un celular real y una compilación temprana de la 0.4.1. Con la 0.1.0 a la 0.3.0 solo hay pruebas automáticas y lectura del código.
+
+## 0.4.0 · 2026-12-24, 18:49
+
+El celular también es el parlante de la PC, y llega una versión experimental para Linux.
+
+**Nuevo**
+
+- **Parlante:** escucha en el celular lo que suena en tu PC con Windows, en estéreo. Empieza apagado en cada conexión.
+- **Por app:** eliges qué programas van al celular y el resto se queda en la PC. Al apagar, cada uno recupera su volumen; si lo cerraste antes, lo recupera cuando vuelva a estar abierto junto con RustWaves.
+- **Solo el celular:** la PC se calla mientras el celular la oye. Su sonido vuelve al apagar, al perder el celular o al cerrar; tras un cierre de golpe, al volver a abrir RustWaves.
+- Aviso si Windows está sonando por **CABLE Input**: en ese caso tus llamadas oirían todo lo de la PC.
+- Guía para configurar dentro de la app, en la PC y en el celular, con detección de VB-CABLE.
+- **Linux x64, experimental:** el celular como micrófono, sin controlador aparte.
+
+**Mejor**
+
+- Las ondas se dibujan con los graves, medios y agudos de lo que de verdad suena, igual en la PC y en el celular.
+- Pantalla nueva en el celular: escuchar en un lado y hablar en el otro.
+- Con la red atascada se tira el sonido más viejo en vez de mandarlo tarde. Vale también para la voz. No se midió contra la 0.3.0.
+
+**Arreglado**
+
+- **Copiar** en la PC no llegaba al portapapeles de Windows: al pegar no salía nada nuevo. El fallo estaba desde la 0.1.0.
+- Si la PC cambiaba de red con el celular conectado y tocabas **Olvidar**, el celular podía seguir mandando voz hasta irse. Se halló leyendo el código, no por un caso real. No salió en las notas de la versión.
+
+**Medido**
+
+- **Parlante, 10,5 minutos:** 1 salto de 210 ms, al llegar una notificación, y cerca de 0,15 s sin sonido en total. Un celular real, wifi de casa, pantalla casi siempre apagada, una sola vez y con una compilación anterior a la publicada.
+- No hay medida del consumo con el parlante ni con las ondas nuevas.
+
+**Todavía no**
+
+- Linux se probó solo dentro de Windows (WSL), con un celular real. La voz llegó, pero en la prueba automática el sonido sale con huecos. Nadie lo ha probado en una PC con Linux de verdad. En Linux no hay parlante, y la clave no se guarda cifrada: la protege el permiso del archivo.
+- Sin probar en el parlante: la pausa con una llamada real, audífonos con cable, USB-C o Bluetooth, y la wifi que se va y vuelve.
+- Sin probar: los primeros pasos desde cero con la guía nueva.
+- Con **Por app**, si eliges un programa que abre otros (una tienda de juegos, por ejemplo) y suena un juego abierto desde él, la tienda puede llegar sin sonido; si eliges los dos, el juego puede llegar doble. Sale de leer el código.
+- Tras un corte breve de wifi, la voz y el sonido de la PC tardan en volver aunque la red ya esté bien. Se descubrió después de publicarla; no se comprobó en las versiones anteriores.
+- Probado solo en Windows 11 y en un modelo de celular.
+
+**Al actualizar**
+
+- Para usar el parlante, actualiza **la PC y el celular**. Con una versión anterior en un lado, la voz sigue funcionando; sale de leer el código, no de una prueba con aparatos.
+
+## 0.3.0 · 2026-12-24, 11:14
+
+Una versión portable y todo en una sola descarga. El sonido no cambió.
+
+**Nuevo**
+
+- **Portable:** se extrae y funciona sin instalar, también desde una memoria USB. Sus datos quedan en la carpeta `datos`, al lado del programa. Se probó en una sola PC, también desde una memoria USB.
+- Un `.zip` con el instalador y el paquete VB-CABLE juntos.
+
+**Mejor**
+
+- **Iniciar con Windows** se refiere solo a la copia que estás usando: la instalada y la portable no se pisan.
+- Si ya hay otro RustWaves abierto, lo dice.
+
+**Todavía no**
+
+- VB-CABLE hay que instalarlo una vez en cada PC, como administrador, también con la portable.
+- La portable se empareja de nuevo en cada PC y en cada usuario de Windows.
+- Quien pueda escribir en la carpeta de la portable puede cambiar el programa y autorizar otro celular: no prestes esa memoria.
+- Sin probar entonces: audífonos con cable, desinstalar, el `.msi`, VB-CABLE en una PC limpia, la portable en una segunda PC, **Iniciar con Windows** con las dos copias y la app 0.3.0 en un celular.
+- No se hicieron medidas nuevas.
+
+**Al actualizar**
+
+- Basta con actualizar **la PC**. En el celular es opcional: la app es la misma que en la 0.2.0, salvo el número de versión.
+
+## 0.2.0 · 2026-12-24, 10:39
+
+Se elige qué micrófono del celular escucha, y se recupera parte de la voz que se pierde en la red.
+
+**Nuevo**
+
+- Eliges el micrófono del celular, uno con cable o, desde Android 12, el de tus audífonos Bluetooth. RustWaves nunca pasa solo al Bluetooth.
+- La PC y el celular muestran qué micrófono está escuchando de verdad. En la 0.1.0, con audífonos Bluetooth puestos, podía escuchar el del celular sin decirlo.
+- Si el micrófono elegido se cae mientras hablas, sigue con el del celular y avisa. Desde ese momento se transmite lo que haya alrededor del celular.
+
+**Mejor**
+
+- Un trozo de voz perdido se recupera con el siguiente, en calidad **Normal** y **Alta**. En **Ahorro** no.
+
+**Medido**
+
+- **Voz recuperada:** en una prueba automática con una señal generada, el error del trozo perdido baja a la mitad o menos. No se midió cuántos cortes evita en una wifi real.
+- Tampoco se midió cuánta finura pierde la voz por llevar esa copia, ni si el celular gasta más.
+
+**Todavía no**
+
+- Por Bluetooth la voz tiene calidad de llamada, puede apagarse la cancelación de ruido del audífono y la captura **Sin tratar** no funciona: se usa **Natural**. Visto con un solo modelo de audífonos.
+- Sin probar entonces: audífonos con cable, desinstalar, el `.msi` y VB-CABLE en una PC limpia. Probado solo en Windows 11 y en un modelo de celular.
+
+**Al actualizar**
+
+- Actualiza **la PC y el celular**. Se instala encima y se conserva el emparejamiento.
+- Si actualizas solo uno, la voz debería seguir funcionando, pero no verás qué micrófono escucha y puede que no se recupere la voz perdida. Sale de leer el código y de pruebas automáticas, no de una prueba con aparatos.
+
+## 0.1.0 · 2026-12-24, 01:02
+
+Primera versión pública: el celular como micrófono de la PC.
+
+**Nuevo**
+
+- Discord, WhatsApp, Meet, Zoom u otro programa recibe tu voz al elegir **CABLE Output**. Necesita VB-CABLE, un controlador de otro autor.
+- Se empareja leyendo un código QR una vez; la primera lectura necesita internet. La PC recuerda varios celulares y suena uno a la vez.
+- Todo viaja cifrado por la red local y solo entran equipos emparejados. El micrófono solo se enciende con un toque en el celular. No se guarda audio.
+- La conexión vuelve sola tras un corte. Si pasa de unos 30 segundos, hay que tocar otra vez el micrófono.
+- Sigue enviando con la pantalla apagada, con una notificación fija para silenciar.
+- Si entra una llamada, el micrófono se silencia y queda bloqueado. Al colgar no vuelve solo.
+- Volumen, tres formas de captura, nivelar la voz, filtros, efectos y tres perfiles, compartidos entre la PC y el celular.
+- Protección contra el pitido. Lo corta antes y dura menos; no garantiza que no pite con el altavoz muy fuerte.
+- Calidad y respuesta a elegir. Español e inglés.
+- Instalador de Windows que también puede bajar VB-CABLE, un `.msi` solo con el programa y la app de Android.
+
+**Medido**
+
+El 22 y el 23 de diciembre, casi todo una sola vez, con compilaciones algo anteriores a la publicada. Salvo donde se dice otra cosa: un celular con Android 17 por wifi y la PC por cable, en el mismo router.
+
+| Situación | Resultado |
+| :--- | :--- |
+| Uso normal, unos 55 s | 2 trozos perdidos y 4 cortes; cada trozo dura 10 ms y llegan unos 100 por segundo |
+| Pantalla apagada 2 min, con el celular conectado por USB | Nada perdido; unos 70 cortes breves (cerca del 0,6 % del tiempo) y 20 a 30 ms más de retraso |
+| Wifi del celular apagado 10 s | Vuelve solo; unos 12 s de silencio |
+| PC al 100 % de carga, sin celular ni wifi | 1 o 2 huecos en 30 s y 3 en 60 s; la meta era ninguno |
+| Altavoz de la PC | Añade unos 32 ms. No es el retraso total |
+| Ventana de la PC | Pesa unos 8 MB; unos 80 MB de memoria; de 11 a 13 % de un núcleo dibujando la voz y cerca de 1 % en reposo. No quedó anotado cómo se midió. Otra lectura del 23, sin celular conectado: 71 MB y 0,3 % |
+
+**Todavía no**
+
+- Sin medir: el retraso total de la voz, una hora de uso seguido, y la batería y la temperatura del celular.
+- Al cerrar la ventana de la PC, el micrófono deja de funcionar.
+- Si cambia la dirección de la PC en la red, hay que emparejar de nuevo.
+- Alguien dentro de tu red podría estorbar el emparejamiento, y el cifrado no es resistente a computadoras cuánticas.
+- Los programas de Windows no están firmados: Windows puede avisar «Windows protegió su PC».
+- Sin probar entonces: desinstalar, el `.msi` y VB-CABLE en una PC limpia. Probado solo en Windows 11 y en un modelo de celular.
+- El botón **Copiar** de la PC no funcionaba. No se dijo entonces; se arregló en la 0.4.0.
+
+## Tamaño de las descargas
+
+En MB (un millón de bytes), según los archivos publicados en GitHub. Es lo que se baja, no lo que ocupa instalado.
+
+| Versión | Instalador | Portable | Todo en uno | `.msi` | Android | `.deb` | `.tar.gz` |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.4.1 | 4,60 | 6,10 | 5,76 | 3,78 | 8,20 | 3,96 | 4,78 |
+| 0.4.0 | 4,52 | 6,02 | 5,68 | 3,72 | 8,11 | 3,92 | 4,73 |
+| 0.3.0 | 4,26 | 5,72 | 5,42 | 3,50 | 7,92 | – | – |
+| 0.2.0 | 4,26 | – | – | 3,50 | 7,92 | – | – |
+| 0.1.0 | 4,25 | – | – | 3,49 | 7,89 | – | – |
+
+## Cómo se mide y qué no se puede asegurar
+
+- **Son pocas pruebas.** Casi todo se midió una vez, en una PC con Windows 11 y con un modelo de celular. En tu equipo y tu wifi puede ser distinto.
+- **Una red simulada no es tu wifi.** Sirve para comparar dos versiones en lo mismo, no para prometer una cifra.
+- **Entre las versiones publicadas no hay ninguna mejora de rendimiento medida.** Las cifras de consumo son de la 0.1.0, solo con el micrófono, y no se repitieron.
+- **«Sin probar» no quiere decir que falle.** Quiere decir que no lo sabemos.
+- **La seguridad la revisó el propio proyecto,** sobre todo leyendo el código. No hay una auditoría externa, y varios de los arreglos que salieron de esas revisiones no se revisaron otra vez.
+- **Si lo compilas tú:** el código publicado de la 0.2.0 y la 0.3.0 no armaba la app de Android en una máquina limpia, y el de la 0.4.0 no armaba el paquete de Linux. Las descargas no se vieron afectadas.
+- Si algo no coincide con lo que ves, dilo en [Issues](https://github.com/dithmarpatpar300-lgtm/RustWaves/issues).

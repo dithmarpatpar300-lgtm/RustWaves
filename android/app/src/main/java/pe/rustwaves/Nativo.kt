@@ -122,6 +122,70 @@ object Nativo {
     /** Lo mismo de lo de la PC, que viene en dos lados entrelazados. */
     external fun ondaPc(pcm: ShortArray, hasta: Int): Long
 
+    /** 10 ms de lo que suena en el celular: 960 muestras de dos lados entrelazados. */
+    external fun enviarMusica(id: Long, pcm: ShortArray): Boolean
+
+    /**
+     * Si se envía lo que suena, de qué (`fuente` vacía, de todo) y, con
+     * `hayNegada`, qué app no deja copiar (`negada` vacía, no se sabe cuál).
+     */
+    external fun avisarEnvio(id: Long, enviando: Boolean, fuente: String, hayNegada: Boolean, negada: String)
+
+    /** Si la PC sabe tocar lo del celular: -1 no ha dicho, 0 no, 1 sí. */
+    external fun sabeRecibir(id: Long): Int
+
+    /** Bit 0, la PC está sonando lo del celular; bit 1, pide parar. */
+    external fun recibe(id: Long): Int
+
+    /**
+     * Qué hacer con el volumen: 0 nada, 1 anotarlo y silenciar, 2 devolverlo, 3
+     * olvidar la nota, 4 contarlo con [teclaVolumen], 5 esperar a la primera
+     * tecla sin tocarlo. `anotado`: el de antes de silenciar, -1 sin nota, -2 no
+     * tocarlo más, -3 el silencio es de la persona. `teclas`, mueven la PC.
+     * `suSilencio`: está en silencio y no lo puso el envío.
+     */
+    external fun volumenEnvio(
+        anotado: Int,
+        salidaAnotada: Int,
+        actual: Int,
+        salida: Int,
+        quiero: Boolean,
+        teclas: Boolean,
+        suSilencio: Boolean,
+    ): Int
+
+    /**
+     * Algo movió el volumen estando callado en `reposo` (1 y en silencio, o 0;
+     * -1, en el silencio de la persona, sin saberlo). `antes` y `ahora`, los del
+     * aviso, o -1. Bits 0 y 1: 0 nada, 1 callar y bajar lo que pase del reposo,
+     * 2 volver a ponerlo, 3 anotar `antes`, que es el de la persona, y callar;
+     * desde el 2 y con signo, los pasos para la PC.
+     */
+    external fun teclaVolumen(
+        reposo: Int,
+        actual: Int,
+        antes: Int,
+        ahora: Int,
+        salida: Int,
+        salidaCallada: Int,
+        salidaMs: Long,
+    ): Int
+
+    /** Si la PC deja que el celular mueva su volumen: -1 no ha dicho, 0 no, 1 sí. */
+    external fun sabeVolumen(id: Long): Int
+
+    /** Sube o baja esos pasos lo que suena en la PC. */
+    external fun moverVolumen(id: Long, pasos: Int)
+
+    /**
+     * Cada 250 ms, con lo copiado (`oido`: 0 nada, 1 solo ceros, 3 sonido).
+     * `estado` es lo que devolvió la vez anterior (0 al empezar a enviar): bit 9,
+     * el celular no debe callar; bit 10, no llega sonido; y al cambiar de fuente
+     * se borran los bits 0 a 8, 10, 13 y 14. `callado`, el envío tiene el volumen
+     * en 0; `todo`, se envía todo lo que suene.
+     */
+    external fun vigilarCaptura(estado: Int, oido: Int, hayMedios: Boolean, callado: Boolean, todo: Boolean): Int
+
     external fun cerrar(id: Long)
 
     /** De dónde se lee la versión publicada. */

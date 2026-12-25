@@ -4,10 +4,11 @@ import android.content.Context
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 /** Algo que la pantalla debe contar. */
-enum class Aviso { LLAMADA, MICROFONO, EMPAREJAR, LECTOR, PERMISO_RED, PERMISO_MICROFONO, PARLANTE }
+enum class Aviso { LLAMADA, MICROFONO, EMPAREJAR, LECTOR, PERMISO_RED, PERMISO_MICROFONO, PERMISO_COPIAR, PARLANTE }
 
 /**
  * La conexión abierta y lo que se ve de ella. La comparten la pantalla y el
@@ -22,6 +23,13 @@ object Enlace {
 
     /** Abrir y cerrar, de a uno y fuera del hilo de la pantalla. */
     private val turno = Executors.newSingleThreadExecutor()
+
+    /**
+     * Abrir y soltar lo que suena y lo que se copia, de a uno y fuera del hilo
+     * de la pantalla: Android puede tardar en devolverlo. Lo siguiente no
+     * empieza hasta que acabó lo anterior.
+     */
+    val sonido: Executor = Executors.newSingleThreadExecutor()
 
     @Volatile var id = 0L
         private set
@@ -40,6 +48,9 @@ object Enlace {
     /** Se acaba de emparejar. */
     @Volatile var recien = false
 
+    /** Ya se abrió sola «Cómo se usa» desde que se emparejó: Android puede rehacer la pantalla. */
+    @Volatile var guiaPuesta = false
+
     @Volatile var hablando = false
 
     /** Suena aquí lo de la PC. */
@@ -48,8 +59,59 @@ object Enlace {
     /** Las bandas de lo de la PC, como las da [Nativo.ondaPc], para dibujarlo. */
     @Volatile var ondaPc = 0L
 
-    /** La pantalla está a la vista. Sin ella, sin hablar ni escuchar, no queda conexión. */
+    /** Se envía a la PC lo que suena aquí. */
+    @Volatile var enviando = false
+
+    /** El envío se cortó sin que nadie lo pidiera. */
+    @Volatile var envioCortado = false
+
+    /** Mientras se envía, el volumen de medios está en 0: aquí no suena. */
+    @Volatile var envioSilenciado = false
+
+    /** Las bandas de lo que se envía, como las da [Nativo.ondaPc], para dibujarlo. */
+    @Volatile var ondaEnvio = 0L
+
+    /** La app que no deja copiar su sonido; vacío, no se sabe cuál; `null`, ninguna. */
+    @Volatile var negada: String? = null
+        private set
+
+    /** De qué se envía, como se le contó a la PC; `null` si no se envía. */
+    private var fuente: String? = null
+
+    /** Le cuenta a la PC qué se le envía (`null`, ya nada; vacío, todo), solo si cambió. */
+    @Synchronized
+    fun contarEnvio(deQue: String?, sinCopiar: String?) {
+        if (deQue == fuente && sinCopiar == negada) return
+        fuente = deQue
+        negada = sinCopiar
+        if (id != 0L) avisarEnvio()
+    }
+
+    private fun avisarEnvio() = Nativo.avisarEnvio(id, fuente != null, fuente.orEmpty(), negada != null, negada.orEmpty())
+
+    /** -1 la PC no ha dicho qué es, 0 no sabe tocar lo del celular, 1 sí. */
+    val sabeRecibir: Int
+        get() = if (id == 0L) -1 else Nativo.sabeRecibir(id)
+
+    /** En la PC tocaron «Parar». Solo vale mientras se envía. */
+    val pideParar: Boolean
+        get() = id != 0L && Nativo.recibe(id) and 2 != 0
+
+    /** -1 la PC no ha dicho qué es, 0 no deja que el celular mueva su volumen, 1 sí. */
+    val sabeVolumen: Int
+        get() = if (id == 0L) -1 else Nativo.sabeVolumen(id)
+
+    /** Sube o baja esos pasos lo que suena en la PC. */
+    fun moverVolumen(pasos: Int) {
+        if (id != 0L) Nativo.moverVolumen(id, pasos)
+    }
+
+    /** La pantalla está a la vista. Sin ella y sin nada [enMarcha] no queda conexión. */
     @Volatile var visible = false
+
+    /** Se habla, se escucha o se envía. */
+    val enMarcha: Boolean
+        get() = hablando || oyendo || enviando
 
     /** -1 la PC no ha dicho qué es, 0 dice que no tiene parlante, 1 que sí. */
     val sabeParlante: Int
@@ -221,8 +283,8 @@ object Enlace {
     fun conectar(context: Context, denuevo: Boolean = false) {
         val app = context.applicationContext
         turno.execute {
-            // Sin pantalla, sin hablar ni escuchar no se abre nada.
-            if (!visible && !hablando && !oyendo) return@execute
+            // Sin pantalla y sin nada en marcha no se abre nada.
+            if (!visible && !enMarcha) return@execute
             if (id != 0L && !denuevo) return@execute
             val guardado = Boveda(app).leer() ?: return@execute
             soltar()
@@ -245,6 +307,7 @@ object Enlace {
                 abrir(partes[0].toLong())
                 boveda.guardar(identidad, partes[1])
                 pc = partes[1]
+                guiaPuesta = false
                 recien = true
             }.onFailure { fallo(Aviso.EMPAREJAR, it) }
             ocupado = false
@@ -266,7 +329,7 @@ object Enlace {
 
     /** Suelta la conexión si, al llegar su turno, nadie la usa. */
     fun cerrar() {
-        turno.execute { if (!visible && !hablando && !oyendo) soltar() }
+        turno.execute { if (!visible && !enMarcha) soltar() }
     }
 
     /**
@@ -290,6 +353,7 @@ object Enlace {
         id = nuevo
         Nativo.avisar(nuevo, mic, Build.MODEL)
         microfono?.let { (clase, respaldo, nombre) -> Nativo.avisarMicrofono(nuevo, clase, respaldo, nombre) }
+        if (fuente != null) avisarEnvio()
         calidad(Ajustes.voz.kbit)
     }
 

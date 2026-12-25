@@ -33,6 +33,9 @@ class Parlante : Service() {
     private var hilo: Thread? = null
     private var inicio = 0
 
+    /** Hasta qué «escuchar» de [pedidos] llegó a este servicio. */
+    private var atendido = 0
+
     /** Otra app pidió el sonido un momento (una llamada, un aviso hablado). */
     @Volatile private var pausa = false
     private var foco: AudioFocusRequest? = null
@@ -63,6 +66,7 @@ class Parlante : Service() {
         }
         startForeground(AVISO, notificacion(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         inicio = startId
+        atendido = pedidos
         if (hilo == null) empezar()
         return START_NOT_STICKY
     }
@@ -74,15 +78,20 @@ class Parlante : Service() {
 
     override fun onDestroy() {
         seguir.set(false)
-        hilo?.join(500)
-        hilo = null
+        // Un «escuchar» pedido después es de otro servicio: no se deshace.
+        if (atendido == pedidos) {
+            Enlace.oyendo = false
+            Enlace.oir(false)
+        }
         unregisterReceiver(desconexion)
-        foco?.let(audio::abandonAudioFocusRequest)
         despierto?.release()
         wifi?.release()
-        Enlace.oyendo = false
-        Enlace.ondaPc = 0L
-        Enlace.oir(false)
+        // Android tarda en soltar la pista y el foco: la pantalla no lo espera.
+        val (viejo, suyo) = hilo to foco
+        Enlace.sonido.execute {
+            viejo?.join(500)
+            suyo?.let(audio::abandonAudioFocusRequest)
+        }
         if (!Enlace.visible) Enlace.cerrar()
     }
 
@@ -92,10 +101,12 @@ class Parlante : Service() {
         .build()
 
     private fun empezar() {
+        val sigue = AtomicBoolean(true)
         val pedido = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(atributos())
             .setOnAudioFocusChangeListener { cambio ->
-                when (cambio) {
+                // Ya apagado, quien le quita el foco puede ser el siguiente parlante.
+                if (sigue.get()) when (cambio) {
                     // Otra app se queda con el sonido: se apaga, no se pelea.
                     AudioManager.AUDIOFOCUS_LOSS -> callar(this)
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> pausa = true
@@ -118,11 +129,11 @@ class Parlante : Service() {
             .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "rustwaves:parlante")
             .apply { acquire() }
         pausa = false
-        val sigue = AtomicBoolean(true)
         seguir = sigue
         Enlace.oyendo = true
         val suyo = inicio
-        hilo = Thread({ tocar(pista, sigue, suyo) }, "parlante").apply { start() }
+        // Suena cuando acabe el anterior: dos hilos a la vez se quitarían las tramas.
+        hilo = Thread({ tocar(pista, sigue, suyo) }, "parlante").also { Enlace.sonido.execute(it::start) }
     }
 
     /** `null` si el sistema no la abre. */
@@ -171,6 +182,7 @@ class Parlante : Service() {
             Enlace.aviso = Aviso.PARLANTE
         } finally {
             pista.release()
+            Enlace.ondaPc = 0L
         }
         // Con el número de arranque, un «escuchar» recién llegado no se pierde.
         if (sigue.get()) Handler(Looper.getMainLooper()).post { stopSelfResult(suyo) }
@@ -207,7 +219,13 @@ class Parlante : Service() {
         private const val TRAMA = 960
         private const val TOPE_MS = 12 * 60 * 60 * 1000L
 
+        /** Cuántas veces se pidió escuchar. Solo en el hilo principal. */
+        private var pedidos = 0
+
         fun oir(context: Context) {
+            pedidos++
+            // Oír la PC y enviarle lo de aquí no van a la vez.
+            if (Enlace.enviando) Envio.apagar(context)
             Enlace.oir(true)
             Enlace.oyendo = true
             context.startForegroundService(Intent(context, Parlante::class.java).setAction(OIR))
@@ -216,6 +234,8 @@ class Parlante : Service() {
         fun callar(context: Context) {
             // Primero se le dice a la PC: la pantalla no debe volver a encenderlo.
             Enlace.oir(false)
+            // La pantalla lo muestra ya, sin esperar a que el servicio acabe.
+            Enlace.oyendo = false
             context.stopService(Intent(context, Parlante::class.java))
         }
     }

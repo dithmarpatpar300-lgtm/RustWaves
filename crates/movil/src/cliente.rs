@@ -1,18 +1,18 @@
-//! El lado del celular: emparejar, mantener la conexión, mandar la voz y
-//! recibir la música.
+//! El lado del celular: emparejar, mantener la conexión, mandar la voz y lo
+//! que suena en él, y recibir la música de la PC.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use audio::MAX_CARGA;
 use audio::codec::Codificador;
 use audio::trama::{CABECERA, Trama};
+use audio::{MAX_CARGA, MUESTRAS_MUSICA};
 use bytes::{Bytes, BytesMut};
 use enlace::Error;
 use enlace::estado::{
-    App, CAP_PARLANTE, CAP_POR_APP, Clase, Equipo, Escucha, LATIDO_HABLANDO, LATIDO_QUIETO, Mensaje, Mic, Modo,
-    Pedido, SILENCIO,
+    App, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo, Escucha, LATIDO_HABLANDO,
+    LATIDO_QUIETO, Mensaje, Mic, Modo, Pedido, SILENCIO, es_posterior,
 };
 use enlace::identidad::{Huella, Identidad};
 use enlace::invitacion::Invitacion;
@@ -24,6 +24,7 @@ use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+use crate::envio::{Cola, Subida, volumen_pedido};
 use crate::musica::Musica;
 
 /// Sin contestar este tiempo al abrir, se avisa que no se encuentra la PC.
@@ -111,6 +112,37 @@ struct Enlace {
     n_elegir: u16,
     /// Qué es la PC de ahora; `None` si aún no lo dijo o es 0.4.0 o anterior.
     equipo: Option<Equipo>,
+    /// Lo que dice la PC de la música del celular: si suena y el número de su
+    /// último «Parar».
+    recibe: Option<(bool, u16)>,
+    /// El último «Parar» que no hay que obedecer.
+    parado: u16,
+    /// Lo que la app contó de su envío; `None` hasta que lo cuente.
+    envio: Option<Envio>,
+    /// A cuánto suena en la PC, de 0 a 100; `None` hasta que lo diga.
+    volumen: Option<u8>,
+    /// El último número de los pedidos que la PC dijo haber aplicado (0, ninguno).
+    volumen_visto: u16,
+    /// El volumen pedido que aún no confirma, con su número.
+    mover: Option<(u16, u8)>,
+    n_mover: u16,
+    /// La música del celular que espera turno.
+    cola: Cola,
+}
+
+#[derive(PartialEq, Eq)]
+struct Envio {
+    enviando: bool,
+    fuente: String,
+    negada: Option<String>,
+}
+
+fn recibe_musica(pc: Equipo) -> bool {
+    pc.capacidades & CAP_MUSICA_A_PC != 0
+}
+
+fn mueve_volumen(pc: Equipo) -> bool {
+    pc.capacidades & CAP_VOLUMEN != 0
 }
 
 pub struct Cliente {
@@ -122,6 +154,8 @@ pub struct Cliente {
     cambio: Arc<Notify>,
     voz: Mutex<Voz>,
     musica: Arc<Mutex<Musica>>,
+    /// La música del celular hacia la PC.
+    subida: Mutex<Subida>,
 }
 
 /// Lo que cada trama reutiliza, para no pedir memoria cien veces por segundo.
@@ -188,13 +222,23 @@ impl Cliente {
             elegir: None,
             n_elegir: 0,
             equipo: None,
+            recibe: None,
+            parado: 0,
+            envio: None,
+            volumen: None,
+            volumen_visto: 0,
+            mover: None,
+            n_mover: 0,
+            cola: Cola::default(),
         }));
         let cambio = Arc::new(Notify::new());
         let musica = Musica::nueva().map_err(|_| Error::Formato("no se pudo preparar el sonido"))?;
         let musica = Arc::new(Mutex::new(musica));
+        let subida = Subida::nueva().map_err(|_| Error::Formato("no se pudo preparar el códec"))?;
         let tarea = entorno.spawn(mantener(identidad, pc, enlace.clone(), cambio.clone(), musica.clone()));
         let voz = Voz { codificador: voz, seq: 0, paquete: BytesMut::with_capacity(RESERVA) };
-        Ok(Cliente { entorno: Some(entorno), tarea, enlace, cambio, voz: Mutex::new(voz), musica })
+        let (voz, subida) = (Mutex::new(voz), Mutex::new(subida));
+        Ok(Cliente { entorno: Some(entorno), tarea, enlace, cambio, voz, musica, subida })
     }
 
     /// Qué versión es la PC y qué sabe. `None` si no lo ha dicho.
@@ -262,6 +306,79 @@ impl Cliente {
         e.n_elegir = e.n_elegir.checked_add(1).unwrap_or(1);
         e.elegir = Some((e.n_elegir, por_app, ids.to_vec()));
         self.cambio.notify_one();
+    }
+
+    /// Si la PC sabe tocar lo que suena en el celular: -1 no ha dicho qué es
+    /// (sin conexión, o 0.4.0 o anterior), 0 no, 1 sí.
+    pub fn sabe_recibir(&self) -> i32 {
+        cerrojo(&self.enlace).equipo.map_or(-1, |e| i32::from(recibe_musica(e)))
+    }
+
+    /// Lo que dice la PC de lo que se le manda: bit 0, está sonando; bit 1,
+    /// pide parar (hasta que se avisa que ya no se envía). 0 si no ha dicho.
+    pub fn recibe(&self) -> i32 {
+        let e = cerrojo(&self.enlace);
+        e.recibe.map_or(0, |(sonando, parar)| i32::from(sonando) | i32::from(parar != 0 && parar != e.parado) << 1)
+    }
+
+    /// Si se envía el sonido, de qué (vacío, de todo) y qué app no deja copiar
+    /// (vacío, no se sabe cuál).
+    pub fn avisar_envio(&self, enviando: bool, fuente: &str, negada: Option<&str>) {
+        let mut e = cerrojo(&self.enlace);
+        let seguia = e.envio.as_ref().is_some_and(|envio| envio.enviando);
+        // Un «Parar» anterior a este envío, o ya obedecido, no corta.
+        if let (false, Some((_, parar))) = (seguia && enviando, e.recibe) {
+            e.parado = parar;
+        }
+        if !enviando {
+            e.cola.vaciar();
+            // Sin envío la PC no lo confirmaría nunca.
+            e.mover = None;
+        }
+        let envio = Some(Envio { enviando, fuente: fuente.to_string(), negada: negada.map(str::to_string) });
+        if e.envio != envio {
+            e.envio = envio;
+            self.cambio.notify_one();
+        }
+    }
+
+    /// Si el celular puede cambiar el volumen de lo que le manda a la PC: -1 no
+    /// ha dicho qué es, 0 no, 1 sí.
+    pub fn sabe_volumen(&self) -> i32 {
+        cerrojo(&self.enlace).equipo.map_or(-1, |e| i32::from(mueve_volumen(e)))
+    }
+
+    /// Sube o baja esos pasos lo que suena en la PC. Solo mientras se envía, y
+    /// si la PC sabe hacerlo y ya dijo a cuánto está.
+    pub fn mover_volumen(&self, pasos: i32) {
+        let mut e = cerrojo(&self.enlace);
+        let enviando = e.envio.as_ref().is_some_and(|envio| envio.enviando);
+        // Lo pedido va por delante de lo que diga la PC hasta que lo confirme.
+        let desde = e.mover.map(|(_, valor)| valor).or(e.volumen);
+        let (true, true, Some(desde)) = (enviando, e.equipo.is_some_and(mueve_volumen), desde) else { return };
+        let valor = volumen_pedido(desde, pasos);
+        if valor == desde {
+            return;
+        }
+        e.n_mover = e.n_mover.checked_add(1).unwrap_or(1);
+        e.mover = Some((e.n_mover, valor));
+        self.cambio.notify_one();
+    }
+
+    /// Una trama de 10 ms de lo que suena en el celular, en estéreo. Sin
+    /// conexión, o si la PC no sabe tocarla, se tira.
+    pub fn enviar_musica(&self, pcm: &[i16; MUESTRAS_MUSICA]) {
+        if self.sabe_recibir() != 1 {
+            return;
+        }
+        let Some(trama) = cerrojo(&self.subida).trama(pcm) else { return };
+        let mut e = cerrojo(&self.enlace);
+        let Some(sesion) = e.sesion.clone() else { return };
+        e.cola.meter(trama);
+        while let Some(trama) = e.cola.sacar(sesion.espacio()) {
+            // Si falla, la tarea que mantiene la conexión ya se entera.
+            let _ = sesion.enviar(trama);
+        }
     }
 
     /// Unos 10 ms de la PC en `salida`, entrelazados. Devuelve cuántas
@@ -420,6 +537,20 @@ async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify, mus
                         e.apps = Some((por_app, apps));
                     }
                     Some(Mensaje::Equipo(equipo)) => cerrojo(enlace).equipo = Some(equipo),
+                    Some(Mensaje::Recibe { sonando, parar, volumen }) => {
+                        let mut e = cerrojo(enlace);
+                        e.recibe = Some((sonando, parar));
+                        // El volumen de un aviso que llega tarde ya no vale.
+                        let vale = |visto| visto == e.volumen_visto || es_posterior(visto, e.volumen_visto);
+                        if let Some((valor, visto)) = volumen.filter(|&(_, visto)| vale(visto)) {
+                            // Cambió sin aplicar nada nuevo: movieron la barra de la PC, y gana.
+                            let barra = visto == e.volumen_visto && e.volumen.is_some_and(|antes| antes != valor);
+                            if barra || e.mover.is_some_and(|(n, _)| n == visto) {
+                                e.mover = None;
+                            }
+                            (e.volumen, e.volumen_visto) = (Some(valor), visto);
+                        }
+                    }
                     _ => {}
                 }
                 continue;
@@ -432,9 +563,10 @@ async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify, mus
             }
             _ = cambio.notified() => {}
         }
-        let (aviso, microfono, oir, callar, elegir) = {
+        let (aviso, microfono, oir, callar, elegir, envio, volumen) = {
             let e = cerrojo(enlace);
-            let ritmo = if e.mic == Mic::Encendido { LATIDO_HABLANDO } else { LATIDO_QUIETO };
+            let enviando = e.envio.as_ref().is_some_and(|envio| envio.enviando);
+            let ritmo = if e.mic == Mic::Encendido || enviando { LATIDO_HABLANDO } else { LATIDO_QUIETO };
             proximo = tokio::time::Instant::now() + ritmo;
             let microfono = e.microfono.clone().map(|(clase, respaldo, nombre)| Mensaje::Microfono {
                 clase,
@@ -445,11 +577,20 @@ async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify, mus
             let callar = e.callar.map(|(n, quiere)| Mensaje::Callar { n, quiere });
             let elegir = e.elegir.clone().map(|(n, por_app, ids)| Mensaje::Elegir { n, por_app, ids });
             let celular = Mensaje::Celular { mic: e.mic, pedido: e.pedido, nombre: e.nombre.clone() };
-            (celular, microfono, oir, callar, elegir)
+            // Solo a una PC que sabe recibirlo.
+            let envio = e.envio.as_ref().filter(|_| e.equipo.is_some_and(recibe_musica)).map(|envio| {
+                let (enviando, fuente, negada) = (envio.enviando, envio.fuente.clone(), envio.negada.clone());
+                Mensaje::Envio { enviando, parado: e.parado, fuente, negada }
+            });
+            let volumen = e.mover.map(|(n, valor)| Mensaje::Volumen { n, valor });
+            (celular, microfono, oir, callar, elegir, envio, volumen)
         };
         // Si no salen, el siguiente latido los repite.
-        let soy = Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades: CAP_PARLANTE | CAP_POR_APP });
-        for aviso in [soy, aviso].into_iter().chain(microfono).chain(oir).chain(callar).chain(elegir) {
+        let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC;
+        let soy = Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades });
+        // El volumen, tras el envío: sin él la PC no lo atiende.
+        let pendientes = microfono.into_iter().chain(oir).chain(callar).chain(elegir).chain(envio).chain(volumen);
+        for aviso in [soy, aviso].into_iter().chain(pendientes) {
             let _ = sesion.enviar(Bytes::from(aviso.codificar()));
         }
     }
@@ -475,6 +616,11 @@ async fn mantener(
             (e.altavoces, e.callar) = (None, None);
             (e.apps, e.elegir) = (None, None);
             e.equipo = None;
+            // Lo que el celular está enviando se conserva: se vuelve a contar.
+            (e.recibe, e.parado) = (None, 0);
+            // La PC cuenta los cambios de volumen de cada conexión desde cero.
+            (e.volumen, e.volumen_visto, e.mover, e.n_mover) = (None, 0, None, 0);
+            e.cola.vaciar();
             desde = Instant::now();
             match sesion.corte() {
                 Some(Corte::Reemplazado) => e.estado = Estado::Reemplazado,
