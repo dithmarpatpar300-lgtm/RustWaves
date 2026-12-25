@@ -21,6 +21,8 @@ $env:AR_aarch64_linux_android = Join-Path $bin 'llvm-ar.exe'
 $env:Path = "$env:Path;$(Join-Path $local 'android-cmake\bin')"
 
 Set-Location $raiz
+# Lo que se publica nunca lleva la direccion ni las claves de un ensayo.
+if ($Release) { Remove-Item Env:RUSTWAVES_ENSAYO_URL, Env:RUSTWAVES_ENSAYO_CLAVES -ErrorAction SilentlyContinue }
 cargo build --locked -p movil --release --target aarch64-linux-android
 if ($LASTEXITCODE -ne 0) { throw 'no compilo para el celular' }
 $destino = Join-Path $raiz 'android\app\src\main\jniLibs\arm64-v8a'

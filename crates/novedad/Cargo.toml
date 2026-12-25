@@ -1,0 +1,8 @@
+[package]
+name = "novedad"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ring = "0.17"

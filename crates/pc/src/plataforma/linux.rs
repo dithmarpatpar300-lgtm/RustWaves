@@ -31,6 +31,16 @@ fn es_espanol(variables: [Option<OsString>; 3]) -> bool {
     manda.is_some_and(|v| v.to_string_lossy().starts_with("es"))
 }
 
+/// En Linux no hay paquete publicado: ninguna copia se actualiza sola.
+pub fn copia() -> crate::actualizar::Copia {
+    crate::actualizar::Copia::Suelta
+}
+
+/// El `curl` del sistema; si no está, no se puede buscar.
+pub fn curl() -> Option<Command> {
+    Some(Command::new("curl"))
+}
+
 /// Donde viven la clave, la lista de confianza y los ajustes.
 pub fn carpeta() -> Result<PathBuf, &'static str> {
     carpeta_de(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
@@ -400,6 +410,11 @@ pub const COPIA: bool = false;
 
 pub fn copiar(_texto: &str) -> bool {
     false
+}
+
+/// En Linux cada escritorio lo dice a su manera: se anima.
+pub fn animaciones() -> bool {
+    true
 }
 
 pub fn avisar_fallo(que: &str) {

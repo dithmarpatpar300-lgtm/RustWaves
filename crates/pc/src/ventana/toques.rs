@@ -1,6 +1,6 @@
 //! La ventana tocada de verdad, sin abrirla: cada botón manda lo que dice.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::thread::sleep;
 use std::time::Duration;
@@ -11,9 +11,11 @@ use eframe::egui::{
 use enlace::estado::{App, Clase};
 use enlace::identidad::Identidad;
 use enlace::voz::{Acople, Agudos, Captura, Efecto, Graves, Perfil, Voz as AjustesVoz};
+use novedad::{Archivo, Aviso, Novedad, Version};
 
 use super::textos::Idioma;
 use super::*;
+use crate::actualizar::{Busqueda, Cambio, Copia};
 use crate::fichas::Ficha;
 
 struct Anota {
@@ -36,6 +38,351 @@ impl Fuente for Anota {
             self.mezcla.ajustar(pedida, campos);
         }
         self.ordenes.borrow_mut().push(orden);
+    }
+}
+
+/// Una búsqueda de mentira: enseña lo que se le pone y apunta lo que se le pide.
+#[derive(Clone, Default)]
+struct Buscada {
+    vista: Rc<RefCell<crate::actualizar::Vista>>,
+    pedidos: Rc<RefCell<Vec<&'static str>>>,
+    /// Sin decir nada, la instalada.
+    copia: Rc<Cell<Option<Copia>>>,
+}
+
+impl Busqueda for Buscada {
+    fn vista(&self) -> crate::actualizar::Vista {
+        self.vista.borrow().clone()
+    }
+
+    fn copia(&self) -> Copia {
+        self.copia.get().unwrap_or(Copia::Instalada)
+    }
+
+    fn buscar(&self) {
+        self.pedidos.borrow_mut().push("buscar");
+    }
+
+    fn cancelar(&self) {
+        self.pedidos.borrow_mut().push("cancelar");
+    }
+
+    fn automatica(&self, sola: bool) {
+        self.pedidos.borrow_mut().push(if sola { "cada día" } else { "a mano" });
+    }
+
+    fn omitir(&self) {
+        self.pedidos.borrow_mut().push("omitir");
+    }
+
+    fn actualizar(&self, aunque_corte: bool) {
+        self.pedidos.borrow_mut().push(if aunque_corte { "actualizar y cortar" } else { "actualizar" });
+    }
+
+    fn entendido(&self) {
+        self.pedidos.borrow_mut().push("entendido");
+    }
+}
+
+/// Una versión por delante de esta, con dos novedades largas.
+fn anunciada() -> Aviso {
+    let mayor = Version { menor: Version::ESTA.menor + 1, ..Version::ESTA };
+    let nota = "Una novedad contada con bastantes palabras para que no quepa en una sola línea de la lista, así.";
+    let novedad = Novedad {
+        version: mayor,
+        fecha: "2027-01-20".into(),
+        android: 6,
+        notas_es: vec![nota.into(); 5],
+        notas_en: vec![nota.into(); 5],
+        archivos: Vec::new(),
+    };
+    Aviso::Hay { novedad, omitida: false }
+}
+
+impl Mesa {
+    /// Con la búsqueda que se le deje puesta.
+    fn buscando(puesta: impl FnOnce(&mut crate::actualizar::Vista), cambiar: impl FnOnce(&mut Vista)) -> (Mesa, Buscada) {
+        let (mut mesa, _) = Mesa::con(cambiar);
+        let buscada = Buscada::default();
+        puesta(&mut buscada.vista.borrow_mut());
+        mesa.ventana.busqueda = Some(Box::new(buscada.clone()));
+        mesa.cuadro(Vec::new());
+        (mesa, buscada)
+    }
+
+    fn en_actualizaciones(&mut self) {
+        self.ventana.ir(Sitio::Actualizar);
+        self.cuadro(Vec::new());
+    }
+
+    fn pedido(buscada: &Buscada) -> Vec<&'static str> {
+        buscada.pedidos.borrow_mut().drain(..).collect()
+    }
+}
+
+fn hay_una_nueva(v: &mut crate::actualizar::Vista) {
+    let aviso = anunciada();
+    if let Aviso::Hay { novedad, .. } = &aviso {
+        v.memoria.vista = novedad.version;
+    }
+    v.aviso = Some(aviso);
+}
+
+#[test]
+fn la_fila_de_aspecto_lleva_a_la_nueva_y_se_puede_omitir() {
+    let (mut mesa, buscada) = Mesa::buscando(hay_una_nueva, |_| {});
+    let nueva = buscada.vista.borrow().memoria.vista;
+    (mesa.ventana.sitio, mesa.ventana.pest) = (Sitio::Ajustes, 4);
+    assert!(mesa.se_lee(&format!("Hay una versión nueva: {nueva}")));
+    mesa.tocar_texto("Actualizaciones");
+    assert_eq!(mesa.ventana.sitio, Sitio::Actualizar);
+    assert!(mesa.se_lee(&format!("RustWaves {nueva}")));
+    assert!(mesa.se_lee("Esta copia se actualiza desde la página de descarga."));
+    assert!(mesa.se_lee("Abrir la página"));
+    mesa.tocar_texto("Omitir esta versión");
+    assert_eq!(Mesa::pedido(&buscada), ["omitir"]);
+    mesa.tocar_texto("Volver");
+    assert_eq!(mesa.ventana.sitio, Sitio::Ajustes);
+}
+
+#[test]
+fn el_punto_de_la_tuerca_se_va_al_omitirla() {
+    let (mut mesa, buscada) = Mesa::buscando(hay_una_nueva, |_| {});
+    assert_eq!(mesa.ventana.version_nueva(), Some(buscada.vista.borrow().memoria.vista));
+    let nueva = buscada.vista.borrow().memoria.vista;
+    buscada.vista.borrow_mut().memoria.omitida = Some(nueva);
+    mesa.cuadro(Vec::new());
+    assert_eq!(mesa.ventana.version_nueva(), None);
+}
+
+#[test]
+fn se_busca_se_cancela_y_se_apaga_la_de_cada_dia() {
+    let (mut mesa, buscada) = Mesa::buscando(|v| v.aviso = Some(Aviso::AlDia), |_| {});
+    mesa.en_actualizaciones();
+    assert!(mesa.se_lee("Tienes la última versión"));
+    assert!(mesa.se_lee("todavía no"));
+    mesa.tocar_texto("Buscar actualizaciones");
+    assert_eq!(Mesa::pedido(&buscada), ["buscar"]);
+    buscada.vista.borrow_mut().buscando = true;
+    mesa.tocar_texto("Cancelar");
+    assert_eq!(Mesa::pedido(&buscada), ["cancelar"]);
+    // El interruptor está al final de su fila.
+    let escrito = mesa.escrito();
+    let (_, fila) = escrito.iter().find(|(t, _)| t == "Buscar una vez al día").unwrap();
+    mesa.tocar(TAMANO[0] - 38.0, fila.center().y);
+    assert_eq!(Mesa::pedido(&buscada), ["a mano"]);
+}
+
+#[test]
+fn al_entrar_sabiendo_de_una_nueva_sin_tenerla_se_busca() {
+    let (mut mesa, buscada) = Mesa::buscando(
+        |v| {
+            hay_una_nueva(v);
+            v.aviso = None;
+        },
+        |_| {},
+    );
+    mesa.ventana.ir_a_actualizaciones();
+    assert_eq!(Mesa::pedido(&buscada), ["buscar"]);
+}
+
+#[test]
+fn desde_acerca_de_tambien_se_entra() {
+    let (mut mesa, _) = Mesa::buscando(|_| {}, |_| {});
+    mesa.tocar(638.0, 24.0);
+    mesa.tocar_texto("Acerca de RustWaves");
+    mesa.tocar_texto("Actualizaciones");
+    assert_eq!(mesa.ventana.sitio, Sitio::Actualizar);
+    assert!(!mesa.ventana.ayuda);
+}
+
+#[test]
+fn con_un_celular_mas_viejo_se_dice_que_actualizar() {
+    let (mut mesa, _) = Mesa::buscando(|_| {}, |v| v.equipo = Some(None));
+    mesa.en_actualizaciones();
+    assert!(mesa.se_lee("0.4.0 o anterior"));
+    assert!(mesa.se_lee("Actualiza la app del celular para usar lo nuevo."));
+    let (mut mesa, _) = Mesa::buscando(|_| {}, |v| {
+        v.equipo = Some(Some(enlace::estado::Equipo { version: Version::ESTA, capacidades: 0 }));
+    });
+    mesa.en_actualizaciones();
+    assert!(!mesa.se_lee("Actualiza la app del celular"));
+}
+
+/// Una nueva que trae su instalador.
+fn con_instalador(v: &mut crate::actualizar::Vista) {
+    hay_una_nueva(v);
+    if let Some(Aviso::Hay { novedad, .. }) = &mut v.aviso {
+        let archivo = Archivo { nombre: "setup-rustwaves.exe".into(), tamano: 4_300_000, huella: [0; 32] };
+        novedad.archivos = vec![archivo];
+    }
+}
+
+fn bajando(v: &mut crate::actualizar::Vista) {
+    con_instalador(v);
+    v.cambio = Cambio::Bajando { van: 2_600_000, total: 4_300_000 };
+}
+
+#[test]
+fn la_portable_se_actualiza_sin_pedir_permiso_y_dice_si_no_hay_sitio() {
+    let zip = |v: &mut crate::actualizar::Vista| {
+        con_instalador(v);
+        if let Some(Aviso::Hay { novedad, .. }) = &mut v.aviso {
+            novedad.archivos[0].nombre = "RustWaves-portable-x64.zip".into();
+        }
+    };
+    let (mut mesa, buscada) = Mesa::buscando(zip, |v| v.mic = Mic::Apagado);
+    buscada.copia.set(Some(Copia::Portable));
+    mesa.en_actualizaciones();
+    mesa.tocar_texto("Actualizar");
+    assert_eq!(Mesa::pedido(&buscada), ["actualizar"]);
+    buscada.vista.borrow_mut().cambio = Cambio::Instalando;
+    assert!(mesa.se_lee("Instalar"));
+    assert!(!mesa.se_lee("Instalar (Windows pedirá permiso)"));
+    buscada.vista.borrow_mut().cambio = Cambio::SinSitio;
+    assert!(mesa.se_lee("No hay sitio o la carpeta no deja escribir."));
+    assert!(mesa.se_lee("Reintentar"));
+}
+
+#[test]
+fn actualizar_pregunta_solo_si_se_va_a_cortar_algo() {
+    let (mut mesa, buscada) = Mesa::buscando(con_instalador, |v| v.mic = Mic::Apagado);
+    mesa.en_actualizaciones();
+    assert!(mesa.se_lee("4,3 MB · comprobada con nuestra firma"));
+    assert!(mesa.se_lee("Ver en la página"));
+    mesa.tocar_texto("Actualizar");
+    assert_eq!(Mesa::pedido(&buscada), ["actualizar"]);
+
+    for (mic, parlante, dicho) in
+        [(Mic::Encendido, false, "El micrófono está encendido."), (Mic::Apagado, true, "El Parlante está encendido.")]
+    {
+        let (mut mesa, buscada) = Mesa::buscando(con_instalador, |v| (v.mic, v.parlante) = (mic, parlante));
+        mesa.en_actualizaciones();
+        mesa.tocar_texto("Actualizar");
+        assert!(Mesa::pedido(&buscada).is_empty());
+        assert!(mesa.se_lee("Se cortará el sonido") && mesa.se_lee(dicho));
+        mesa.tocar_texto("Después");
+        assert!(!mesa.se_lee("Se cortará el sonido"));
+        mesa.tocar_texto("Actualizar");
+        mesa.tocar_texto("Actualizar ahora");
+        assert_eq!(Mesa::pedido(&buscada), ["actualizar y cortar"]);
+    }
+}
+
+#[test]
+fn si_empezo_a_sonar_mientras_bajaba_se_vuelve_a_preguntar() {
+    let (mut mesa, buscada) = Mesa::buscando(con_instalador, |v| v.mic = Mic::Encendido);
+    buscada.vista.borrow_mut().cambio = Cambio::Espera;
+    mesa.en_actualizaciones();
+    assert!(mesa.se_lee("Se cortará el sonido") && mesa.se_lee("El micrófono está encendido."));
+    mesa.tocar_texto("Después");
+    assert_eq!(Mesa::pedido(&buscada), ["cancelar"]);
+    mesa.tocar_texto("Actualizar ahora");
+    assert_eq!(Mesa::pedido(&buscada), ["actualizar y cortar"]);
+}
+
+#[test]
+fn bajando_se_ven_los_pasos_y_se_puede_cancelar() {
+    let (mut mesa, buscada) = Mesa::buscando(bajando, |_| {});
+    mesa.en_actualizaciones();
+    let nueva = buscada.vista.borrow().memoria.vista;
+    assert!(mesa.se_lee(&format!("Descargando la {nueva}")));
+    assert!(mesa.se_lee("2,6 de 4,3 MB"));
+    assert!(mesa.se_lee("Comprobar la firma y la huella"));
+    mesa.tocar_texto("Cancelar");
+    assert_eq!(Mesa::pedido(&buscada), ["cancelar"]);
+    // Con el permiso pedido ya no se cancela.
+    buscada.vista.borrow_mut().cambio = Cambio::Instalando;
+    assert!(mesa.se_lee("Instalar (Windows pedirá permiso)"));
+    assert!(!mesa.se_lee("Cancelar"));
+}
+
+#[test]
+fn al_volver_a_abrir_se_dice_como_fue() {
+    let esta = Version::ESTA;
+    let (mut mesa, buscada) = Mesa::buscando(|v| v.cambio = Cambio::Hecho(None), |_| {});
+    mesa.ventana.ver_como_fue();
+    assert_eq!(mesa.ventana.sitio, Sitio::Actualizar);
+    assert!(mesa.se_lee(&format!("Actualizado a la {esta}")));
+    assert!(mesa.se_lee("Tu celular se conecta solo, como siempre."));
+    mesa.tocar_texto("Entendido");
+    assert_eq!(Mesa::pedido(&buscada), ["entendido"]);
+
+    let (mut mesa, buscada) = Mesa::buscando(
+        |v| {
+            con_instalador(v);
+            v.cambio = Cambio::Volvio;
+        },
+        |v| v.mic = Mic::Apagado,
+    );
+    mesa.ventana.ver_como_fue();
+    assert!(mesa.se_lee("No se pudo actualizar") && mesa.se_lee(&format!("Volvió la {esta}")));
+    assert!(mesa.se_lee("Abrir la página"));
+    mesa.tocar_texto("Reintentar");
+    assert_eq!(Mesa::pedido(&buscada), ["actualizar"]);
+
+    for (cambio, dicho) in [
+        (Cambio::Fallo, format!("La descarga no llegó bien. Sigue la {esta}, sin cambios.")),
+        (Cambio::NoInstalo, format!("Sigue la {esta}, sin cambios.")),
+    ] {
+        let (mut mesa, _) = Mesa::buscando(|v| v.cambio = cambio, |_| {});
+        mesa.en_actualizaciones();
+        assert!(mesa.escrito().iter().any(|(t, _)| t.replace('\n', " ") == dicho), "{dicho}");
+    }
+}
+
+#[test]
+fn en_actualizaciones_nada_se_monta_ni_se_sale() {
+    let estados: [fn(&mut crate::actualizar::Vista); 13] = [
+        con_instalador,
+        bajando,
+        |v| {
+            con_instalador(v);
+            v.cambio = Cambio::Instalando;
+        },
+        |v| v.cambio = Cambio::Volvio,
+        |v| v.cambio = Cambio::Fallo,
+        |v| {
+            con_instalador(v);
+            if let Some(Aviso::Hay { novedad, .. }) = v.aviso.clone() {
+                v.cambio = Cambio::Hecho(Some(novedad));
+            }
+        },
+        |v| v.aviso = Some(Aviso::AlDia),
+        |v| v.buscando = true,
+        hay_una_nueva,
+        |v| v.sin_red = true,
+        |v| v.aviso = Some(Aviso::NoValida),
+        |v| v.aviso = Some(Aviso::VerPagina),
+        |_| {},
+    ];
+    for idioma in [Idioma::Es, Idioma::En] {
+        for (n, estado) in estados.iter().enumerate() {
+            let (mut mesa, _) = Mesa::buscando(estado, |v| v.equipo = Some(None));
+            mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+            mesa.en_actualizaciones();
+            sin_montarse(&mut mesa, &format!("actualizaciones {n} {idioma:?}"));
+        }
+        let (mut mesa, _) = Mesa::buscando(hay_una_nueva, |_| {});
+        mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+        (mesa.ventana.sitio, mesa.ventana.pest) = (Sitio::Ajustes, 4);
+        sin_montarse(&mut mesa, &format!("aspecto {idioma:?}"));
+        (mesa.ventana.ayuda, mesa.ventana.acerca) = (true, true);
+        sin_montarse(&mut mesa, &format!("acerca {idioma:?}"));
+    }
+}
+
+/// Ningún texto pisa a otro ni se sale de la ventana.
+fn sin_montarse(mesa: &mut Mesa, donde: &str) {
+    // Un texto vacío no tiene caja.
+    let mut escrito = mesa.escrito();
+    escrito.retain(|(texto, _)| !texto.is_empty());
+    for (n, (texto, caja)) in escrito.iter().enumerate() {
+        let dentro = Rect::from_min_size(Pos2::ZERO, vec2(TAMANO[0], TAMANO[1])).contains_rect(*caja);
+        assert!(dentro, "{donde}: se sale «{texto}» {caja:?}");
+        for (otro, suya) in &escrito[n + 1..] {
+            assert!(!caja.shrink(1.0).intersects(*suya), "{donde}: «{texto}» sobre «{otro}»");
+        }
     }
 }
 
@@ -325,16 +672,7 @@ fn ningun_texto_se_monta_ni_se_sale() {
     for idioma in [Idioma::Es, Idioma::En] {
         let revisar = |mesa: &mut Mesa, donde: &str| {
             mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
-            // Un texto vacío no tiene caja.
-            let mut escrito = mesa.escrito();
-            escrito.retain(|(texto, _)| !texto.is_empty());
-            for (n, (texto, caja)) in escrito.iter().enumerate() {
-                let dentro = Rect::from_min_size(Pos2::ZERO, vec2(TAMANO[0], TAMANO[1])).contains_rect(*caja);
-                assert!(dentro, "{donde} {idioma:?}: se sale «{texto}» {caja:?}");
-                for (otro, suya) in &escrito[n + 1..] {
-                    assert!(!caja.shrink(1.0).intersects(*suya), "{donde} {idioma:?}: «{texto}» sobre «{otro}»");
-                }
-            }
+            sin_montarse(mesa, &format!("{donde} {idioma:?}"));
         };
         let (mut mesa, _) = Mesa::con(sin_emparejar);
         revisar(&mut mesa, "emparejar");
@@ -519,6 +857,19 @@ fn renombrar_y_olvidar_desde_la_lista() {
     sleep(Duration::from_millis(650));
     mesa.cuadro(Vec::new());
     assert!(matches!(mesa.mandado().as_slice(), [Orden::Olvidar(h)] if *h == huella));
+}
+
+#[test]
+fn al_primer_cuadro_dice_que_version_abrio_y_no_lo_repite() {
+    let (mut mesa, _) = Mesa::nueva();
+    let senal = std::env::temp_dir().join(format!("rustwaves-senal-{}", std::process::id()));
+    let _ = std::fs::remove_file(&senal);
+    mesa.ventana.avisar_abierto = Some(senal.clone());
+    mesa.cuadro(Vec::new());
+    assert_eq!(std::fs::read_to_string(&senal).ok(), Some(novedad::Version::ESTA.to_string()));
+    std::fs::remove_file(&senal).unwrap();
+    mesa.cuadro(Vec::new());
+    assert!(!senal.exists());
 }
 
 #[test]

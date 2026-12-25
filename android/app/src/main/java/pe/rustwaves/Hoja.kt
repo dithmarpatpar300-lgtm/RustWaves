@@ -22,9 +22,10 @@ import android.widget.Space
  * PC; sin conexión se ve apagado.
  */
 @SuppressLint("ViewConstructor")
-class Hoja(context: Context, private val acciones: Acciones) : FrameLayout(context) {
+class Hoja(context: Context, private val acciones: Acciones, private var pestana: Int = 0) : FrameLayout(context) {
     interface Acciones {
         fun cerrarHoja()
+        fun actualizaciones()
         fun olvidar()
         fun otraPc()
         fun cambioIdioma()
@@ -37,7 +38,6 @@ class Hoja(context: Context, private val acciones: Acciones) : FrameLayout(conte
     }
     /** Lo que va bajo las pestañas: se rehace solo, sin cortar su deslizamiento. */
     private val cuerpo = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-    private var pestana = 0
 
     /** Cuándo se preguntó por olvidar; 0 si no se está preguntando. */
     private var pregunta = 0L
@@ -56,7 +56,7 @@ class Hoja(context: Context, private val acciones: Acciones) : FrameLayout(conte
             isFillViewport = true
             addView(caja, MATCH_PARENT, WRAP_CONTENT)
         }
-        addView(hoja, LayoutParams(MATCH_PARENT, context.dp(ALTO), Gravity.BOTTOM).apply {
+        addView(hoja, LayoutParams(MATCH_PARENT, context.dp(ALTO_HOJA), Gravity.BOTTOM).apply {
             setMargins(context.dp(8), context.dp(8), context.dp(8), context.dp(8))
         })
         armar()
@@ -65,7 +65,7 @@ class Hoja(context: Context, private val acciones: Acciones) : FrameLayout(conte
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         // En pantallas bajas la hoja no se sale: se desplaza por dentro.
         val libre = MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom - context.dp(16)
-        getChildAt(0).layoutParams.height = minOf(context.dp(ALTO), libre)
+        getChildAt(0).layoutParams.height = minOf(context.dp(ALTO_HOJA), libre)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
@@ -76,7 +76,16 @@ class Hoja(context: Context, private val acciones: Acciones) : FrameLayout(conte
 
     /** Todo lo que cambia lo que se ve aquí. */
     private fun clave() =
-        listOf(Ajustes.voz, Enlace.estado == Nativo.CONECTADO, Enlace.pc, Ajustes.ingles, pestana, pregunta != 0L, porBluetooth())
+        listOf(
+            Ajustes.voz,
+            Enlace.estado == Nativo.CONECTADO,
+            Enlace.pc,
+            Ajustes.ingles,
+            pestana,
+            pregunta != 0L,
+            porBluetooth(),
+            Actualizar.nueva,
+        )
 
     /** Si la voz entra, o entrará, por un Bluetooth. */
     private fun porBluetooth(): Boolean {
@@ -132,8 +141,39 @@ class Hoja(context: Context, private val acciones: Acciones) : FrameLayout(conte
                 compartido(enlazado, corto = true) { b -> enlace(b, voz) }
                 propio { b -> pc(b) }
             }
-            else -> propio(acerca()) { b -> aspecto(b) }
+            else -> {
+                propio(acerca()) { b -> aspecto(b) }
+                entradaActualizar()
+            }
         }
+    }
+
+    /** Al pie de «Aspecto», con un punto si hay una versión nueva. */
+    private fun entradaActualizar() {
+        val nueva = Actualizar.nueva
+        val fila = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = context.dp(52)
+            background = context.fondo(0xFF000000.toInt(), 20f, RAYA)
+            setPadding(context.dp(16), context.dp(8), context.dp(16), context.dp(8))
+            filterTouchesWhenObscured = true
+            setOnClickListener { acciones.actualizaciones() }
+        }
+        if (nueva.isNotEmpty()) {
+            val punto = View(context).apply { background = context.fondo(VOZ, 5f) }
+            fila.addView(punto, LinearLayout.LayoutParams(context.dp(10), context.dp(10)).apply { marginEnd = context.dp(12) })
+        }
+        val textos = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(context.texto(14f, grueso = true).apply { text = tx("Actualizaciones", "Updates") })
+            if (nueva.isNotEmpty()) {
+                val dicho = tx("Hay una versión nueva: ", "There is a new version: ") + nueva
+                addView(context.texto(12f, SUAVE).apply { text = dicho })
+            }
+        }
+        fila.addView(textos, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        fila.addView(context.texto(18f, SUAVE).apply { text = "›" })
+        cuerpo.addView(fila, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(8) })
     }
 
     // --- Las pestañas. ---
@@ -488,7 +528,6 @@ class Hoja(context: Context, private val acciones: Acciones) : FrameLayout(conte
         }
 
     private companion object {
-        const val ALTO = 488
         const val WEB = "https://github.com/dithmarpatpar300-lgtm"
         const val ROJO = 0xFFB3261E.toInt()
     }

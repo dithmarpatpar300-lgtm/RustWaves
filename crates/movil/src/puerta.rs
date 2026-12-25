@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use audio::bandas::Bandas;
 use enlace::Error;
-use enlace::estado::{Clase, Escucha, Mic, Modo};
+use enlace::estado::{CAP_PARLANTE, Clase, Escucha, Mic, Modo};
 use enlace::identidad::Identidad;
 use enlace::voz::Voz;
 
@@ -132,6 +132,19 @@ pub fn oir(id: i64, quiere: bool) {
     if let Some(cliente) = cliente(id) {
         cliente.oir(quiere);
     }
+}
+
+/// Lo que la PC dice saber del parlante: -1, no ha dicho qué es (o es 0.4.0 o
+/// anterior); 0, no lo tiene; 1, lo tiene.
+pub fn sabe_parlante(id: i64) -> i32 {
+    let equipo = cliente(id).and_then(|c| c.equipo());
+    equipo.map_or(-1, |e| i32::from(e.capacidades & CAP_PARLANTE != 0))
+}
+
+/// La versión de la PC, o vacío si no la ha dicho (sin conexión, o 0.4.0 o
+/// anterior).
+pub fn version_pc(id: i64) -> String {
+    cliente(id).and_then(|c| c.equipo()).map(|e| e.version.to_string()).unwrap_or_default()
 }
 
 /// -1 si la PC no ha dicho que sepa mandar su sonido; 0, apagado; 1, suena.

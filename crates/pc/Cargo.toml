@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 audio = { path = "../audio" }
 enlace = { path = "../enlace" }
+novedad = { path = "../novedad" }
 audio_thread_priority = { version = "0.35", default-features = false }
 cpal = { version = "0.18", features = ["realtime"] }
 qrcode = { version = "0.15", default-features = false }
@@ -51,6 +52,8 @@ libc = "0.2"
 
 [dev-dependencies]
 bytes = "1"
+# Para firmar en las pruebas un version.txt de mentira. Ya lo usa `novedad`.
+ring = "0.17"
 
 [[bin]]
 name = "rustwaves"

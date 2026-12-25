@@ -16,6 +16,9 @@ import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.sin
 
+/** Lo alto de la hoja de ajustes: cabe «Aspecto» entera, con su entrada al pie. */
+const val ALTO_HOJA = 552
+
 const val VOZ = 0xFFF74C00.toInt()
 const val SUAVE = 0xFFA3A3A3.toInt()
 const val RAYA = 0x17FFFFFF

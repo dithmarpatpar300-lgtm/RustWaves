@@ -6,7 +6,7 @@ use jni::errors::{Error, ThrowRuntimeExAndDefault};
 use jni::objects::{JByteArray, JObject, JShortArray, JString};
 use jni::sys::{jboolean, jint, jlong};
 
-use crate::{microfono, puerta};
+use crate::{microfono, novedades, puerta};
 
 fn fallo(e: enlace::Error) -> Error {
     Error::ParseFailed(e.to_string())
@@ -160,6 +160,11 @@ pub extern "system" fn Java_pe_rustwaves_Nativo_oir<'a>(_: EnvUnowned<'a>, _: JO
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_sabeParlante<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) -> jint {
+    puerta::sabe_parlante(id)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_pe_rustwaves_Nativo_parlante<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) -> jint {
     puerta::parlante(id)
 }
@@ -246,6 +251,135 @@ pub extern "system" fn Java_pe_rustwaves_Nativo_ondaPc<'a>(
     hasta: jint,
 ) -> jlong {
     onda(env, pcm, hasta, puerta::onda_pc)
+}
+
+// --- Buscar versiones: Kotlin baja los bytes y pinta. ---
+
+/// Lee un texto de Kotlin, hace algo con él y le devuelve otro.
+fn con_texto<'a>(mut env: EnvUnowned<'a>, texto: JString<'a>, hacer: impl FnOnce(&str) -> String) -> JString<'a> {
+    env.with_env(|env| -> Result<_, Error> { JString::from_str(env, hacer(&texto.try_to_string(env)?)) })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_direccionVersion<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+) -> JString<'a> {
+    env.with_env(|env| -> Result<_, Error> { JString::from_str(env, novedad::direccion()) })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_tocaBuscar<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    memoria: JString<'a>,
+    ahora: jlong,
+) -> jboolean {
+    env.with_env(|env| -> Result<_, Error> {
+        Ok(novedades::toca(&memoria.try_to_string(env)?, ahora.try_into().unwrap_or(0)))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_resumenVersion<'a>(
+    env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    memoria: JString<'a>,
+) -> JString<'a> {
+    con_texto(env, memoria, novedades::resumen)
+}
+
+/// `texto` es `null` si la descarga no llegó.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_buscado<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    memoria: JString<'a>,
+    texto: JByteArray<'a>,
+    ahora: jlong,
+    a_mano: jboolean,
+) -> JString<'a> {
+    env.with_env(|env| -> Result<_, Error> {
+        let texto = if texto.is_null() { None } else { Some(env.convert_byte_array(&texto)?) };
+        let memoria = memoria.try_to_string(env)?;
+        let salida = novedades::buscado(&memoria, texto.as_deref(), ahora.try_into().unwrap_or(0), a_mano);
+        JString::from_str(env, salida)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_recordado<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    memoria: JString<'a>,
+    texto: JByteArray<'a>,
+) -> JString<'a> {
+    env.with_env(|env| -> Result<_, Error> {
+        let texto = env.convert_byte_array(&texto)?;
+        let memoria = memoria.try_to_string(env)?;
+        JString::from_str(env, novedades::recordado(&memoria, &texto))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_direccionApk<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    version: JString<'a>,
+) -> JString<'a> {
+    env.with_env(|env| -> Result<_, Error> {
+        let direccion = novedades::direccion_apk(&version.try_to_string(env)?);
+        JString::from_str(env, direccion)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_comprobarApk<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    ruta: JString<'a>,
+    texto: JByteArray<'a>,
+) -> jboolean {
+    env.with_env(|env| -> Result<_, Error> {
+        let texto = env.convert_byte_array(&texto)?;
+        Ok(novedades::comprobar_apk(std::path::Path::new(&ruta.try_to_string(env)?), &texto))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_omitirVersion<'a>(
+    env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    memoria: JString<'a>,
+) -> JString<'a> {
+    con_texto(env, memoria, novedades::omitir)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_buscarSola<'a>(
+    env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    memoria: JString<'a>,
+    sola: jboolean,
+) -> JString<'a> {
+    con_texto(env, memoria, |m| novedades::automatica(m, sola))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_versionPc<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+) -> JString<'a> {
+    env.with_env(|env| -> Result<_, Error> { JString::from_str(env, puerta::version_pc(id)) })
+        .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[unsafe(no_mangle)]

@@ -11,10 +11,11 @@ use audio::codec::CodificadorMusica;
 use audio::colchon::Colchon;
 use audio::trama::Trama;
 use enlace::Error;
-use enlace::estado::{App, Clase, Mensaje, Mic, SILENCIO};
+use enlace::estado::{App, CAP_PARLANTE, CAP_POR_APP, Clase, Equipo, Mensaje, Mic, SILENCIO};
 use enlace::identidad::Huella;
 use enlace::sesion::{Corte, Servidor, Sesion};
 use enlace::voz::Voz;
+use novedad::Version;
 use tokio::task::JoinHandle;
 
 use crate::captura::{Capturar, Entrega, Fuente, Guardia};
@@ -27,6 +28,8 @@ const REVISION: Duration = Duration::from_millis(100);
 const REPETIDA: Duration = Duration::from_secs(10);
 /// Lo más seguido que se cambia de apps: cada cambio recorre el mezclador.
 const ENTRE_ELECCIONES: Duration = Duration::from_millis(100);
+/// Sin su «Equipo» este tiempo, el celular es de una versión de antes.
+const SIN_EQUIPO: Duration = Duration::from_secs(3);
 
 pub enum Aviso {
     /// Con `true` si acaba de entrar canjeando el código.
@@ -34,6 +37,8 @@ pub enum Aviso {
     Desconectado(Huella, Corte),
     /// Lo que el celular dice de su micrófono y cómo se llama.
     Celular(Mic, String),
+    /// Qué versión corre el celular y qué sabe; `None` si es 0.4.0 o anterior.
+    Equipo(Option<Equipo>),
     /// Con qué micrófono escucha, si está de respaldo y cómo se llama.
     Microfono(Clase, bool, String),
     /// El celular cambió sus ajustes de voz: así quedaron.
@@ -273,9 +278,16 @@ async fn conversar(
     let ahora = || (mezcla.modo(), mezcla.escucha(), mezcla.voz());
     // El último pedido de ajustes aplicado en esta sesión.
     let mut visto = 0;
+    // Qué es este programa: el parlante solo si sabe capturar.
+    let capacidades = if capturar.is_some() { CAP_PARLANTE | CAP_POR_APP } else { 0 };
+    let soy = Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades }).codificar();
+    // Lo que se avisó del celular. Si al rato de conectar no dijo nada de sí,
+    // es de antes; un aviso suyo que se pierda no lo parece.
+    let (desde, mut su_equipo) = (Instant::now(), None);
     let contar = |visto| {
+        let _ = sesion.enviar(soy.clone().into());
         let dicho @ (modo, escucha, voz) = ahora();
-        let aviso = Mensaje::Pc { modo, senal: mezcla.senal(), escucha, visto, voz };
+        let aviso = Mensaje::Pc { modo, senal: mezcla.senal(), escucha, visto, voz: Some(voz) };
         // Si no sale, el siguiente aviso lo repite.
         let _ = sesion.enviar(aviso.codificar().into());
         dicho
@@ -302,6 +314,15 @@ async fn conversar(
                     // Se contesta cada aviso: el celular marca el ritmo.
                     dicho = contar(visto);
                     parlante.contar(&mezcla);
+                    if su_equipo.is_none() && desde.elapsed() >= SIN_EQUIPO {
+                        su_equipo = Some(None);
+                        avisar(Aviso::Equipo(None));
+                    }
+                } else if let Some(Mensaje::Equipo(equipo)) = Mensaje::leer(&datos) {
+                    if su_equipo != Some(Some(equipo)) {
+                        su_equipo = Some(Some(equipo));
+                        avisar(Aviso::Equipo(Some(equipo)));
+                    }
                 } else if let Some(Mensaje::Callar { n, quiere }) = Mensaje::leer(&datos) {
                     if es_posterior(n, parlante.callar_visto) {
                         parlante.callar_visto = n;

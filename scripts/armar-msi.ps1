@@ -107,8 +107,10 @@ Add-Fila 'Upgrade' ([ordered]@{ UpgradeCode = $familia; VersionMin = $Version; A
 $nueva = "Ya hay una versi$([char]0xF3)n m$([char]0xE1)s nueva de RustWaves instalada. / A newer version of RustWaves is already installed."
 Add-Fila 'LaunchCondition' ([ordered]@{ Condition = 'Installed OR NOT POSTERIOR'; Description = $nueva })
 
+# La version anterior se quita dentro de la transaccion: si la nueva falla,
+# Windows la devuelve.
 $secuencias = @{
-    InstallExecuteSequence = 'FindRelatedProducts=25 AppSearch=50 LaunchConditions=100 ValidateProductID=700 CostInitialize=800 FileCost=900 CostFinalize=1000 InstallValidate=1400 RemoveExistingProducts=1401 InstallInitialize=1500 ProcessComponents=1600 UnpublishFeatures=1800 RemoveRegistryValues=2600 RemoveShortcuts=3200 RemoveFiles=3500 RemoveFolders=3600 CreateFolders=3700 InstallFiles=4000 CreateShortcuts=4500 WriteRegistryValues=5000 RegisterUser=6000 RegisterProduct=6100 PublishFeatures=6300 PublishProduct=6400 InstallFinalize=6600'
+    InstallExecuteSequence = 'FindRelatedProducts=25 AppSearch=50 LaunchConditions=100 ValidateProductID=700 CostInitialize=800 FileCost=900 CostFinalize=1000 InstallValidate=1400 InstallInitialize=1500 RemoveExistingProducts=1501 ProcessComponents=1600 UnpublishFeatures=1800 RemoveRegistryValues=2600 RemoveShortcuts=3200 RemoveFiles=3500 RemoveFolders=3600 CreateFolders=3700 InstallFiles=4000 CreateShortcuts=4500 WriteRegistryValues=5000 RegisterUser=6000 RegisterProduct=6100 PublishFeatures=6300 PublishProduct=6400 InstallFinalize=6600'
     InstallUISequence      = 'FindRelatedProducts=25 AppSearch=50 LaunchConditions=100 ValidateProductID=700 CostInitialize=800 FileCost=900 CostFinalize=1000 ExecuteAction=1300'
     AdminExecuteSequence   = 'CostInitialize=800 FileCost=900 CostFinalize=1000 InstallValidate=1400 InstallInitialize=1500 InstallAdminPackage=3900 InstallFiles=4000 InstallFinalize=6600'
     AdminUISequence        = 'CostInitialize=800 FileCost=900 CostFinalize=1000 ExecuteAction=1300'

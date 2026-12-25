@@ -44,7 +44,8 @@ fn borrar(carpeta: &Path) {
     }
 }
 
-fn instalar() -> Result<(), Fallo> {
+/// `que` es lo que se le pide al programa que va dentro.
+fn instalar(que: &str) -> Result<(), Fallo> {
     let programa = paquete::abrir(PAQUETE).ok_or(Fallo::Danado)?;
     let archivos = paquete::archivos_de_programa().ok_or(Fallo::Carpeta)?;
     let carpeta = archivos.join(format!("RustWaves.instalando-{}", std::process::id()));
@@ -55,9 +56,13 @@ fn instalar() -> Result<(), Fallo> {
         .map_err(|_| Fallo::Carpeta)
         // Desde otra carpeta: la suya se va a borrar.
         .and_then(|()| {
-            Command::new(&exe).arg("--instalar").current_dir(&archivos).status().map_err(|_| Fallo::Arranque)
+            Command::new(&exe).arg(que).current_dir(&archivos).status().map_err(|_| Fallo::Arranque)
         });
     borrar(&carpeta);
+    // Al actualizar, quien abrió este instalador quiere saber cómo fue.
+    if que == "--actualizar" && !hecho.as_ref().is_ok_and(|fin| fin.success()) {
+        std::process::exit(1);
+    }
     hecho.map(|_| ())
 }
 
@@ -65,7 +70,8 @@ fn main() {
     // Antes que nada: ninguna DLL de la carpeta de Descargas.
     // SAFETY: es un ajuste de este proceso, sin punteros.
     let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
-    if let Err(fallo) = instalar() {
+    let actualiza = std::env::args().any(|a| a == "--actualizar");
+    if let Err(fallo) = instalar(if actualiza { "--actualizar" } else { "--instalar" }) {
         let texto = HSTRING::from(fallo.texto(paquete::en_espanol()));
         // SAFETY: las cadenas viven durante la llamada.
         unsafe { MessageBoxW(None, &texto, w!("RustWaves"), MB_OK | MB_ICONERROR) };

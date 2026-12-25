@@ -13,7 +13,7 @@ use crate::motor::{FalloCodigo, Orden, VIGENCIA_QR, Vista};
 
 const AUTOR: &str = "dithmarpatpar300-lgtm";
 const PERFIL: &str = "https://github.com/dithmarpatpar300-lgtm";
-const DESCARGAS: &str = "https://github.com/dithmarpatpar300-lgtm/RustWaves/releases";
+pub(super) const DESCARGAS: &str = "https://github.com/dithmarpatpar300-lgtm/RustWaves/releases";
 const RECORRIDO: &str = "https://github.com/dithmarpatpar300-lgtm/RustWaves#readme";
 
 /// Abre una dirección en el navegador de la persona.
@@ -87,8 +87,9 @@ fn sin_codigo(ui: &Ui, caja: Rect, que: &str) {
     ui.painter().galley(pos2(caja.center().x, caja.center().y - galera.size().y / 2.0), galera, MEDIA);
 }
 
-/// Qué es RustWaves, qué versión y quién lo hizo.
-pub(super) fn acerca(ui: &Ui, caja: Rect, t: &Textos) {
+/// Qué es RustWaves, qué versión y quién lo hizo. Con `actualizaciones`, su
+/// enlace (con un punto si hay una nueva); devuelve si se tocó.
+pub(super) fn acerca(ui: &Ui, caja: Rect, t: &Textos, actualizaciones: Option<bool>) -> bool {
     let c = caja.center();
     let en = |dy: f32| pos2(c.x, c.y + dy);
     let linea = |dy: f32, que: &str, fuente: FontId, color: Color32| {
@@ -113,6 +114,13 @@ pub(super) fn acerca(ui: &Ui, caja: Rect, t: &Textos) {
     if tocado {
         abrir_web(PERFIL);
     }
+    let Some(nueva) = actualizaciones else { return false };
+    let tocado = piezas::enlace(ui, "a-actualizaciones", en(146.0), Align2::CENTER_CENTER, t.novedad.titulo);
+    if nueva {
+        let ancho = ui.painter().layout_no_wrap(t.novedad.titulo.into(), letra(13.0), TEXTO).size().x;
+        ui.painter().circle_filled(en(146.0) + vec2(ancho / 2.0 + 9.0, 0.0), 3.5, VOZ);
+    }
+    tocado
 }
 
 impl Ventana {

@@ -1,7 +1,9 @@
 //! La ventana de la PC, según las maquetas 6 y 11. Solo lee la `Vista` del motor
 //! y le manda órdenes; se redibuja cuando algo cambia o mientras la voz se mueve.
 
+mod actualizar;
 mod ajustes;
+mod bajada;
 mod caras;
 mod celulares;
 mod configurar;
@@ -27,12 +29,14 @@ use eframe::egui::{
 };
 use enlace::estado::{Mic, Modo};
 use enlace::identidad::Huella;
+use novedad::Version;
 
 use self::ajustes::Ajustes;
 use self::celulares::{DESPEDIDA, Tarjeta};
 use self::piezas::{Icono, SUAVE, TEXTO, VOZ, letra, texto, velo};
 use self::senal::{Desde, Medida, Voz, analizar};
 use self::textos::Textos;
+use crate::actualizar::{ABIERTO, Actualizador, Busqueda, Cambio};
 use crate::motor::{Conexion, Motor, Opciones, Orden, Oyente, Vista};
 use crate::{EN_PANTALLA, Mezcla, captura, cerrojo, plataforma};
 
@@ -174,6 +178,8 @@ enum Sitio {
     Voz,
     Celulares,
     Ajustes,
+    /// «Actualizaciones», a la que se entra desde «Aspecto» y «Acerca de».
+    Actualizar,
 }
 
 pub struct Ventana {
@@ -221,6 +227,14 @@ pub struct Ventana {
     inicio: bool,
     copiado: Option<Instant>,
     saliendo: Option<Instant>,
+    /// La búsqueda de versiones nuevas; sin claves no hay.
+    busqueda: Option<Box<dyn Busqueda>>,
+    /// Dónde decir, tras el primer cuadro, qué versión abrió.
+    avisar_abierto: Option<PathBuf>,
+    /// Se pidió actualizar con sonido en marcha y falta que lo confirmen.
+    preguntando_actualizar: bool,
+    /// Cómo va llegando lo que se baja, para su barra.
+    ritmo: bajada::Ritmo,
 }
 
 impl Ventana {
@@ -270,7 +284,30 @@ impl Ventana {
             inicio,
             copiado: None,
             saliendo: None,
+            busqueda: None,
+            avisar_abierto: None,
+            preguntando_actualizar: false,
+            ritmo: bajada::Ritmo::default(),
         }
+    }
+
+    pub fn con_busqueda(mut self, busqueda: Box<dyn Busqueda>) -> Ventana {
+        self.busqueda = Some(busqueda);
+        self.ver_como_fue();
+        self
+    }
+
+    /// Recién actualizado, o devuelto a la versión de antes, se abre contándolo.
+    fn ver_como_fue(&mut self) {
+        if self.busqueda().is_some_and(|b| matches!(b.cambio, Cambio::Hecho(_) | Cambio::Volvio)) {
+            self.sitio = Sitio::Actualizar;
+        }
+    }
+
+    /// Abre en «Actualizaciones». Es para revisar el dibujo.
+    pub fn en_actualizaciones(mut self) -> Ventana {
+        self.sitio = Sitio::Actualizar;
+        self
     }
 
     /// Abre en la lista de celulares, preguntando por uno si se pide. Es para
@@ -300,10 +337,12 @@ impl Ventana {
         if self.sitio == Sitio::Celulares && sitio != Sitio::Celulares {
             self.fuente.ordenar(Orden::Entendido);
         }
-        if sitio == Sitio::Ajustes && self.sitio != Sitio::Ajustes {
+        let de_ajustes = |s| matches!(s, Sitio::Ajustes | Sitio::Actualizar);
+        if de_ajustes(sitio) && !de_ajustes(self.sitio) {
             self.antes = self.sitio;
         }
         (self.sitio, self.tarjeta) = (sitio, Tarjeta::Datos);
+        self.preguntando_actualizar = false;
     }
 
     /// Mueve la onda un cuadro, si ya toca.
@@ -373,7 +412,7 @@ impl Ventana {
         let elegida = match self.sitio {
             Sitio::Voz => sitios.iter().position(|s| s.0 == Some(self.pestana)),
             Sitio::Celulares => Some(sitios.len() - 1),
-            Sitio::Ajustes => None,
+            Sitio::Ajustes | Sitio::Actualizar => None,
         };
         if let Some(n) = piezas::selector(ui, "pestana", zona, &opciones, elegida, true) {
             match sitios[n].0 {
@@ -423,7 +462,9 @@ impl Ventana {
             }
         }
         let tuerca = pos2(achicar.min.x - 16.0, medio);
-        let ajustando = self.sitio == Sitio::Ajustes && (!guiando || self.ajustar_emparejando);
+        let en_ajustes = matches!(self.sitio, Sitio::Ajustes | Sitio::Actualizar);
+        let ajustando = en_ajustes && (!guiando || self.ajustar_emparejando);
+        let nueva = self.version_nueva().is_some();
         for (id, que, en, puesto) in
             [("tuerca", Icono::Tuerca, tuerca, ajustando), ("como", Icono::Ayuda, tuerca - vec2(30.0, 0.0), self.ayuda)]
         {
@@ -436,6 +477,9 @@ impl Ventana {
                 ui.painter().circle_filled(en, 14.0, velo(if puesto { 0.12 } else { 0.08 }));
             }
             piezas::icono(ui, que, en, 17.0, if puesto || encima { TEXTO } else { SUAVE });
+            if id == "tuerca" && nueva {
+                ui.painter().circle_filled(en + vec2(8.0, -7.0), 3.5, VOZ);
+            }
             if !tocado {
                 continue;
             }
@@ -506,6 +550,7 @@ impl Ventana {
             match self.sitio {
                 Sitio::Celulares => self.celulares(ui, cuerpo, t, &vista, momento),
                 Sitio::Ajustes => self.panel(ui, cuerpo, t, &vista, momento),
+                Sitio::Actualizar => self.actualizaciones(ui, cuerpo, t, &vista),
                 Sitio::Voz => {
                     let lado = Rect::from_min_max(pos2(cuerpo.max.x - 280.0, cuerpo.min.y), cuerpo.max);
                     let escena = Rect::from_min_max(cuerpo.min, pos2(lado.min.x - 8.0, cuerpo.max.y));
@@ -527,6 +572,10 @@ impl Ventana {
         let ondas = se_ve && vista.parlante;
         if (momento.vivo() || self.voz.se_mueve() || ondas) && !ctx.input(|i| i.viewport().minimized == Some(true)) {
             ctx.request_repaint_after(CUADRO);
+        }
+        // Dibujada la primera vez: el programa abre.
+        if let Some(senal) = self.avisar_abierto.take() {
+            let _ = std::fs::write(senal, Version::ESTA.to_string());
         }
     }
 }
@@ -569,10 +618,21 @@ pub fn abrir(mut opciones: Opciones) -> Result<(), String> {
         como_abrir(),
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();
+            let llego = ctx.clone();
             let oyente = Oyente { cambio: Box::new(move || ctx.request_repaint()), decir: Box::new(|_| {}) };
             let motor = Motor::arrancar(opciones, oyente)?;
+            // Ya abrió: lo que dejó una versión que no abrió sobra.
+            #[cfg(windows)]
+            crate::instalar::limpiar_portable();
             crate::al_apagar(motor.despedida());
-            Ok(Box::new(Ventana::nueva(cc, Box::new(motor), carpeta, Pestana::Voz)))
+            let (en_uso, avisar) = (Box::new(motor.en_uso()), Box::new(move || llego.request_repaint()));
+            let busqueda = Actualizador::nuevo(carpeta.clone(), en_uso, avisar);
+            let mut ventana = Ventana::nueva(cc, Box::new(motor), carpeta.clone(), Pestana::Voz);
+            ventana.avisar_abierto = Some(carpeta.join(ABIERTO));
+            Ok(Box::new(match busqueda {
+                Some(busqueda) => ventana.con_busqueda(Box::new(busqueda)),
+                None => ventana,
+            }))
         }),
     )
     .map_err(|e| match e {

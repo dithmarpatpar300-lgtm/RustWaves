@@ -87,6 +87,9 @@ object Nativo {
     /** Pide oír la PC, o dejar de oírla. */
     external fun oir(id: Long, quiere: Boolean)
 
+    /** Lo que la PC dice saber del parlante: -1 no ha dicho qué es, 0 no lo tiene, 1 sí. */
+    external fun sabeParlante(id: Long): Int
+
     /** Si la PC manda su sonido: -1 no sabe hacerlo, 0 no, 1 sí. */
     external fun parlante(id: Long): Int
 
@@ -120,4 +123,38 @@ object Nativo {
     external fun ondaPc(pcm: ShortArray, hasta: Int): Long
 
     external fun cerrar(id: Long)
+
+    /** De dónde se lee la versión publicada. */
+    external fun direccionVersion(): String
+
+    /** Si hay que buscar sin que nadie lo pida; `ahora`, en segundos. */
+    external fun tocaBuscar(memoria: String, ahora: Long): Boolean
+
+    /** «sola ultima nueva», con «-» si no hay nueva. */
+    external fun resumenVersion(memoria: String): String
+
+    /**
+     * La memoria nueva, un salto de página y el aviso. `texto`, lo bajado;
+     * `aMano`, si la persona lo pidió.
+     */
+    external fun buscado(memoria: String, texto: ByteArray?, ahora: Long, aMano: Boolean): String
+
+    /** Igual, con el archivo guardado vuelto a comprobar; sin él, no hay aviso. */
+    external fun recordado(memoria: String, texto: ByteArray): String
+
+    external fun omitirVersion(memoria: String): String
+
+    /** De dónde se baja la app de `version`; vacío si no es una versión. */
+    external fun direccionApk(version: String): String
+
+    /**
+     * Si el archivo de `ruta` es exactamente la app que anuncia `texto`,
+     * firmado, y más nueva que esta. Lo demás no se instala.
+     */
+    external fun comprobarApk(ruta: String, texto: ByteArray): Boolean
+
+    external fun buscarSola(memoria: String, sola: Boolean): String
+
+    /** La versión de la PC, o vacío si no la ha dicho. */
+    external fun versionPc(id: Long): String
 }

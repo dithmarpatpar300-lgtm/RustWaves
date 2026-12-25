@@ -58,6 +58,29 @@ impl Fecha {
         crate::plataforma::ahora()
     }
 
+    /// La que era hace `segundos`, al minuto.
+    pub fn menos(self, segundos: u64) -> Fecha {
+        let ahora = self.dia_corrido() * 1440 + i64::from(self.hora) * 60 + i64::from(self.minuto);
+        let antes = ahora - i64::try_from(segundos / 60).unwrap_or_default();
+        let (dia, minutos) = (antes.div_euclid(1440), antes.rem_euclid(1440));
+        // Lo contrario de `dia_corrido`: de días contados desde marzo a fecha.
+        let z = dia - 1;
+        let era = z.div_euclid(146_097);
+        let de_era = z.rem_euclid(146_097);
+        let anio = (de_era - de_era / 1460 + de_era / 36_524 - de_era / 146_096) / 365;
+        let del_anio = de_era - (365 * anio + anio / 4 - anio / 100);
+        let marzo = (5 * del_anio + 2) / 153;
+        let mes = if marzo < 10 { marzo + 3 } else { marzo - 9 };
+        let corto = |n: i64| u8::try_from(n).unwrap_or_default();
+        Fecha {
+            anio: u16::try_from(anio + era * 400 + i64::from(mes <= 2)).unwrap_or_default(),
+            mes: corto(mes),
+            dia: corto(del_anio - (153 * marzo + 2) / 5 + 1),
+            hora: corto(minutos / 60),
+            minuto: corto(minutos % 60),
+        }
+    }
+
     /// Días desde una fecha fija, para saber si fue hoy o ayer.
     pub fn dia_corrido(self) -> i64 {
         let (a, m, d) = (i64::from(self.anio), i64::from(self.mes), i64::from(self.dia));
@@ -119,6 +142,23 @@ pub fn guardar(carpeta: &Path, fichas: &Fichas) -> std::io::Result<()> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn hace_un_rato_cruza_el_dia_el_mes_y_el_anio() {
+        let fecha = |anio, mes, dia, hora, minuto| Fecha { anio, mes, dia, hora, minuto };
+        assert_eq!(fecha(2027, 3, 1, 0, 10).menos(20 * 60), fecha(2027, 2, 28, 23, 50));
+        assert_eq!(fecha(2028, 3, 1, 12, 0).menos(24 * 60 * 60), fecha(2028, 2, 29, 12, 0));
+        assert_eq!(fecha(2027, 1, 1, 0, 0).menos(60), fecha(2026, 12, 31, 23, 59));
+        // Cuatro años enteros, día a día.
+        let mut antes = fecha(2030, 1, 1, 8, 30);
+        for _ in 0..1461 {
+            let ayer = antes.menos(24 * 60 * 60);
+            assert_eq!(ayer.dia_corrido() + 1, antes.dia_corrido(), "{antes:?}");
+            assert!((1..=12).contains(&ayer.mes) && (1..=31).contains(&ayer.dia), "{ayer:?}");
+            antes = ayer;
+        }
+        assert_eq!(antes, fecha(2026, 1, 1, 8, 30));
+    }
 
     #[test]
     fn lo_guardado_vuelve_y_lo_roto_se_ignora() {

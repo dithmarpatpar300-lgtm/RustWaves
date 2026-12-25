@@ -12,10 +12,13 @@ crate-type = ["cdylib", "rlib"]
 audio = { path = "../audio" }
 bytes = "1"
 enlace = { path = "../enlace" }
+novedad = { path = "../novedad" }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "macros", "sync"] }
 
 [dev-dependencies]
 pc = { path = "../pc" }
+# Para firmar en las pruebas; ya lo usa `novedad`.
+ring = "0.17"
 
 # Solo en el celular: la puerta hacia Kotlin.
 [target.'cfg(target_os = "android")'.dependencies]

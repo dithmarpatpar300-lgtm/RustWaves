@@ -1,6 +1,7 @@
 //! El motor de la PC: recibe, ordena y hace sonar.
 
 pub mod acople;
+pub mod actualizar;
 pub mod captura;
 pub mod clave;
 pub mod consola;

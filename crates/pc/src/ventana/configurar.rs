@@ -228,7 +228,11 @@ impl Ventana {
         };
         let tema = self.tema.unwrap_or_else(|| Tema::de(v));
         if self.acerca {
-            acerca(ui, izq, t);
+            let nueva = self.version_nueva().is_some();
+            if acerca(ui, izq, t, self.busqueda.is_some().then_some(nueva)) {
+                (self.ayuda, self.acerca, self.tema) = (false, false, None);
+                self.ir_a_actualizaciones();
+            }
         } else {
             dibujar_cadena(ui, izq, &cadena(tema, &ahora, t), t.guia.por_wifi);
         }

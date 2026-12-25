@@ -11,9 +11,10 @@ use audio::MAX_CARGA;
 use audio::codec::CodificadorMusica;
 use audio::trama::{CABECERA, Trama};
 use enlace::confianza::Confianza;
-use enlace::estado::{App, Clase, Mensaje, Mic, Modo};
+use enlace::estado::{App, CAP_PARLANTE, CAP_POR_APP, Clase, Equipo, Escucha, Mensaje, Mic, Modo};
+use novedad::Version;
 use enlace::identidad::Identidad;
-use enlace::sesion::Servidor;
+use enlace::sesion::{Servidor, Sesion};
 use enlace::voz::{RUIDO, VOLUMEN, Voz};
 use pc::recepcion::Aviso;
 use pc::{Destino, Mezcla, Salida, abrir};
@@ -39,6 +40,7 @@ struct Pc {
 struct Oido {
     celular: Mutex<Option<(Mic, String)>>,
     microfono: Mutex<Option<(Clase, bool, String)>>,
+    equipo: Mutex<Option<Equipo>>,
 }
 
 impl Pc {
@@ -128,6 +130,11 @@ fn escuchar(
             }
         }
         Aviso::Voz(_) | Aviso::Parlante(..) | Aviso::SinCaptura(_) | Aviso::SinNoticias | Aviso::NoSeGuardo(_) => {}
+        Aviso::Equipo(equipo) => {
+            if let Ok(mut oido) = suyo.equipo.lock() {
+                *oido = equipo;
+            }
+        }
     }));
     (servidor, tarea)
 }
@@ -389,6 +396,56 @@ fn el_celular_pide_oir_y_la_musica_le_llega() {
     contar(n, true, vec![app(1, false), app(2, true)]);
     contar(n, true, vec![app(1, true), app(2, true)]);
     hasta("el celular ve el cambio de la PC", || cliente.apps() == Some((true, vec![app(1, true), app(2, true)])));
+}
+
+/// Una PC que solo admite la sesión: lo que dice lo pone cada prueba.
+fn pc_de_mentira(nombre: &str) -> (Pc, Cliente, Sesion) {
+    let mut pc = Pc::abrir(nombre);
+    pc.tarea.abort();
+    let _ = pc.entorno.block_on(&mut pc.tarea);
+    let servidor = pc.servidor.clone().unwrap();
+    let (entrega, sesiones) = std::sync::mpsc::channel();
+    pc.entorno.spawn(async move { entrega.send(servidor.aceptar().await.unwrap()) });
+    let (cliente, _) = emparejar(&pc);
+    let sesion = sesiones.recv_timeout(Duration::from_secs(2)).unwrap();
+    (pc, cliente, sesion)
+}
+
+fn decir(sesion: &Sesion, aviso: Mensaje) {
+    sesion.enviar(aviso.codificar().into()).unwrap();
+}
+
+#[test]
+fn unos_ajustes_que_no_se_entienden_no_borran_los_que_habia() {
+    let (_pc, cliente, sesion) = pc_de_mentira("voz-nueva");
+    let suya = Voz { volumen: 70, ..Voz::default() };
+    let aviso = |senal, voz| Mensaje::Pc { modo: Modo::Vivo, senal, escucha: Escucha::Apps, visto: 0, voz };
+    decir(&sesion, aviso(1, Some(suya)));
+    hasta("la PC dice sus ajustes", || cliente.pc().is_some_and(|p| p.ajustes == suya));
+    decir(&sesion, aviso(3, None));
+    hasta("llega la señal nueva", || cliente.pc().is_some_and(|p| p.senal == 3));
+    assert_eq!(cliente.pc().unwrap().ajustes, suya);
+}
+
+#[test]
+fn el_celular_y_la_pc_se_dicen_que_son() {
+    let pc = Pc::abrir("equipo");
+    let (cliente, _) = emparejar(&pc);
+    // Esta PC no captura, así que no ofrece el parlante.
+    let suyo = Equipo { version: Version::ESTA, capacidades: 0 };
+    hasta("el celular sabe qué PC es", || cliente.equipo() == Some(suyo));
+    let del_celular = Equipo { version: Version::ESTA, capacidades: CAP_PARLANTE | CAP_POR_APP };
+    hasta("la PC sabe qué celular es", || *pc.oido.equipo.lock().unwrap() == Some(del_celular));
+}
+
+#[test]
+fn tras_un_corte_no_se_recuerda_que_pc_era() {
+    let (_pc, cliente, sesion) = pc_de_mentira("olvida-equipo");
+    assert_eq!(cliente.equipo(), None);
+    decir(&sesion, Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades: CAP_PARLANTE }));
+    hasta("el celular sabe qué PC es", || cliente.equipo().is_some());
+    sesion.cerrar();
+    hasta("lo olvida al cortarse", || cliente.equipo().is_none());
 }
 
 #[test]

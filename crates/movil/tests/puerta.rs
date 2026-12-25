@@ -11,6 +11,9 @@ fn un_identificador_inventado_o_cerrado_no_tumba_nada() {
     let pc = format!("{} 127.0.0.1:9", enlace::identidad::Identidad::nueva().unwrap().huella());
     let id = puerta::reconectar(&puerta::identidad_nueva().unwrap(), &pc).unwrap();
     assert_eq!(puerta::estado(id), 0);
+    // Sin que la PC diga nada de sí, ni sí ni no.
+    assert_eq!((puerta::sabe_parlante(id), puerta::sabe_parlante(99)), (-1, -1));
+    assert_eq!((puerta::version_pc(id), puerta::version_pc(99)), (String::new(), String::new()));
     puerta::cerrar(id);
     assert_eq!(puerta::estado(id), puerta::SIN_CLIENTE);
     assert!(!puerta::enviar(id, &[0; 480]));

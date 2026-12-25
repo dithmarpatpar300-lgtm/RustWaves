@@ -34,7 +34,7 @@ use windows::Win32::System::Threading::{GetCurrentThreadId, SetProcessShutdownPa
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyIcon, DispatchMessageW, EnumThreadWindows, GetIconInfo, GetMessageW,
     GetWindowTextW, HICON, ICONINFO, MB_ICONERROR, MB_OK, MSG, MessageBoxW, RegisterClassW, WINDOW_EX_STYLE,
-    WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW, WS_POPUP,
+    SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW, WS_POPUP,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -174,6 +174,23 @@ pub fn leer_clave(ruta: &Path) -> std::io::Result<Vec<u8>> {
 /// Si Windows está en español.
 pub fn en_espanol() -> bool {
     paquete::en_espanol()
+}
+
+/// Qué clase de copia está corriendo.
+pub fn copia() -> crate::actualizar::Copia {
+    let programa = std::env::current_exe().unwrap_or_default();
+    let archivos = paquete::archivos_de_programa();
+    crate::actualizar::copia_de(&programa, archivos.as_deref(), crate::instalar::hay_msi())
+}
+
+/// El `curl` de Windows, por su ruta y sin consola.
+pub fn curl() -> Option<std::process::Command> {
+    use std::os::windows::process::CommandExt;
+    let sistema = paquete::carpeta_conocida(&windows::Win32::UI::Shell::FOLDERID_System)?;
+    let mut orden = std::process::Command::new(sistema.join("curl.exe"));
+    // CREATE_NO_WINDOW.
+    orden.creation_flags(0x0800_0000);
+    Some(orden)
 }
 
 /// Donde viven la clave, la lista de confianza y los ajustes.
@@ -372,6 +389,16 @@ pub fn copiar(texto: &str) -> bool {
         let _ = CloseClipboard();
         puesto
     }
+}
+
+/// Si Windows deja animar («Efectos de animación»).
+pub fn animaciones() -> bool {
+    let mut si = BOOL(1);
+    // SAFETY: esta consulta escribe un `BOOL` donde se le dice.
+    let leido = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut si).cast()), Default::default())
+    };
+    leido.is_err() || si.as_bool()
 }
 
 pub fn avisar_fallo(que: &str) {

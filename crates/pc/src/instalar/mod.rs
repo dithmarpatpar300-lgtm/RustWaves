@@ -3,12 +3,18 @@
 
 mod obra;
 mod real;
+mod relevo;
 mod textos;
 mod ventana;
 
-use eframe::egui;
+use std::time::Duration;
 
+use eframe::egui;
+use novedad::Version;
+
+use crate::actualizar::SETUP;
 use crate::ventana::textos::Idioma;
+pub(crate) use real::hay_msi;
 pub use ventana::{Estado, Obra, Orden, Ventana};
 
 /// Cómo se abren las ventanas de instalar y quitar. La usa también la que
@@ -62,11 +68,67 @@ pub fn abrir_desinstalador() -> Result<(), String> {
         return Ok(());
     }
     if windows.desde_instalado() {
-        return real::mudarse(&windows);
+        return real::mudarse(&windows, real::RETIRADA, "--desinstalar");
     }
     mostrar(Estado::Quitar, false)?;
     real::borrar_al_salir(&windows);
     Ok(())
+}
+
+/// `--actualizar`, en tres pasos según desde dónde corra: el programa
+/// instalado se muda; la copia comprueba lo bajado y abre su `setup`; y el
+/// programa que trae el `setup` hace el cambio.
+pub fn abrir_actualizacion() -> Result<(), String> {
+    let mut windows = real::Windows::nuevo()?;
+    if windows.desde(real::PREPARACION) {
+        let instalada = real::version_instalada().ok_or("RustWaves no está instalado")?;
+        return actualizar(&mut windows, instalada, Version::ESTA).map_err(|f| format!("{f:?}"));
+    }
+    if windows.desde(real::ACTUALIZANDO) {
+        let claves = novedad::claves().ok_or("sin claves")?;
+        let hecho = real::correr_setup(&windows, &claves);
+        real::borrar_al_salir(&windows);
+        return hecho;
+    }
+    if windows.desde_instalado() {
+        return real::mudarse(&windows, real::ACTUALIZANDO, "--actualizar");
+    }
+    Err("solo se actualiza la copia instalada".into())
+}
+
+/// Abre este programa, que es el instalado, pidiendo permiso para
+/// actualizarse.
+pub(crate) fn pedir_actualizacion() -> Result<(), String> {
+    real::pedir_permiso("--actualizar")
+}
+
+/// La portable deja al lado el programa nuevo que trae `zip` y lo abre para
+/// que releve a este.
+pub(crate) fn lanzar_relevo(zip: &std::path::Path) -> std::io::Result<()> {
+    real::lanzar_relevo(zip)
+}
+
+/// Al abrir: la portable borra lo que dejó una versión que no abrió.
+pub(crate) fn limpiar_portable() {
+    real::limpiar_portable()
+}
+
+/// Si algún proceso está cambiando el programa.
+pub(crate) fn actualizando() -> bool {
+    real::actualizando()
+}
+
+/// `--relevar`: el programa nuevo de la portable ocupa el sitio del de antes.
+pub fn abrir_relevo() -> Result<(), String> {
+    real::relevar()
+}
+
+/// Lo bajado vale solo si lo firmado lo dice, es más nuevo que lo instalado y
+/// es exactamente ese archivo.
+pub fn comprobar_descarga(texto: &[u8], setup: &[u8], claves: &[[u8; 32]; 2], instalada: Version) -> Option<Version> {
+    let novedad = novedad::leer(texto, claves).ok()?;
+    let anunciado = novedad.archivos.iter().find(|a| a.nombre == SETUP)?;
+    (novedad.version > instalada && novedad::coincide(anunciado, setup)).then_some(novedad.version)
 }
 
 /// El paquete del cable tal como estaba al armar este instalador.
@@ -152,6 +214,48 @@ pub trait Sistema {
     fn borrar_datos(&mut self) -> Result<(), String>;
     fn borrar_programa(&mut self) -> Result<(), String>;
     fn quitar_registro(&mut self) -> Result<(), String>;
+    /// Abre el programa instalado sin permiso de administrador, habiendo
+    /// borrado antes la señal de que abrió.
+    fn abrir_como_persona(&mut self) -> Result<(), String>;
+    /// Apunta que se va a probar a abrir la nueva: solo entonces, si vuelve la
+    /// de antes, se le dice a la persona que la nueva no abrió.
+    fn anotar_prueba(&mut self);
+    /// Si el que se abrió llegó a mostrar su ventana con esa versión.
+    fn esperar_abierto(&mut self, version: Version, plazo: Duration) -> bool;
+    /// Repone el programa que había y su versión en «Aplicaciones».
+    fn volver_al_anterior(&mut self, instalada: Version) -> Result<(), String>;
+    /// Borra lo que dejó el cambio.
+    fn quitar_restos(&mut self);
+}
+
+/// Lo que se le da a la versión nueva para mostrar su ventana.
+const PLAZO: Duration = Duration::from_secs(20);
+
+/// Cambia el programa instalado por este, más nuevo, y deja el de antes si
+/// algo falla o el nuevo no abre.
+pub fn actualizar(s: &mut impl Sistema, instalada: Version, nueva: Version) -> Result<(), Fallo> {
+    if s.hay_msi() {
+        return Err(Fallo::PorMsi);
+    }
+    if nueva <= instalada {
+        return Ok(());
+    }
+    if let Err(e) = s.cerrar_programa().and_then(|()| s.copiar_programa()) {
+        let _ = s.abrir_como_persona();
+        return Err(Fallo::Sistema(e));
+    }
+    // Sin apuntar la versión, el programa nuevo sirve igual.
+    let _ = s.registrar();
+    s.anotar_prueba();
+    if s.abrir_como_persona().is_ok() && s.esperar_abierto(nueva, PLAZO) {
+        s.quitar_restos();
+        return Ok(());
+    }
+    let devuelto = s.cerrar_programa().and_then(|()| s.volver_al_anterior(instalada));
+    // Se pueda volver o no, no se deja a la persona sin programa abierto.
+    let _ = s.abrir_como_persona();
+    devuelto.map_err(Fallo::Sistema)?;
+    Err(Fallo::Sistema("la versión nueva no abrió".into()))
 }
 
 /// `avisar` recibe el paso y los bytes bajados; devuelve `false` si la persona
@@ -322,6 +426,98 @@ mod pruebas {
         fn quitar_registro(&mut self) -> Result<(), String> {
             self.hacer("-registro")
         }
+        fn abrir_como_persona(&mut self) -> Result<(), String> {
+            self.hacer("abrir")
+        }
+        fn anotar_prueba(&mut self) {
+            self.pasos.push("anotar");
+        }
+        fn esperar_abierto(&mut self, _: Version, _: Duration) -> bool {
+            self.hacer("esperar").is_ok()
+        }
+        fn volver_al_anterior(&mut self, _: Version) -> Result<(), String> {
+            self.hacer("volver")
+        }
+        fn quitar_restos(&mut self) {
+            self.pasos.push("restos");
+        }
+    }
+
+    fn v(texto: &str) -> Version {
+        texto.parse().unwrap()
+    }
+
+    #[test]
+    fn de_lo_bajado_solo_vale_lo_que_lo_firmado_dice() {
+        let firmante = crate::actualizar::pruebas::Firmante::nuevo();
+        let setup = b"instalador de mentira";
+        let huella: String = paquete::huella(setup).iter().map(|b| format!("{b:02x}")).collect();
+        let linea = format!("archivo {SETUP} {} {huella}\n", setup.len());
+        let texto = firmante.anuncia_con("0.4.2", &linea);
+        let mira = |texto: &[u8], setup: &[u8], instalada: &str| {
+            comprobar_descarga(texto, setup, &firmante.claves(), v(instalada))
+        };
+        assert_eq!(mira(&texto, setup, "0.4.1"), Some(v("0.4.2")));
+        // Cortado, cambiado, de la misma versión o más vieja.
+        assert_eq!(mira(&texto, &setup[..5], "0.4.1"), None);
+        assert_eq!(mira(&texto, b"instalador de mentirA", "0.4.1"), None);
+        assert_eq!(mira(&texto, setup, "0.4.2"), None);
+        assert_eq!(mira(&texto, setup, "0.5.0"), None);
+        // Sin ese archivo, o firmado por otro.
+        assert_eq!(mira(&firmante.anuncia("0.4.2"), setup, "0.4.1"), None);
+        let otro = crate::actualizar::pruebas::Firmante::nuevo().anuncia_con("0.4.2", &linea);
+        assert_eq!(mira(&otro, setup, "0.4.1"), None);
+    }
+
+    #[test]
+    fn actualizar_cambia_abre_espera_y_limpia() {
+        let mut s = Simulado::nuevo();
+        assert_eq!(actualizar(&mut s, v("0.4.1"), v("0.4.2")), Ok(()));
+        assert_eq!(s.pasos, ["cerrar", "copiar", "registro", "anotar", "abrir", "esperar", "restos"]);
+    }
+
+    #[test]
+    fn una_version_igual_o_menor_o_con_msi_no_toca_nada() {
+        for nueva in ["0.4.1", "0.4.0"] {
+            let mut s = Simulado::nuevo();
+            assert_eq!(actualizar(&mut s, v("0.4.1"), v(nueva)), Ok(()));
+            assert!(s.pasos.is_empty(), "{nueva}");
+        }
+        let mut s = Simulado { msi: true, ..Simulado::nuevo() };
+        assert_eq!(actualizar(&mut s, v("0.4.1"), v("0.4.2")), Err(Fallo::PorMsi));
+        assert!(s.pasos.is_empty());
+    }
+
+    #[test]
+    fn si_no_se_pudo_cambiar_sigue_y_se_reabre_el_de_antes() {
+        for (roto, pasos) in [("cerrar", vec!["cerrar", "abrir"]), ("copiar", vec!["cerrar", "copiar", "abrir"])] {
+            let mut s = Simulado { rotos: vec![roto], ..Simulado::nuevo() };
+            assert!(actualizar(&mut s, v("0.4.1"), v("0.4.2")).is_err());
+            assert_eq!(s.pasos, pasos, "{roto}");
+        }
+    }
+
+    #[test]
+    fn si_la_nueva_no_abre_vuelve_la_anterior() {
+        for roto in ["abrir", "esperar"] {
+            let mut s = Simulado { rotos: vec![roto], ..Simulado::nuevo() };
+            assert!(actualizar(&mut s, v("0.4.1"), v("0.4.2")).is_err());
+            assert!(s.pasos.ends_with(&["cerrar", "volver", "abrir"]), "{roto}: {:?}", s.pasos);
+            assert!(!s.pasos.contains(&"restos"));
+        }
+    }
+
+    #[test]
+    fn aunque_no_se_pueda_volver_se_abre_lo_que_haya() {
+        let mut s = Simulado { rotos: vec!["esperar", "volver"], ..Simulado::nuevo() };
+        assert!(actualizar(&mut s, v("0.4.1"), v("0.4.2")).is_err());
+        assert!(s.pasos.ends_with(&["cerrar", "volver", "abrir"]), "{:?}", s.pasos);
+    }
+
+    #[test]
+    fn un_fallo_al_apuntar_la_version_no_deshace_lo_puesto() {
+        let mut s = Simulado { rotos: vec!["registro"], ..Simulado::nuevo() };
+        assert_eq!(actualizar(&mut s, v("0.4.1"), v("0.4.2")), Ok(()));
     }
 
     fn correr(s: &mut Simulado, con_cable: bool) -> Result<Hecho, Fallo> {

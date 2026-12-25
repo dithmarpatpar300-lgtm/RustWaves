@@ -51,6 +51,10 @@ object Enlace {
     /** La pantalla está a la vista. Sin ella, sin hablar ni escuchar, no queda conexión. */
     @Volatile var visible = false
 
+    /** -1 la PC no ha dicho qué es, 0 dice que no tiene parlante, 1 que sí. */
+    val sabeParlante: Int
+        get() = if (id == 0L) -1 else Nativo.sabeParlante(id)
+
     /** -1 la PC no sabe mandar su sonido (o no hay conexión), 0 no lo manda, 1 sí. */
     val parlante: Int
         get() = if (id == 0L) -1 else Nativo.parlante(id)
@@ -63,6 +67,10 @@ object Enlace {
     /** -1 la PC no sabe callarse (o no hay conexión), 0 suena en los dos, 1 solo aquí. */
     val soloCelular: Int
         get() = if (id == 0L) -1 else Nativo.soloCelular(id)
+
+    /** La versión de la PC, o vacío si no la ha dicho. */
+    val versionPc: String
+        get() = if (id == 0L) "" else Nativo.versionPc(id)
 
     fun callar(quiere: Boolean) {
         if (id != 0L) Nativo.callar(id, quiere)

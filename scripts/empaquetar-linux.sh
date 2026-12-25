@@ -21,6 +21,8 @@ if [ "${1:-}" = "--simular" ]; then
 fi
 
 export PATH="$HOME/.cargo/bin:$PATH"
+# Lo que se reparte nunca lleva la direccion ni las claves de un ensayo.
+unset RUSTWAVES_ENSAYO_URL RUSTWAVES_ENSAYO_CLAVES
 cd "$raiz"
 CARGO_TARGET_DIR="$objetivo" cargo build --release --locked -p pc --bin rustwaves
 programa="$objetivo/release/rustwaves"

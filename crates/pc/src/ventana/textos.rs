@@ -1,6 +1,6 @@
 //! Lo que se lee, en español y en inglés.
 
-use super::guia_textos;
+use super::{actualizar, guia_textos};
 
 /// El texto de cada sistema: en Linux no se habla de lo que es de Windows.
 pub(super) const fn aqui<T: Copy>(windows: T, linux: T) -> T {
@@ -15,6 +15,7 @@ pub enum Idioma {
 
 pub struct Textos {
     pub guia: &'static guia_textos::TextosGuia,
+    pub novedad: &'static actualizar::TextosActualizar,
     pub parlante: &'static str,
     pub t_par_no: &'static str,
     pub t_par_suena: &'static str,
@@ -22,6 +23,8 @@ pub struct Textos {
     pub pista_par_suena: &'static str,
     /// Se mandó, pero el celular aún no dice que lo oye.
     pub pista_par_abre: &'static str,
+    /// Lo mismo, con una app 0.4.0 o anterior.
+    pub pista_par_vieja: &'static str,
     pub pista_sin_captura: &'static str,
     pub todo: &'static str,
     pub apagado: &'static str,
@@ -198,12 +201,14 @@ impl Idioma {
 
 const ES: Textos = Textos {
     guia: &guia_textos::ES,
+    novedad: &actualizar::ES,
     parlante: "Parlante",
     t_par_no: "El celular no está escuchando",
     t_par_suena: "Tu PC suena en el celular",
     pista_par_no: "Elige qué mandar abajo, o enciéndelo desde el celular.",
     pista_par_suena: "Todo lo que oirías en la PC.",
     pista_par_abre: "Abre RustWaves en el celular para oírla.",
+    pista_par_vieja: "Si no aparece en tu celular, actualiza la app.",
     pista_sin_captura: "No se pudo capturar el sonido de la PC.",
     todo: "Todo",
     apagado: "Apagado",
@@ -368,12 +373,14 @@ const ES: Textos = Textos {
 
 const EN: Textos = Textos {
     guia: &guia_textos::EN,
+    novedad: &actualizar::EN,
     parlante: "Speaker",
     t_par_no: "The phone isn't listening",
     t_par_suena: "Your PC plays on the phone",
     pista_par_no: "Pick what to send below, or turn it on from the phone.",
     pista_par_suena: "Everything you'd hear on the PC.",
     pista_par_abre: "Open RustWaves on the phone to hear it.",
+    pista_par_vieja: "If it doesn't show up on your phone, update the app.",
     pista_sin_captura: "Couldn't capture the PC's sound.",
     todo: "All",
     apagado: "Off",

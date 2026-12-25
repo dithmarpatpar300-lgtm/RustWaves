@@ -11,7 +11,7 @@ use enlace::voz::{
 
 use super::ajustes::Ajustes;
 use super::celulares::bloque;
-use super::piezas::{self, Icono, Opcion, SUAVE, TEXTO, letra, negrita, parrafo, raya, texto, velo};
+use super::piezas::{self, Icono, Opcion, SUAVE, TEXTO, VOZ, letra, negrita, parrafo, raya, texto, velo};
 use super::senal::Reaccion;
 use super::textos::{Idioma, Textos};
 use super::voz::{linea, luz_enlace, trazar};
@@ -347,6 +347,32 @@ impl Ventana {
             plataforma::iniciar_con_la_sesion(!self.inicio);
             // Se vuelve a leer: se enseña lo que quedó, no lo que se pidió.
             self.inicio = plataforma::inicia_con_la_sesion();
+        }
+        if self.busqueda.is_some() {
+            self.fila_de_actualizaciones(filas, t);
+        }
+    }
+
+    /// La entrada a «Actualizaciones», con un punto si hay una versión nueva.
+    fn fila_de_actualizaciones(&mut self, filas: &mut Filas, t: &Textos) {
+        let nueva = self.version_nueva();
+        let f = filas.fila(52.0);
+        let (tocado, _) = piezas::zona(filas.ui, "actualizaciones", f);
+        let x = if nueva.is_some() {
+            filas.ui.painter().circle_filled(pos2(f.min.x + 4.0, f.center().y), 3.5, VOZ);
+            f.min.x + 16.0
+        } else {
+            f.min.x
+        };
+        let y = f.center().y - if nueva.is_some() { 8.0 } else { 0.0 };
+        texto(filas.ui, pos2(x, y), Align2::LEFT_CENTER, t.novedad.titulo, letra(13.5), TEXTO);
+        if let Some(version) = nueva {
+            let dicho = format!("{} {version}", t.novedad.hay);
+            texto(filas.ui, pos2(x, y + 17.0), Align2::LEFT_CENTER, &dicho, letra(11.5), SUAVE);
+        }
+        texto(filas.ui, f.right_center(), Align2::RIGHT_CENTER, "›", letra(18.0), SUAVE);
+        if tocado {
+            self.ir_a_actualizaciones();
         }
     }
 }

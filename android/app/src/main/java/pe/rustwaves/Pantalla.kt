@@ -8,6 +8,7 @@ import android.content.res.ColorStateList
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -57,11 +58,15 @@ private data class Foto(
     val oyendo: Boolean,
     /** -1 la PC no sabe mandar su sonido, 0 no lo manda, 1 sí. */
     val parlante: Int,
+    /** -1 la PC no ha dicho qué es, 0 no tiene parlante, 1 sí. */
+    val sabeParlante: Int,
     /** -1 la PC no sabe callarse, 0 suena en los dos, 1 solo aquí. */
     val soloCelular: Int,
     /** `null` la PC no sabe mandar solo algunas apps. */
     val listaPc: ListaPc?,
     val auriculares: Boolean,
+    /** La versión nueva por la que poner el punto, o vacío. */
+    val nueva: String,
 )
 
 /** Lo que dice la pastilla del micrófono: el que entra o, en silencio, el que se usará. */
@@ -244,11 +249,16 @@ class Pantalla : Activity(), Hoja.Acciones {
             micro(hablando),
             Enlace.oyendo,
             parlante,
+            Enlace.sabeParlante,
             Enlace.soloCelular,
             Enlace.listaPc,
             auriculares(),
+            Actualizar.nueva,
         )
+        // Buscar versiones solo con la app a la vista.
+        if (Enlace.visible) Actualizar.mirar(this)
         (encima as? Hoja)?.mirar()
+        (encima as? HojaActualizar)?.mirar()
         (encima as? ListaMic)?.mirar()
         (encima as? ListaOir)?.mirar()
         (encima as? Elegir)?.mirar()
@@ -336,7 +346,9 @@ class Pantalla : Activity(), Hoja.Acciones {
         pintarMicro(f)
         pintarComo(f)
         pintarPrimeros(f, aviso)
-        ajustes.contentDescription = tx("Ajustes", "Settings")
+        ajustes.foreground = if (f.nueva.isEmpty()) null else puntoDeNueva()
+        ajustes.contentDescription = tx("Ajustes", "Settings") +
+            if (f.nueva.isEmpty()) "" else ". " + tx("Hay una versión nueva: ", "There is a new version: ") + f.nueva
         ayuda.contentDescription = tx("Cómo se usa", "How to use it")
     }
 
@@ -484,8 +496,9 @@ class Pantalla : Activity(), Hoja.Acciones {
         val accion = when {
             f.oyendo -> tx("Toca para parar", "Tap to stop")
             puede -> tx("Toca para escuchar", "Tap to listen")
-            // Una PC con una versión anterior nunca dice que sabe mandarlo.
-            f.enlazado && f.parlante < 0 -> tx("Actualiza la PC", "Update the PC")
+            f.enlazado && f.parlante < 0 && f.sabeParlante == 0 -> tx("Esta PC no lo tiene", "Not on this PC")
+            // Una PC con una versión anterior nunca dice qué es ni que sabe mandarlo.
+            f.enlazado && f.parlante < 0 && f.sabeParlante < 0 -> tx("Actualiza la PC", "Update the PC")
             else -> tx("No disponible ahora", "Not available now")
         }
         escuchar.contentDescription = accion
@@ -615,7 +628,24 @@ class Pantalla : Activity(), Hoja.Acciones {
 
     // --- La hoja de ajustes. ---
 
-    private fun abrirHoja() = poner(Hoja(this, this))
+    private fun abrirHoja(pestana: Int = 0) = poner(Hoja(this, this, pestana))
+
+    override fun actualizaciones() {
+        cerrarHoja()
+        poner(HojaActualizar(this, ::volverAAspecto, ::cerrarHoja))
+    }
+
+    private fun volverAAspecto() {
+        cerrarHoja()
+        abrirHoja(pestana = 4)
+    }
+
+    /** El punto de la tuerca, arriba a la derecha. */
+    private fun puntoDeNueva() = LayerDrawable(arrayOf(circulo(VOZ))).apply {
+        setLayerSize(0, dp(10), dp(10))
+        setLayerGravity(0, Gravity.TOP or Gravity.RIGHT)
+        setLayerInset(0, 0, dp(10), dp(10), 0)
+    }
 
     private fun abrirLista() = poner(ListaMic(this, ::elegirMicrofono, ::cerrarHoja))
 
@@ -636,7 +666,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         }
         raiz.addView(nueva, MATCH_PARENT, MATCH_PARENT)
         if (Build.VERSION.SDK_INT >= 33) {
-            val volver = OnBackInvokedCallback { cerrarHoja() }
+            val volver = OnBackInvokedCallback { retroceder() }
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, volver)
             atras = volver
         }
@@ -658,8 +688,11 @@ class Pantalla : Activity(), Hoja.Acciones {
     @SuppressLint("GestureBackNavigation")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (encima != null) cerrarHoja() else super.onBackPressed()
+        if (encima != null) retroceder() else super.onBackPressed()
     }
+
+    /** El «atrás» de Android: desde «Actualizaciones», a «Aspecto»; si no, cierra. */
+    private fun retroceder() = if (encima is HojaActualizar) volverAAspecto() else cerrarHoja()
 
     override fun olvidar() {
         Parlante.callar(this)
@@ -713,7 +746,7 @@ class Pantalla : Activity(), Hoja.Acciones {
             setImageResource(R.drawable.ic_ajustes)
             scaleType = ImageView.ScaleType.CENTER
             background = circulo(0x12FFFFFF)
-            setOnClickListener { abrirHoja() }
+            setOnClickListener { abrirHoja(0) }
         }
         ayuda = texto(20f, 0xFFCFCFCF.toInt()).apply {
             text = "?"

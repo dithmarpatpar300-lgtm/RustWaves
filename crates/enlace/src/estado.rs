@@ -7,6 +7,8 @@
 
 use std::time::Duration;
 
+use novedad::Version;
+
 use crate::voz::{Campos, TODOS, Voz};
 
 /// El primer byte lo distingue del sonido, que empieza por 1.
@@ -20,6 +22,13 @@ const DEL_CALLAR: u8 = 5;
 const DE_LOS_ALTAVOCES: u8 = 6;
 const DE_LAS_APPS: u8 = 7;
 const DEL_ELEGIR: u8 = 8;
+const DEL_EQUIPO: u8 = 9;
+
+/// Lo que un equipo sabe hacer, en los bits de [`Equipo::capacidades`]. Solo
+/// se suman bits nuevos: ninguno cambia de significado.
+pub const CAP_PARLANTE: u32 = 1;
+/// «Por app» y «Solo el celular».
+pub const CAP_POR_APP: u32 = 2;
 /// Bytes de un nombre (del celular o de su micrófono), como mucho.
 pub const MAX_NOMBRE: usize = 40;
 
@@ -86,8 +95,9 @@ pub enum Mensaje {
     /// en el del celular porque otro se cayó. `nombre`: el del Bluetooth.
     Microfono { clase: Clase, respaldo: bool, nombre: String },
     /// `senal`: 0 sin medir, 1 baja, 2 media, 3 buena. `visto`: el último
-    /// pedido aplicado.
-    Pc { modo: Modo, senal: u8, escucha: Escucha, visto: u16, voz: Voz },
+    /// pedido aplicado. `voz`: `None` si trae unos ajustes que aquí no existen
+    /// (un programa más nuevo); lo demás sigue valiendo.
+    Pc { modo: Modo, senal: u8, escucha: Escucha, visto: u16, voz: Option<Voz> },
     /// El celular pide oír la PC, o dejar de oírla. Como [`Pedido`], se
     /// repite hasta que la PC lo confirma; `n` nunca es 0.
     Oir { n: u16, quiere: bool },
@@ -105,6 +115,16 @@ pub enum Mensaje {
     Apps { visto: u16, por_app: bool, apps: Vec<App> },
     /// Lo que el celular quiere oír: todo, o estas apps. Se repite como `Oir`.
     Elegir { n: u16, por_app: bool, ids: Vec<u16> },
+    /// Qué versión corre el otro y qué sabe hacer. Lo mandan los dos con cada
+    /// latido; si no llega, es un programa 0.4.0 o anterior.
+    Equipo(Equipo),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Equipo {
+    pub version: Version,
+    /// Bits `CAP_*`; los que no se conozcan se ignoran.
+    pub capacidades: u32,
 }
 
 /// Una app que suena en la PC.
@@ -167,7 +187,9 @@ impl Mensaje {
             Mensaje::Pc { modo, senal, escucha, visto, voz } => {
                 let [n0, n1] = visto.to_be_bytes();
                 let cabeza = [MARCA, DE_LA_PC, *modo as u8, (*senal).min(3), *escucha as u8, n0, n1];
-                [&cabeza[..], &voz.empacar().to_be_bytes()].concat()
+                // Sin voz va un valor que nadie entiende: se vuelve a leer igual.
+                let voz = voz.map_or(u32::MAX, Voz::empacar);
+                [&cabeza[..], &voz.to_be_bytes()].concat()
             }
             Mensaje::Oir { n, quiere } => {
                 let [n0, n1] = n.to_be_bytes();
@@ -204,6 +226,10 @@ impl Mensaje {
                 bytes.extend(ids[..cuantas].iter().flat_map(|id| id.to_be_bytes()));
                 bytes
             }
+            Mensaje::Equipo(Equipo { version, capacidades }) => {
+                let cabeza = [MARCA, DEL_EQUIPO, version.mayor, version.menor, version.parche];
+                [&cabeza[..], &capacidades.to_be_bytes()].concat()
+            }
         }
     }
 
@@ -218,10 +244,13 @@ impl Mensaje {
                     _ => return None,
                 };
                 let campos = u16::from_be_bytes([*c0, *c1]);
-                let voz = Voz::desempacar(u32::from_be_bytes([*v0, *v1, *v2, *v3]))?;
+                let voz = Voz::desempacar(u32::from_be_bytes([*v0, *v1, *v2, *v3]));
                 let pedido = match (u16::from_be_bytes([*n0, *n1]), campos) {
                     (0, 0) => None,
-                    (n, campos) if n != 0 && campos != 0 && campos & !TODOS == 0 => Some(Pedido { n, campos, voz }),
+                    // Un campo o una voz de un programa más nuevo: sin pedido.
+                    (n, campos) if n != 0 && campos != 0 => {
+                        voz.filter(|_| campos & !TODOS == 0).map(|voz| Pedido { n, campos, voz })
+                    }
                     _ => return None,
                 };
                 Some(Mensaje::Celular { mic, pedido, nombre: limpiar(std::str::from_utf8(nombre).ok()?) })
@@ -236,7 +265,8 @@ impl Mensaje {
                 let nombre = limpiar(std::str::from_utf8(nombre).ok()?);
                 Some(Mensaje::Microfono { clase, respaldo: *respaldo == 1, nombre })
             }
-            [MARCA, DE_LA_PC, modo, senal @ 0..=3, escucha, n0, n1, v0, v1, v2, v3] => {
+            // Los de largo fijo ignoran lo que sobre: es de un programa más nuevo.
+            [MARCA, DE_LA_PC, modo, senal @ 0..=3, escucha, n0, n1, v0, v1, v2, v3, ..] => {
                 let modo = match modo {
                     0 => Modo::Vivo,
                     1 => Modo::Silenciado,
@@ -248,22 +278,26 @@ impl Mensaje {
                     1 => Escucha::Apps,
                     _ => return None,
                 };
-                let voz = Voz::desempacar(u32::from_be_bytes([*v0, *v1, *v2, *v3]))?;
+                let voz = Voz::desempacar(u32::from_be_bytes([*v0, *v1, *v2, *v3]));
                 let visto = u16::from_be_bytes([*n0, *n1]);
                 Some(Mensaje::Pc { modo, senal: *senal, escucha, visto, voz })
             }
-            [MARCA, DEL_OIDO, n0, n1, quiere @ 0..=1] => {
+            [MARCA, DEL_OIDO, n0, n1, quiere @ 0..=1, ..] => {
                 let n = u16::from_be_bytes([*n0, *n1]);
                 (n != 0).then_some(Mensaje::Oir { n, quiere: *quiere == 1 })
             }
-            [MARCA, DEL_PARLANTE, suena @ 0..=1, n0, n1] => {
+            [MARCA, DEL_PARLANTE, suena @ 0..=1, n0, n1, ..] => {
                 Some(Mensaje::Parlante { suena: *suena == 1, visto: u16::from_be_bytes([*n0, *n1]) })
             }
-            [MARCA, DEL_CALLAR, n0, n1, quiere @ 0..=1] => {
+            [MARCA, DEL_CALLAR, n0, n1, quiere @ 0..=1, ..] => {
                 let n = u16::from_be_bytes([*n0, *n1]);
                 (n != 0).then_some(Mensaje::Callar { n, quiere: *quiere == 1 })
             }
-            [MARCA, DE_LOS_ALTAVOCES, solo @ 0..=1, n0, n1] => {
+            [MARCA, DEL_EQUIPO, mayor, menor, parche, c0, c1, c2, c3, ..] => {
+                let version = Version { mayor: *mayor, menor: *menor, parche: *parche };
+                Some(Mensaje::Equipo(Equipo { version, capacidades: u32::from_be_bytes([*c0, *c1, *c2, *c3]) }))
+            }
+            [MARCA, DE_LOS_ALTAVOCES, solo @ 0..=1, n0, n1, ..] => {
                 Some(Mensaje::Altavoces { solo_celular: *solo == 1, visto: u16::from_be_bytes([*n0, *n1]) })
             }
             [MARCA, DE_LAS_APPS, n0, n1, por_app @ 0..=1, cuantas, resto @ ..] => Some(Mensaje::Apps {
@@ -302,7 +336,7 @@ mod pruebas {
             celular(Mic::Encendido, Some(Pedido { n: 40_000, campos: TODOS, voz }), ""),
             Mensaje::Microfono { clase: Clase::Bluetooth, respaldo: false, nombre: "Buds".into() },
             Mensaje::Microfono { clase: Clase::Celular, respaldo: true, nombre: String::new() },
-            Mensaje::Pc { modo: Modo::Prueba, senal: 3, escucha: Escucha::Apps, visto: 40_000, voz },
+            Mensaje::Pc { modo: Modo::Prueba, senal: 3, escucha: Escucha::Apps, visto: 40_000, voz: Some(voz) },
             Mensaje::Oir { n: 40_000, quiere: true },
             Mensaje::Parlante { suena: true, visto: 40_000 },
             Mensaje::Callar { n: 40_000, quiere: true },
@@ -328,19 +362,17 @@ mod pruebas {
         for malo in [&[][..], &[1, 0, 0, 0, 0, 9], &[2], &[2, 0, 0], &[2, 1, 0, 3]] {
             assert_eq!(Mensaje::leer(malo), None, "{malo:?}");
         }
-        let pc = Mensaje::Pc { modo: Modo::Vivo, senal: 3, escucha: Escucha::Apps, visto: 0, voz: Voz::default() };
+        let voz = Some(Voz::default());
+        let pc = Mensaje::Pc { modo: Modo::Vivo, senal: 3, escucha: Escucha::Apps, visto: 0, voz };
         let cel = celular(Mic::Apagado, Some(Pedido { n: 1, campos: 1, voz: Voz::default() }), "a");
         // Cada campo fuera de rango, uno a uno: (mensaje, posición, valor).
         for (m, en, valor) in [
             (&pc, 2, 3),     // modo
             (&pc, 3, 4),     // señal
             (&pc, 4, 2),     // escucha
-            (&pc, 10, 3),    // ajustes imposibles
             (&cel, 2, 3),    // micrófono
             (&cel, 4, 0),    // campos sin número de pedido
-            (&cel, 5, 0x80), // campo que no existe
             (&cel, 6, 0),    // pedido sin campos
-            (&cel, 10, 3),   // ajustes imposibles
             (&cel, 11, 0xff), // nombre que no es texto
         ] {
             let mut bytes = m.codificar();
@@ -381,6 +413,54 @@ mod pruebas {
         ] {
             assert_eq!(Mensaje::leer(malo), None, "{malo:?}");
         }
+    }
+
+    #[test]
+    fn el_equipo_dice_su_version_y_lo_que_sabe() {
+        let version = "0.4.1".parse().unwrap();
+        let equipo = Mensaje::Equipo(Equipo { version, capacidades: CAP_PARLANTE | CAP_POR_APP });
+        let bytes = [2, 9, 0, 4, 1, 0, 0, 0, 3];
+        assert_eq!(equipo.codificar(), bytes);
+        assert_eq!(Mensaje::leer(&bytes), Some(equipo.clone()));
+        // Uno más nuevo puede contar más cosas al final.
+        assert_eq!(Mensaje::leer(&[&bytes[..], &[7; 5]].concat()), Some(equipo));
+        for corto in 0..bytes.len() {
+            assert_eq!(Mensaje::leer(&bytes[..corto]), None, "{corto}");
+        }
+    }
+
+    /// Los de largo fijo de un programa más nuevo pueden traer algo más.
+    #[test]
+    fn lo_que_sobra_en_un_aviso_de_largo_fijo_no_estorba() {
+        for m in [
+            Mensaje::Pc { modo: Modo::Vivo, senal: 1, escucha: Escucha::Apps, visto: 2, voz: Some(Voz::default()) },
+            Mensaje::Oir { n: 3, quiere: true },
+            Mensaje::Parlante { suena: true, visto: 3 },
+            Mensaje::Callar { n: 3, quiere: true },
+            Mensaje::Altavoces { solo_celular: true, visto: 3 },
+        ] {
+            let mas = [m.codificar(), vec![9, 9]].concat();
+            assert_eq!(Mensaje::leer(&mas), Some(m));
+        }
+    }
+
+    /// Unos ajustes que no se entienden no dejan sin señal: se ignoran solos.
+    #[test]
+    fn una_voz_desconocida_no_tira_el_aviso() {
+        let voz = Some(Voz::default());
+        let mut pc = Mensaje::Pc { modo: Modo::Prueba, senal: 2, escucha: Escucha::Apps, visto: 5, voz }.codificar();
+        pc[10] = 3;
+        let sin_voz = Mensaje::Pc { modo: Modo::Prueba, senal: 2, escucha: Escucha::Apps, visto: 5, voz: None };
+        assert_eq!(Mensaje::leer(&pc), Some(sin_voz.clone()));
+        assert_eq!(Mensaje::leer(&sin_voz.codificar()), Some(sin_voz));
+
+        let mut cel = celular(Mic::Encendido, Some(Pedido { n: 1, campos: 1, voz: Voz::default() }), "a").codificar();
+        cel[10] = 3;
+        assert_eq!(Mensaje::leer(&cel), Some(celular(Mic::Encendido, None, "a")));
+        // Lo mismo con un campo que aquí no existe.
+        let mut cel = celular(Mic::Encendido, Some(Pedido { n: 1, campos: 1, voz: Voz::default() }), "a").codificar();
+        cel[5] = 0x80;
+        assert_eq!(Mensaje::leer(&cel), Some(celular(Mic::Encendido, None, "a")));
     }
 
     /// Una PC de antes sigue entendiendo al celular de ahora.

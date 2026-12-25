@@ -45,5 +45,7 @@ $lineas = @()
 if (Test-Path -LiteralPath $sumas) { $lineas = @(Get-Content -LiteralPath $sumas | Where-Object { $_ -notmatch '\srustwaves\.apk$' }) }
 $lineas += '{0}  rustwaves.apk' -f (Get-FileHash -LiteralPath $salida -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -LiteralPath $sumas -Value $lineas -Encoding ascii
+# Un version.txt firmado antes anunciaria la app anterior.
+Remove-Item -LiteralPath (Join-Path $dist 'version.txt') -Force -ErrorAction SilentlyContinue
 "Listo: $salida"
 "Llave: $llave  (guarda una copia fuera de esta PC)"

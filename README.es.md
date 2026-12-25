@@ -147,6 +147,7 @@ La voz y el sonido de la PC viajan por la misma conexión cifrada, en sentidos o
 - **El micrófono solo se enciende con un toque en el celular.** La PC no puede encenderlo.
 - **El sonido de la PC solo va a tu celular emparejado** y empieza apagado en cada conexión.
 - **No se graba audio** y la PC no escucha fuera de la red local.
+- **Por su cuenta, RustWaves solo usa internet para buscar versiones nuevas:** una vez al día lee un archivo pequeño de GitHub. GitHub ve tu dirección IP, como cuando abres esta página; no se manda nada tuyo. Se apaga en **Ajustes → Aspecto → Actualizaciones**.
 - Las claves se guardan cifradas: por Windows en la PC y con el almacén de claves de Android en el celular. En Linux la clave solo la protege el permiso del archivo.
 - Límites conocidos: alguien dentro de tu red podría estorbar el emparejamiento, y el cifrado no es resistente a computadoras cuánticas.
 
@@ -167,6 +168,12 @@ Deja RustWaves abierto en el celular y toca el parlante. Si la PC suena por **CA
 <details><summary><b>¿Funciona por internet?</b></summary>
 
 No. El celular y la PC deben estar en el mismo router, y ningún sonido sale de tu red.
+
+</details>
+
+<details><summary><b>¿Cómo se actualiza?</b></summary>
+
+RustWaves avisa cuando hay una versión nueva, y nada se baja ni se instala sin tu toque. En Windows (instalado con `setup-rustwaves.exe`, o portable) y en Android, **Actualizar** la baja, comprueba nuestra firma y la instala. Android pide confirmar, y Play Protect puede avisar que no conoce al desarrollador o bloquearla: si la bloquea, reintenta y elige **Más detalles → Instalar de todas formas**. Las copias instaladas con el `.msi`, y Linux, abren la página de descarga. Desde la 0.4.0 o una anterior, se actualiza a mano una vez.
 
 </details>
 

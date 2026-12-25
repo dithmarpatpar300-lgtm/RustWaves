@@ -11,7 +11,9 @@
 //! `noguardo` y `ninguno` abren la lista de celulares; `sonido`, `filtros`,
 //! `efectos`, `enlace` y `aspecto`, los ajustes. Con
 //! `cruda`, el celular captura «Sin tratar». `cablemic`, `bluetooth` y
-//! `respaldo` cambian el micrófono que dice usar.
+//! `respaldo` cambian el micrófono que dice usar. `nueva`, `aldia`, `buscando`,
+//! `sincomprobar`, `bajando`, `instalando`, `hecho` y `volvio` abren
+//! «Actualizaciones»; `aspectonueva`, su entrada.
 
 use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex};
@@ -19,6 +21,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use audio::bandas::Bandas;
+use novedad::{Archivo, Aviso, Novedad, Version};
+use pc::actualizar::{Busqueda, Cambio, Copia, Vista as Busquedas, ahora};
 use enlace::estado::{App, Clase, Mic, Modo};
 use enlace::identidad::Identidad;
 use enlace::voz::{CAPTURA, Captura, Voz};
@@ -28,6 +32,62 @@ use pc::ventana::{Fuente, Pestana, Ventana, como_abrir};
 use pc::{Mezcla, cerrojo};
 #[cfg(windows)]
 use pc::{instalar, ventana::Idioma};
+
+/// Lo que se sabría de versiones nuevas en cada estado.
+struct Buscada(Busquedas);
+
+impl Busqueda for Buscada {
+    fn vista(&self) -> Busquedas {
+        self.0.clone()
+    }
+
+    fn copia(&self) -> Copia {
+        Copia::Instalada
+    }
+
+    fn buscar(&self) {}
+    fn cancelar(&self) {}
+    fn automatica(&self, _: bool) {}
+    fn omitir(&self) {}
+    fn actualizar(&self, _: bool) {}
+    fn entendido(&self) {}
+}
+
+fn buscada(estado: &str) -> Busquedas {
+    let mut v = Busquedas::default();
+    v.memoria.ultima = ahora().saturating_sub(40 * 60);
+    match estado {
+        "aldia" => v.aviso = Some(Aviso::AlDia),
+        "buscando" => v.buscando = true,
+        "sincomprobar" => v.aviso = Some(Aviso::NoValida),
+        "nueva" | "aspectonueva" | "bajando" | "instalando" | "hecho" | "volvio" => {
+            let version = Version { menor: Version::ESTA.menor + 1, parche: 0, ..Version::ESTA };
+            v.memoria.vista = version;
+            let novedad = Novedad {
+                version,
+                fecha: "2027-01-20".into(),
+                android: 6,
+                notas_es: vec!["Los microcortes se recuperan antes.".into(), "Arreglado: el volumen de una app cerrada.".into()],
+                notas_en: vec!["Short drop-outs recover sooner.".into(), "Fixed: the volume of a closed app.".into()],
+                archivos: vec![Archivo {
+                    nombre: "setup-rustwaves.exe".into(),
+                    tamano: 4_300_000,
+                    huella: [0; 32],
+                }],
+            };
+            v.cambio = match estado {
+                "bajando" => Cambio::Bajando { van: 2_600_000, total: 4_300_000 },
+                "instalando" => Cambio::Instalando,
+                "hecho" => Cambio::Hecho(Some(novedad.clone())),
+                "volvio" => Cambio::Volvio,
+                _ => Cambio::Ninguno,
+            };
+            v.aviso = Some(Aviso::Hay { novedad, omitida: false });
+        }
+        _ => {}
+    }
+    v
+}
 
 struct Mentira {
     vista: Arc<Mutex<Vista>>,
@@ -234,7 +294,13 @@ fn main() -> Result<(), eframe::Error> {
     thread::spawn(move || sonar(&suya));
 
     // «sonido», «efectos», «enlace» y «aspecto» abren su pestaña de «Ajustes».
-    let pest = ["sonido", "filtros", "efectos", "enlace", "aspecto"].iter().position(|p| *p == estado);
+    let mut pest = ["sonido", "filtros", "efectos", "enlace", "aspecto"].iter().position(|p| *p == estado);
+    if estado == "aspectonueva" {
+        pest = Some(4);
+    }
+    let novedad = buscada(&estado);
+    let actualizando = ["nueva", "aldia", "buscando", "sincomprobar", "bajando", "instalando", "hecho", "volvio"]
+        .contains(&estado.as_str());
     // Si se pide la lista, y por cuál se pregunta.
     let lista = match estado.as_str() {
         "celulares" | "noguardo" | "noolvido" | "ninguno" => Some(None),
@@ -256,7 +322,10 @@ fn main() -> Result<(), eframe::Error> {
                 pasar_a(&estado, &mut cerrojo(&vista), &mezcla);
                 ctx.request_repaint();
             });
-            let mut ventana = Ventana::nueva(cc, fuente, carpeta, pestana);
+            let mut ventana = Ventana::nueva(cc, fuente, carpeta, pestana).con_busqueda(Box::new(Buscada(novedad)));
+            if actualizando {
+                ventana = ventana.en_actualizaciones();
+            }
             if estado_inicial.starts_with("ayuda") {
                 ventana = ventana.en_ayuda();
             }

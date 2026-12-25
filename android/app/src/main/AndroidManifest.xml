@@ -11,6 +11,8 @@
     <!-- Para pedir el micrófono de un Bluetooth y avisar si se cae. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Para instalar su propia actualización; la persona lo concede y Android confirma. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:allowBackup="false"
@@ -35,5 +37,8 @@
             android:name=".Parlante"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <receiver
+            android:name=".Instalacion"
+            android:exported="false" />
     </application>
 </manifest>

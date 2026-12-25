@@ -7,7 +7,7 @@ use eframe::egui::{
     Align2, Color32, ColorImage, CornerRadius, Rect, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextureOptions, Ui,
     UiBuilder, pos2, vec2,
 };
-use enlace::estado::{App, Mic};
+use enlace::estado::{App, Equipo, Mic};
 
 use super::ondas::{Orilla, VAIVEN, orilla, suavizar};
 use super::senal::Estela;
@@ -25,6 +25,12 @@ pub(super) const SONIDO: Color32 = Color32::from_rgb(0xe8, 0xe8, 0xe8);
 /// Si el celular está oyendo la PC ahora mismo.
 pub(super) fn suena(v: &Vista) -> bool {
     v.conexion == Conexion::Conectado && v.oido
+}
+
+/// Qué decir cuando se le manda la PC y el celular aún no la oye. A una app de
+/// antes no le vale abrirla: no sabe.
+fn pista_para_oirla(t: &Textos, equipo: Option<Option<Equipo>>) -> &'static str {
+    if equipo == Some(None) { t.pista_par_vieja } else { t.pista_par_abre }
 }
 
 /// El selector de dónde suena, de dos opciones. La segunda es «en el celular»:
@@ -177,7 +183,7 @@ impl Ventana {
             _ if lista => (t.t_elige, t.pista_elige),
             _ if suena && solo => (t.t_solo_celular, t.pista_solo_celular),
             _ if suena => (t.t_par_suena, t.pista_par_suena),
-            (true, true) => (t.t_par_no, t.pista_par_abre),
+            (true, true) => (t.t_par_no, pista_para_oirla(t, v.equipo)),
             (true, false) => (t.t_par_no, t.pista_par_no),
         };
         let x = rect.center().x;
@@ -322,5 +328,20 @@ impl Ventana {
         if piezas::boton(ui, "otro", zona, t.otro, Tono::Normal) {
             self.fuente.ordenar(Orden::Invitar);
         }
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use crate::ventana::textos::Idioma;
+
+    #[test]
+    fn solo_a_una_app_antigua_se_le_pide_actualizar() {
+        let nueva = Equipo { version: Default::default(), capacidades: 0 };
+        let es = Idioma::Es.textos();
+        assert_eq!(pista_para_oirla(es, Some(None)), "Si no aparece en tu celular, actualiza la app.");
+        assert_eq!(pista_para_oirla(es, None), es.pista_par_abre);
+        assert_eq!(pista_para_oirla(es, Some(Some(nueva))), es.pista_par_abre);
     }
 }

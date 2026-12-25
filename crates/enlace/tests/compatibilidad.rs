@@ -1,0 +1,48 @@
+//! Los avisos de cada versión publicada, byte a byte y escritos a mano: un
+//! programa nuevo tiene que seguir leyendo y escribiendo exactamente esto. Si
+//! una de estas pruebas falla, lo que está mal es el cambio, no la prueba.
+
+use enlace::estado::{App, Clase, Escucha, Mensaje, Mic, Modo, Pedido};
+use enlace::voz::Voz;
+
+/// La voz de fábrica, igual desde la 0.1.0.
+const FABRICA: [u8; 4] = [0x02, 0x81, 0x32, 0xCA];
+
+fn comprobar(bytes: &[u8], esperado: Mensaje) {
+    assert_eq!(Mensaje::leer(bytes).as_ref(), Some(&esperado), "no se lee {bytes:?}");
+    assert_eq!(esperado.codificar(), bytes, "no se escribe igual: {esperado:?}");
+}
+
+#[test]
+fn los_avisos_de_la_0_1_0() {
+    let callado = [&[2, 0, 0, 0, 0, 0, 0][..], &FABRICA, b"Pixel"].concat();
+    comprobar(&callado, Mensaje::Celular { mic: Mic::Apagado, pedido: None, nombre: "Pixel".into() });
+
+    let pide = [&[2, 0, 1, 0, 7, 0, 2][..], &FABRICA].concat();
+    let pedido = Pedido { n: 7, campos: 2, voz: Voz::default() };
+    comprobar(&pide, Mensaje::Celular { mic: Mic::Encendido, pedido: Some(pedido), nombre: String::new() });
+
+    let pc = [&[2, 1, 1, 3, 1, 1, 0][..], &FABRICA].concat();
+    let voz = Some(Voz::default());
+    let esperado = Mensaje::Pc { modo: Modo::Silenciado, senal: 3, escucha: Escucha::Apps, visto: 256, voz };
+    comprobar(&pc, esperado);
+}
+
+/// La 0.2.0 y la 0.3.0 solo suman con qué micrófono se escucha.
+#[test]
+fn los_avisos_de_la_0_2_0_y_la_0_3_0() {
+    let bytes = [&[2, 2, 2, 1][..], b"Buds"].concat();
+    comprobar(&bytes, Mensaje::Microfono { clase: Clase::Bluetooth, respaldo: true, nombre: "Buds".into() });
+}
+
+#[test]
+fn los_avisos_de_la_0_4_0() {
+    comprobar(&[2, 3, 0, 5, 1], Mensaje::Oir { n: 5, quiere: true });
+    comprobar(&[2, 4, 1, 0, 5], Mensaje::Parlante { suena: true, visto: 5 });
+    comprobar(&[2, 5, 0, 6, 0], Mensaje::Callar { n: 6, quiere: false });
+    comprobar(&[2, 6, 1, 0, 6], Mensaje::Altavoces { solo_celular: true, visto: 6 });
+    let apps = [&[2, 7, 0, 8, 1, 1, 0, 9, 1, 5][..], b"Opera"].concat();
+    let lista = vec![App { id: 9, elegida: true, nombre: "Opera".into() }];
+    comprobar(&apps, Mensaje::Apps { visto: 8, por_app: true, apps: lista });
+    comprobar(&[2, 8, 0, 10, 1, 2, 0, 9, 1, 0], Mensaje::Elegir { n: 10, por_app: true, ids: vec![9, 256] });
+}

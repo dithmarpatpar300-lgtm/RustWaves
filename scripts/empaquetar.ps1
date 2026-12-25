@@ -11,6 +11,27 @@ $release = Join-Path $objetivo 'release'
 $version = ([regex]'(?m)^version = "([^"]+)"').Match((Get-Content -Raw -LiteralPath (Join-Path $raiz 'Cargo.toml'))).Groups[1].Value
 if (-not $version) { throw 'no se encontro la version en Cargo.toml' }
 
+# La app de Android lleva la misma version, y su numero de compilacion sube en
+# cada una: con uno igual o menor, el celular no la instala.
+$gradle = 'android/app/build.gradle.kts'
+$app = Get-Content -Raw -LiteralPath (Join-Path $raiz $gradle)
+if (([regex]'versionName = "([^"]+)"').Match($app).Groups[1].Value -ne $version) { throw "versionName de $gradle no es $version" }
+$codigo = [int]([regex]'versionCode = (\d+)').Match($app).Groups[1].Value
+$anterior = & git -C $raiz tag --list 'v*' --sort=-v:refname | Where-Object { $_ -ne "v$version" } | Select-Object -First 1
+if ($anterior) {
+    $antes = (& git -C $raiz show "${anterior}:$gradle") -join "`n"
+    if ($codigo -le [int]([regex]'versionCode = (\d+)').Match($antes).Groups[1].Value) { throw "versionCode no subio desde $anterior" }
+}
+
+# Sin claves, o con unas que no estan en git, saldria un programa que nunca
+# podria actualizarse.
+$claves = 'crates/novedad/src/claves.rs'
+$sinClaves = $null
+if ((Get-Content -Raw -LiteralPath (Join-Path $raiz $claves)) -notmatch 'CLAVES[^=]*= Some\(') {
+    $sinClaves = 'faltan las claves de las versiones: scripts\claves-version.ps1'
+}
+elseif (& git -C $raiz status --porcelain -- $claves) { $sinClaves = "$claves tiene cambios sin guardar en git" }
+
 # VB-CABLE va dentro de los .zip tal como lo entrega VB-Audio: tiene que ser el
 # mismo archivo que el instalador comprueba.
 $cable = Join-Path $raiz '.entorno\vbcable\VBCABLE_Driver_Pack46.zip'
@@ -23,6 +44,7 @@ if ((Get-FileHash -LiteralPath $cable -Algorithm SHA256).Hash -ne $anotada) { th
 
 if ($Simular) {
     "Version $version. Haria:"
+    if ($sinClaves) { " (hoy no armaria: $sinClaves)" }
     ' 1. Compilar rustwaves.exe (release).'
     ' 2. Comprimirlo y compilar setup-rustwaves.exe con el dentro.'
     ' 3. Armar setup-rustwaves.msi.'
@@ -30,6 +52,7 @@ if ($Simular) {
     " 5. Dejar todo y SHA256SUMS.txt en $dist" + $(if (Test-Path -LiteralPath $dist) { ' (ya existe: se reemplazan).' } else { '.' })
     exit 0
 }
+if ($sinClaves) { throw $sinClaves }
 
 . (Join-Path $PSScriptRoot 'entorno.ps1')
 function Invoke-Cargo([string[]]$argumentos) {
@@ -41,6 +64,8 @@ try {
     $programa = Join-Path $release 'rustwaves.exe'
     $paquete = Join-Path $release 'rustwaves.paq'
     Remove-Item Env:RUSTWAVES_PAQUETE -ErrorAction SilentlyContinue
+    # Lo que se publica nunca lleva la direccion ni las claves de un ensayo.
+    Remove-Item Env:RUSTWAVES_ENSAYO_URL, Env:RUSTWAVES_ENSAYO_CLAVES -ErrorAction SilentlyContinue
     Invoke-Cargo build, --release, --locked, -p, pc, --bin, rustwaves
     Invoke-Cargo build, --release, --locked, -p, paquete, --bin, empaquetar
     & (Join-Path $release 'empaquetar.exe') $programa $paquete
@@ -53,8 +78,10 @@ try {
 
     New-Item -ItemType Directory -Force -Path $dist | Out-Null
     # Si algo falla a medias, que no queden huellas ni .zip de la vez anterior.
-    'SHA256SUMS.txt', 'RustWaves-windows-x64.zip', 'RustWaves-portable-x64.zip' |
-        ForEach-Object { Join-Path $dist $_ } | Where-Object { Test-Path -LiteralPath $_ } |
+    # Tampoco el version.txt firmado, que ya no corresponderia a lo que sale.
+    $armado = Join-Path $objetivo 'armado.txt'
+    @('SHA256SUMS.txt', 'version.txt', 'RustWaves-windows-x64.zip', 'RustWaves-portable-x64.zip' |
+            ForEach-Object { Join-Path $dist $_ }) + $armado | Where-Object { Test-Path -LiteralPath $_ } |
         ForEach-Object { Remove-Item -LiteralPath $_ -Force }
     $exe = Join-Path $dist 'setup-rustwaves.exe'
     $msi = Join-Path $dist 'setup-rustwaves.msi'
@@ -85,6 +112,9 @@ try {
         '{0}  {1}' -f (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path -Leaf $f)
     }
     Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Value $huellas -Encoding ascii
+    # Con que se armo: firmar-version.ps1 no firma otra cosa.
+    $con = (Get-FileHash -LiteralPath (Join-Path $raiz $claves) -Algorithm SHA256).Hash.ToLower()
+    Set-Content -LiteralPath $armado -Value (@("version $version", "claves $con") + $huellas) -Encoding ascii
     Get-ChildItem -LiteralPath $dist | ForEach-Object { '{0,-28} {1,10:N0} bytes' -f $_.Name, $_.Length }
 }
 finally { Pop-Location }

@@ -14,6 +14,17 @@ fn main() {
         Some("--instalar") => pc::instalar::abrir_instalador(),
         #[cfg(windows)]
         Some("--desinstalar") => pc::instalar::abrir_desinstalador(),
+        // Sin avisos propios: la app, al volver a abrirse, dice cómo fue.
+        #[cfg(windows)]
+        Some("--actualizar") => {
+            pc::instalar::abrir_actualizacion().unwrap_or_else(|_| std::process::exit(1));
+            Ok(())
+        }
+        #[cfg(windows)]
+        Some("--relevar") => {
+            pc::instalar::abrir_relevo().unwrap_or_else(|_| std::process::exit(1));
+            Ok(())
+        }
         _ => opciones(args)
             .ok_or_else(|| {
                 let (uso, nombre, ip) =

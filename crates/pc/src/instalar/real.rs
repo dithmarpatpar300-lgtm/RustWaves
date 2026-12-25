@@ -2,12 +2,17 @@
 //! administrador: los programas de Windows se llaman por su ruta completa y
 //! solo se escribe en carpetas que necesitan ese permiso.
 
+use std::fs::File;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
+use novedad::{MAX_TEXTO, Version};
+
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, WPARAM,
+};
 use windows::Win32::Security::{
     DuplicateTokenEx, ImpersonateLoggedOnUser, RevertToSelf, SecurityImpersonation, TOKEN_DUPLICATE,
     TOKEN_IMPERSONATE, TOKEN_QUERY, TokenImpersonation,
@@ -24,8 +29,9 @@ use windows::Win32::System::Registry::{
     RegSetKeyValueW,
 };
 use windows::Win32::System::Threading::{
-    OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-    PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+    CreateMutexW, OpenMutexW, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, SYNCHRONIZATION_SYNCHRONIZE, TerminateProcess,
+    WaitForSingleObject,
 };
 use windows::Win32::UI::Shell::{
     FOLDERID_CommonPrograms, FOLDERID_LocalAppData, FOLDERID_System, FOLDERID_Windows, IShellLinkW, IsUserAnAdmin,
@@ -36,7 +42,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w};
 
-use super::{Descarga, Motivo, Sistema};
+use super::{Descarga, Motivo, PLAZO, Sistema, relevo};
+use crate::actualizar::{ABIERTO, ANUNCIADA, DESCARGAS, SETUP, leer_hasta, misma_ruta};
 
 /// Que `curl`, `netsh` y compañía no abran una consola.
 const SIN_VENTANA: u32 = 0x0800_0000;
@@ -49,6 +56,9 @@ const SERVICIO_CABLE: PCWSTR = w!("SYSTEM\\CurrentControlSet\\Services\\VBAudioV
 /// Cómo empiezan las carpetas de paso, junto a la del programa.
 pub const PREPARACION: &str = "RustWaves.instalando-";
 pub const RETIRADA: &str = "RustWaves.quitando-";
+pub const ACTUALIZANDO: &str = "RustWaves.actualizando-";
+/// Lo más que puede ocupar el instalador que se baja.
+const MAX_SETUP: u64 = 64 * 1024 * 1024;
 
 fn carpeta(cual: &windows::core::GUID) -> Result<PathBuf, String> {
     paquete::carpeta_conocida(cual).ok_or_else(|| "falta una carpeta de Windows".to_string())
@@ -69,17 +79,9 @@ fn correcto(mut orden: Command) -> Result<(), String> {
     Err(String::from_utf8_lossy(&salida.stdout).trim().to_string())
 }
 
-/// Un antivirus puede retener un momento un programa que acaba de cerrarse.
-fn insistir<T>(mut paso: impl FnMut() -> std::io::Result<T>) -> Result<T, String> {
-    let mut ultimo = String::new();
-    for _ in 0..25 {
-        match paso() {
-            Ok(hecho) => return Ok(hecho),
-            Err(e) => ultimo = e.to_string(),
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    Err(ultimo)
+/// Como [`relevo::insistir`], con el fallo ya escrito.
+fn insistir<T>(paso: impl FnMut() -> std::io::Result<T>) -> Result<T, String> {
+    relevo::insistir(paso).map_err(|e| e.to_string())
 }
 
 fn hay_valor(raiz: HKEY, clave: PCWSTR, nombre: PCWSTR) -> bool {
@@ -242,6 +244,11 @@ fn motivo_de_curl(codigo: Option<i32>) -> Motivo {
     }
 }
 
+/// Si RustWaves lo instaló el `.msi`.
+pub(crate) fn hay_msi() -> bool {
+    hay_valor(HKEY_LOCAL_MACHINE, PROPIA, w!("msi"))
+}
+
 pub struct Windows {
     /// El `.exe` que está corriendo, en su carpeta de paso.
     origen: PathBuf,
@@ -259,12 +266,12 @@ impl Windows {
     /// de Archivos de programa.
     pub fn desde(&self, principio: &str) -> bool {
         let Some(suya) = self.origen.parent() else { return false };
-        suya.parent() == self.destino.parent()
-            && suya.file_name().is_some_and(|n| n.to_string_lossy().starts_with(principio))
+        suya.parent().zip(self.destino.parent()).is_some_and(|(a, b)| misma_ruta(a, b))
+            && suya.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with(&principio.to_lowercase()))
     }
 
     pub fn desde_instalado(&self) -> bool {
-        self.origen.parent() == Some(self.destino.as_path())
+        self.origen.parent().is_some_and(|c| misma_ruta(c, &self.destino))
     }
 
     pub fn programa(&self) -> PathBuf {
@@ -299,7 +306,7 @@ impl Sistema for Windows {
     }
 
     fn hay_msi(&self) -> bool {
-        hay_valor(HKEY_LOCAL_MACHINE, PROPIA, w!("msi"))
+        hay_msi()
     }
 
     fn cerrar_programa(&mut self) -> Result<(), String> {
@@ -308,7 +315,13 @@ impl Sistema for Windows {
 
     fn copiar_programa(&mut self) -> Result<(), String> {
         std::fs::create_dir_all(&self.destino).map_err(|e| e.to_string())?;
-        insistir(|| std::fs::copy(&self.origen, self.programa())).map(|_| ())
+        // Primero entero y en disco al lado; después, de una vez en su sitio.
+        let nuevo = self.destino.join(relevo::NUEVO);
+        insistir(|| {
+            std::fs::copy(&self.origen, &nuevo)?;
+            File::options().write(true).open(&nuevo)?.sync_all()
+        })?;
+        insistir(|| relevo::cambiar(&nuevo, &self.programa(), &self.destino.join(relevo::ANTERIOR)))
     }
 
     fn crear_acceso(&mut self) -> Result<(), String> {
@@ -454,6 +467,125 @@ impl Sistema for Windows {
         // SAFETY: nombre fijo terminado en cero.
         unsafe { RegDeleteTreeW(HKEY_LOCAL_MACHINE, DESINSTALAR) }.ok().map_err(|e| e.to_string())
     }
+
+    fn abrir_como_persona(&mut self) -> Result<(), String> {
+        // Que no se pueda borrar la señal no impide abrir.
+        let _ = como_la_persona(|credencial| {
+            let _ = std::fs::remove_file(senal(credencial)?);
+            Ok(())
+        });
+        abrir_sin_permiso(self.programa().as_os_str())
+    }
+
+    fn anotar_prueba(&mut self) {
+        let _ = como_la_persona(|credencial| {
+            let datos = carpeta_de_la_persona(&FOLDERID_LocalAppData, credencial)?.join("RustWaves");
+            crate::actualizar::anotar_prueba(&datos);
+            Ok(())
+        });
+    }
+
+    fn esperar_abierto(&mut self, version: Version, plazo: Duration) -> bool {
+        let esperada = version.to_string();
+        esperar(plazo, || {
+            let dicha = como_la_persona(|credencial| Ok(std::fs::read_to_string(senal(credencial)?).ok()));
+            dicha.ok().flatten().is_some_and(|d| d == esperada)
+        })
+    }
+
+    fn volver_al_anterior(&mut self, instalada: Version) -> Result<(), String> {
+        insistir(|| relevo::volver(&self.programa(), &self.destino.join(relevo::ANTERIOR)))?;
+        apuntar("DisplayVersion", REG_SZ, &ancho(&instalada.to_string()))
+    }
+
+    fn quitar_restos(&mut self) {
+        relevo::limpiar_restos(&self.destino);
+    }
+}
+
+/// Donde el programa abierto dice qué versión es.
+fn senal(credencial: HANDLE) -> Result<PathBuf, String> {
+    Ok(carpeta_de_la_persona(&FOLDERID_LocalAppData, credencial)?.join("RustWaves").join(ABIERTO))
+}
+
+/// Mira cada poco si ya pasó, hasta que se cumpla el plazo.
+fn esperar(plazo: Duration, mut ya: impl FnMut() -> bool) -> bool {
+    let empezo = Instant::now();
+    loop {
+        if ya() {
+            return true;
+        }
+        if empezo.elapsed() >= plazo {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Deja `rustwaves.nuevo.exe` junto a la portable y lo abre. No pide permiso:
+/// escribe solo donde la persona ya puede.
+pub fn lanzar_relevo(zip: &Path) -> std::io::Result<()> {
+    let programa = std::env::current_exe()?;
+    let junto = programa.parent().ok_or(std::io::ErrorKind::NotFound)?;
+    relevo::preparar(zip, junto)?;
+    let nuevo = junto.join(relevo::NUEVO);
+    // La copia del de ahora, con él aún abierto: si no cabe, no se cierra nada.
+    relevo::guardar(&programa, &junto.join(relevo::ANTERIOR))
+        .and_then(|()| Command::new(&nuevo).arg("--relevar").current_dir(junto).spawn().map(|_| ()))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&nuevo);
+        })
+}
+
+/// Si es la portable, borra lo que dejó una versión nueva que no abrió. Aparte,
+/// para no frenar la ventana.
+pub fn limpiar_portable() {
+    let Ok(yo) = std::env::current_exe() else { return };
+    let Some(junto) = yo.parent().filter(|c| c.join("portable.txt").is_file()) else { return };
+    let junto = junto.to_owned();
+    std::thread::spawn(move || relevo::borrar_el_que_no_abrio(&junto));
+}
+
+/// Corre como el programa nuevo, junto al de la portable: cierra el de siempre,
+/// ocupa su sitio y lo abre; si no abre, deja el de antes.
+pub fn relevar() -> Result<(), String> {
+    let yo = std::env::current_exe().map_err(|e| e.to_string())?;
+    let junto = yo.parent().ok_or("sin carpeta")?;
+    if yo.file_name() != Some(relevo::NUEVO.as_ref()) || !junto.join("portable.txt").is_file() {
+        return Err("solo releva a una portable".into());
+    }
+    unica()?;
+    let programa = junto.join(NOMBRE);
+    let datos = crate::carpeta()?;
+    let senal = datos.join(ABIERTO);
+    let cerrar_todos = || procesos_de(&programa).into_iter().try_for_each(cerrar);
+    // Si no se deja cerrar, el relevo sigue: falla el cambio y aun así se abre.
+    let _ = cerrar_todos();
+    let esperada = Version::ESTA.to_string();
+    let abierta = relevo::relevar_en(junto, NOMBRE, &mut |nueva| {
+        let _ = std::fs::remove_file(&senal);
+        if nueva {
+            crate::actualizar::anotar_prueba(&datos);
+        }
+        if Command::new(&programa).current_dir(junto).spawn().is_err() {
+            return false;
+        }
+        // La de antes no se comprueba: ya abrió otras veces.
+        let bien = !nueva || esperar(PLAZO, || std::fs::read_to_string(&senal).is_ok_and(|d| d == esperada));
+        if !bien {
+            let _ = cerrar_todos();
+        }
+        bien
+    });
+    match abierta.map_err(|e| e.to_string())? {
+        true => Ok(()),
+        false => Err("la versión nueva no abrió".into()),
+    }
+}
+
+/// La versión instalada, según «Aplicaciones».
+pub fn version_instalada() -> Option<Version> {
+    leer_texto(HKEY_LOCAL_MACHINE, DESINSTALAR, w!("DisplayVersion"))?.parse().ok()
 }
 
 pub fn es_administrador() -> bool {
@@ -485,20 +617,71 @@ pub fn reiniciar() -> Result<(), String> {
     correcto(orden)
 }
 
-/// El desinstalador no puede borrar la carpeta desde la que corre: se copia a
-/// otra, junto a ella, y sigue desde la copia.
-pub fn mudarse(s: &Windows) -> Result<(), String> {
+/// Ni el desinstalador puede borrar la carpeta desde la que corre ni el que
+/// actualiza pisar el programa que es: se copia a otra, junto a ella, y sigue
+/// desde la copia.
+pub fn mudarse(s: &Windows, principio: &str, argumento: &str) -> Result<(), String> {
     let archivos = paquete::archivos_de_programa().ok_or("falta Archivos de programa")?;
-    let otra = archivos.join(format!("{RETIRADA}{}", std::process::id()));
+    let otra = archivos.join(format!("{principio}{}", std::process::id()));
     std::fs::create_dir_all(&otra).map_err(|e| e.to_string())?;
     let copia = otra.join(NOMBRE);
     std::fs::copy(&s.origen, &copia).map_err(|e| e.to_string())?;
-    Command::new(copia).arg("--desinstalar").current_dir(archivos).spawn().map(|_| ()).map_err(|e| e.to_string())
+    Command::new(copia).arg(argumento).current_dir(archivos).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// La marca de que se está cambiando el programa.
+const MARCA: PCWSTR = w!("Global\\RustWaves.actualizando");
+
+/// Si algún proceso la tiene puesta, también uno con más permisos que este.
+pub fn actualizando() -> bool {
+    // SAFETY: nombre fijo terminado en cero; lo abierto se cierra al momento.
+    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, MARCA) } {
+        Ok(marca) => {
+            // SAFETY: lo abrió esta función y nadie más lo usa.
+            let _ = unsafe { CloseHandle(marca) };
+            true
+        }
+        // La de un administrador no se deja abrir, pero está.
+        Err(e) => e.code() == ERROR_ACCESS_DENIED.to_hresult(),
+    }
+}
+
+/// Una sola actualización a la vez: la marca dura lo que este proceso.
+fn unica() -> Result<(), String> {
+    // SAFETY: nombre fijo terminado en cero. No se cierra: la suelta Windows al
+    // salir.
+    unsafe { CreateMutexW(None, false, MARCA) }.map_err(|e| e.to_string())?;
+    // SAFETY: no recibe ni devuelve punteros.
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        return Err("ya hay una actualización en marcha".into());
+    }
+    Ok(())
+}
+
+/// Corre ya fuera de la carpeta del programa. No se fía de nada de fuera: lee lo
+/// que bajó la persona como ella, lo deja donde nadie más puede escribir y lo
+/// comprueba allí antes de abrirlo.
+pub fn correr_setup(s: &Windows, claves: &[[u8; 32]; 2]) -> Result<(), String> {
+    unica()?;
+    let (texto, setup) = como_la_persona(|credencial| {
+        let datos = carpeta_de_la_persona(&FOLDERID_LocalAppData, credencial)?.join("RustWaves");
+        Ok((leer_tope(&datos.join(ANUNCIADA), MAX_TEXTO)?, leer_tope(&datos.join(DESCARGAS).join(SETUP), MAX_SETUP)?))
+    })?;
+    super::comprobar_descarga(&texto, &setup, claves, Version::ESTA).ok_or("lo descargado no es una versión nueva")?;
+    let propio = s.de_paso(SETUP);
+    std::fs::write(&propio, &setup).map_err(|e| e.to_string())?;
+    let fin = Command::new(&propio).arg("--actualizar").status().map_err(|e| e.to_string())?;
+    if fin.success() { Ok(()) } else { Err("no se pudo actualizar".into()) }
+}
+
+/// Hasta un byte más del tope: quien lo recibe ve que es de más.
+fn leer_tope(ruta: &Path, tope: u64) -> Result<Vec<u8>, String> {
+    File::open(ruta).and_then(|archivo| leer_hasta(archivo, tope)).map_err(|e| e.to_string())
 }
 
 /// La copia se borra cuando ya se ha cerrado: lo hace una consola que espera.
 pub fn borrar_al_salir(s: &Windows) {
-    let (Some(suya), true) = (s.origen.parent(), s.desde(RETIRADA)) else { return };
+    let (Some(suya), true) = (s.origen.parent(), s.desde(RETIRADA) || s.desde(ACTUALIZANDO)) else { return };
     let Ok(mut orden) = de_windows("cmd.exe") else { return };
     let espera = carpeta(&FOLDERID_System).map(|c| c.join("ping.exe")).unwrap_or_default();
     // La ruta es nuestra y sin comillas dentro; `cmd` necesita las suyas tal cual.
@@ -519,6 +702,17 @@ mod pruebas {
     fn lo_de_la_persona_es_lo_de_quien_tiene_el_escritorio() {
         let local = como_la_persona(|credencial| carpeta_de_la_persona(&FOLDERID_LocalAppData, credencial));
         assert_eq!(local.ok(), std::env::var_os("LOCALAPPDATA").map(PathBuf::from));
+    }
+
+    /// Windows da la ruta con las mayúsculas de quien lo abrió.
+    #[test]
+    fn abierto_con_otras_mayusculas_sigue_siendo_el_instalado() {
+        let destino = PathBuf::from(r"C:\Program Files\RustWaves");
+        let con = |origen: &str| Windows { origen: origen.into(), destino: destino.clone() };
+        assert!(con(r"c:\program files\rustwaves\rustwaves.exe").desde_instalado());
+        assert!(con(r"c:\PROGRAM FILES\rustwaves.actualizando-7\rustwaves.exe").desde(ACTUALIZANDO));
+        assert!(!con(r"c:\program files\otra\rustwaves.exe").desde_instalado());
+        assert!(!con(r"d:\rustwaves.actualizando-7\rustwaves.exe").desde(ACTUALIZANDO));
     }
 
     #[test]

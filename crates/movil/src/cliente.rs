@@ -10,12 +10,16 @@ use audio::codec::Codificador;
 use audio::trama::{CABECERA, Trama};
 use bytes::{Bytes, BytesMut};
 use enlace::Error;
-use enlace::estado::{App, Clase, Escucha, LATIDO_HABLANDO, LATIDO_QUIETO, Mensaje, Mic, Modo, Pedido, SILENCIO};
+use enlace::estado::{
+    App, CAP_PARLANTE, CAP_POR_APP, Clase, Equipo, Escucha, LATIDO_HABLANDO, LATIDO_QUIETO, Mensaje, Mic, Modo,
+    Pedido, SILENCIO,
+};
 use enlace::identidad::{Huella, Identidad};
 use enlace::invitacion::Invitacion;
 use enlace::protocolo::Saludo;
 use enlace::sesion::{Corte, Sesion, conectar};
 use enlace::voz::{Campos, PERFIL, Perfil, TODOS, Voz as Ajustes};
+use novedad::Version;
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -105,6 +109,8 @@ struct Enlace {
     /// Lo elegido que aún no confirma: número, si es «Por app» y cuáles.
     elegir: Option<(u16, bool, Vec<u16>)>,
     n_elegir: u16,
+    /// Qué es la PC de ahora; `None` si aún no lo dijo o es 0.4.0 o anterior.
+    equipo: Option<Equipo>,
 }
 
 pub struct Cliente {
@@ -181,6 +187,7 @@ impl Cliente {
             apps: None,
             elegir: None,
             n_elegir: 0,
+            equipo: None,
         }));
         let cambio = Arc::new(Notify::new());
         let musica = Musica::nueva().map_err(|_| Error::Formato("no se pudo preparar el sonido"))?;
@@ -188,6 +195,11 @@ impl Cliente {
         let tarea = entorno.spawn(mantener(identidad, pc, enlace.clone(), cambio.clone(), musica.clone()));
         let voz = Voz { codificador: voz, seq: 0, paquete: BytesMut::with_capacity(RESERVA) };
         Ok(Cliente { entorno: Some(entorno), tarea, enlace, cambio, voz: Mutex::new(voz), musica })
+    }
+
+    /// Qué versión es la PC y qué sabe. `None` si no lo ha dicho.
+    pub fn equipo(&self) -> Option<Equipo> {
+        cerrojo(&self.enlace).equipo
     }
 
     /// Si la PC le manda su sonido, contando lo recién pedido. `None` si no ha
@@ -378,7 +390,9 @@ async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify, mus
                         if e.pedido.is_some_and(|p| p.n == visto) {
                             e.pedido = None;
                         }
-                        e.pc = Some(EnPc { modo, senal, escucha, ajustes: voz });
+                        // Unos ajustes de una PC más nueva no borran los que había.
+                        let ajustes = voz.or(e.pc.map(|p| p.ajustes)).unwrap_or_default();
+                        e.pc = Some(EnPc { modo, senal, escucha, ajustes });
                         (e.ultima, e.estado) = (Instant::now(), Estado::Conectado);
                     }
                     Some(Mensaje::Parlante { suena, visto }) => {
@@ -405,6 +419,7 @@ async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify, mus
                         }
                         e.apps = Some((por_app, apps));
                     }
+                    Some(Mensaje::Equipo(equipo)) => cerrojo(enlace).equipo = Some(equipo),
                     _ => {}
                 }
                 continue;
@@ -433,7 +448,8 @@ async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify, mus
             (celular, microfono, oir, callar, elegir)
         };
         // Si no salen, el siguiente latido los repite.
-        for aviso in std::iter::once(aviso).chain(microfono).chain(oir).chain(callar).chain(elegir) {
+        let soy = Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades: CAP_PARLANTE | CAP_POR_APP });
+        for aviso in [soy, aviso].into_iter().chain(microfono).chain(oir).chain(callar).chain(elegir) {
             let _ = sesion.enviar(Bytes::from(aviso.codificar()));
         }
     }
@@ -458,6 +474,7 @@ async fn mantener(
             (e.sesion, e.pedido, e.parlante, e.oir) = (None, None, None, None);
             (e.altavoces, e.callar) = (None, None);
             (e.apps, e.elegir) = (None, None);
+            e.equipo = None;
             desde = Instant::now();
             match sesion.corte() {
                 Some(Corte::Reemplazado) => e.estado = Estado::Reemplazado,

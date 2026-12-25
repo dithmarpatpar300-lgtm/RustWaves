@@ -252,6 +252,12 @@ pub enum Icono {
     Altavoz,
     Tuerca,
     Enchufe,
+    /// Los sellos de «Actualizaciones».
+    Bien,
+    Lupa,
+    Web,
+    Alerta,
+    Bajar,
     /// Ida y vuelta: lo que se comparte con el otro equipo.
     Compartido,
     /// El punto de «encendido» de una pestaña, del color que se diga.
@@ -308,6 +314,26 @@ pub fn icono(ui: &Ui, que: Icono, centro: Pos2, lado: f32, color: Color32) {
         ));
     };
     match que {
+        Icono::Bien => linea(&[(5.0, 13.0), (9.0, 17.0), (19.0, 7.0)]),
+        Icono::Lupa => {
+            pintor.circle_stroke(p(11.0, 11.0), 6.0 * e, trazo);
+            linea(&[(20.0, 20.0), (15.5, 15.5)]);
+        }
+        Icono::Web => {
+            linea(&[(14.0, 5.0), (19.0, 5.0), (19.0, 10.0)]);
+            linea(&[(19.0, 5.0), (11.0, 13.0)]);
+            linea(&[(10.0, 6.0), (6.0, 6.0), (6.0, 18.0), (18.0, 18.0), (18.0, 14.0)]);
+        }
+        Icono::Bajar => {
+            linea(&[(12.0, 4.0), (12.0, 15.0)]);
+            linea(&[(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)]);
+            linea(&[(5.0, 20.0), (19.0, 20.0)]);
+        }
+        Icono::Alerta => {
+            linea(&[(12.0, 4.0), (3.0, 20.0), (21.0, 20.0), (12.0, 4.0)]);
+            linea(&[(12.0, 10.0), (12.0, 14.0)]);
+            linea(&[(12.0, 16.5), (12.0, 17.5)]);
+        }
         Icono::Celular => {
             caja(7.0, 3.0, 10.0, 18.0, 2.0);
             linea(&[(11.0, 18.0), (13.0, 18.0)]);

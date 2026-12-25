@@ -147,6 +147,7 @@ Your voice and the PC's sound travel over the same encrypted link, in opposite d
 - **The microphone only turns on with a tap on the phone.** The PC cannot turn it on.
 - **The PC's sound only goes to your paired phone** and starts off on every connection.
 - **No audio is recorded** and the PC does not listen outside the local network.
+- **On its own, RustWaves only uses the internet to look for new versions:** once a day, one small file is read from GitHub. GitHub sees your IP address, as when you open this page; nothing of yours is sent. Turn it off under **Settings → Look → Updates**.
 - Keys are stored encrypted: by Windows on the PC and with Android's Keystore on the phone. On Linux the key is only protected by file permissions.
 - Known limits: someone inside your network could get in the way of pairing, and the encryption is not quantum-resistant.
 
@@ -167,6 +168,12 @@ Keep RustWaves open on the phone and tap the speaker. If the PC is playing throu
 <details><summary><b>Does it work over the internet?</b></summary>
 
 No. Phone and PC must be on the same router, and no sound ever leaves your network.
+
+</details>
+
+<details><summary><b>How do I update?</b></summary>
+
+RustWaves tells you when there is a newer version, and nothing is downloaded or installed until you tap. On Windows (installed with `setup-rustwaves.exe`, or portable) and on Android, **Update** downloads it, checks our signature and installs it. Android asks you to confirm, and Play Protect may warn that it does not know the developer, or block it: if it does, try again and choose **More details → Install anyway**. Copies installed with the `.msi`, and Linux, open the download page instead. Coming from 0.4.0 or earlier, update by hand once.
 
 </details>
 
