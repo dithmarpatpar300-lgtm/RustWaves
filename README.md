@@ -46,7 +46,7 @@ Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC 
 
 <p align="center">
   <img src="docs/imagenes/voice.png" width="72%" alt="RustWaves window with a voice coming in">
-  <img src="docs/imagenes/phone.png" width="21%" alt="The phone app sending its sound to the PC">
+  <img src="docs/imagenes/phone.png" width="21%" alt="The phone app sending the voice to the PC, with the PC's music on a disc">
 </p>
 
 ## Download
@@ -117,7 +117,7 @@ Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm
 ## Control your PC's music
 
 <p align="center">
-  <img src="docs/imagenes/control-en.png" width="30%" alt="The phone app with what the PC is playing: a disc with the cover, next to the drawing of the PC">
+  <img src="docs/imagenes/control-en.png" width="30%" alt="The Your PC sheet on the phone: the song, the bar to move through it and the volumes">
 </p>
 
 - **A disc next to your PC** shows what is playing, and its edge follows the music. Tap it to open the controls; hold it to pause or resume.

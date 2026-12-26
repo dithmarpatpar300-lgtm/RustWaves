@@ -46,7 +46,7 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 
 <p align="center">
   <img src="docs/imagenes/voz.png" width="72%" alt="Ventana de RustWaves con la voz llegando">
-  <img src="docs/imagenes/movil.png" width="21%" alt="La app del celular enviando su sonido a la PC">
+  <img src="docs/imagenes/movil.png" width="21%" alt="La app del celular mandando la voz a la PC, con la música de la PC en un disco">
 </p>
 
 ## Descargar
@@ -117,7 +117,7 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 ## Controla la música de tu PC
 
 <p align="center">
-  <img src="docs/imagenes/control.png" width="30%" alt="La app del celular con lo que suena en la PC: un disco con la carátula, junto al dibujo de la PC">
+  <img src="docs/imagenes/control.png" width="30%" alt="La hoja Tu PC en el celular: la canción, la barra para moverse por ella y los volúmenes">
 </p>
 
 - **Un disco junto a tu PC** muestra lo que suena, y su borde sigue la música. Tócalo para abrir los controles; mantenlo apretado para pausar o seguir.
