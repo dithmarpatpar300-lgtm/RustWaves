@@ -61,6 +61,21 @@ object Ajustes {
         get() = datos.getBoolean("pantalla", false)
         set(valor) = datos.edit().putBoolean("pantalla", valor).apply()
 
+    /** Si la música de la PC sale en la barra del sistema ([Mando]). */
+    var tarjeta: Boolean
+        get() = datos.getBoolean("tarjeta", false)
+        set(valor) = datos.edit().putBoolean("tarjeta", valor).apply()
+
+    /** El botón rápido está en la barra del celular, según lo dijo Android. */
+    var botonPuesto: Boolean
+        get() = datos.getBoolean("botonPuesto", false)
+        set(valor) = datos.edit().putBoolean("botonPuesto", valor).apply()
+
+    /** El botón rápido no llegó a la PC la última vez. Se quita al conectar. */
+    var sinPc: Boolean
+        get() = datos.getBoolean("sinPc", false)
+        set(valor) = datos.edit().putBoolean("sinPc", valor).apply()
+
     // --- Lo que se envía a la PC. ---
 
     /** El sentido del botón de la izquierda: enviar a la PC o, si no, oírla. */

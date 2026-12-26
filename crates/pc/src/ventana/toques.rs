@@ -1,9 +1,12 @@
 //! La ventana tocada de verdad, sin abrirla: cada botón manda lo que dice.
 
 use std::cell::{Cell, RefCell};
+use std::net::IpAddr;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{
     Context, Event, Id, Key, Modifiers,MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Shape,
@@ -21,10 +24,47 @@ use super::pasos::{Cual, Tema};
 use super::textos::Idioma;
 use super::*;
 use crate::actualizar::{Busqueda, Cambio, Copia};
+use crate::atajo::Cartel;
 use crate::fichas::Ficha;
 use crate::Aparato;
+use crate::conecta::{Categoria, Cortafuegos, Ocupante, PRIVADO, PUBLICO, Red, Regla, Revision, Sistema, UDP};
 use crate::motor::Llegada;
 use crate::recepcion::Aviso as Recibido;
+
+/// El sistema de «¿No conecta?», de mentira.
+#[derive(Default)]
+struct Fingido {
+    publica: bool,
+    /// Falta la regla del cortafuegos; «Arreglar» la pone.
+    sin_regla: AtomicBool,
+    /// La persona dice que no al permiso.
+    niega: bool,
+}
+
+impl Sistema for Fingido {
+    fn programa(&self) -> String {
+        "rustwaves".into()
+    }
+
+    fn red(&self, _: Option<IpAddr>) -> Option<Red> {
+        let categoria = if self.publica { Categoria::Publica } else { Categoria::Privada };
+        Some(Red { nombre: "Casa".into(), categoria })
+    }
+
+    fn cortafuegos(&self) -> Option<Cortafuegos> {
+        let programa = self.programa();
+        let regla = Regla { programa, activa: true, entrada: true, permite: true, protocolo: UDP, perfiles: PRIVADO };
+        let reglas = if self.sin_regla.load(Ordering::Relaxed) { Vec::new() } else { vec![regla] };
+        Some(Cortafuegos { encendido: PRIVADO | PUBLICO, cierra_todo: 0, reglas })
+    }
+
+    fn permitir(&self) -> bool {
+        self.sin_regla.fetch_and(self.niega, Ordering::Relaxed);
+        !self.niega
+    }
+
+    fn cerrar(&self, _: u32) {}
+}
 
 struct Anota {
     vista: Rc<RefCell<Vista>>,
@@ -405,6 +445,8 @@ struct Mesa {
     reloj: f64,
     /// Por dónde pasó el tabulador.
     pasados: Vec<Id>,
+    /// Lo que se le pidió a la ventana en el último cuadro.
+    ordenado: Vec<ViewportCommand>,
 }
 
 impl Mesa {
@@ -434,7 +476,10 @@ impl Mesa {
             Ventana::con(Box::new(fuente), carpeta, Pestana::Voz, Ajustes::de_fabrica(Idioma::Es), false, false);
         // Los dos sentidos, en cualquier sistema: el de uno solo se prueba aparte.
         ventana.captura = true;
-        let mut mesa = Mesa { ctx, ventana, vista, ordenes, reloj: 0.0, pasados: Vec::new() };
+        // A Windows no se le pregunta nada.
+        ventana.revision = Revision::con(Arc::new(Fingido::default()));
+        ventana.es_usb = |_| false;
+        let mut mesa = Mesa { ctx, ventana, vista, ordenes, reloj: 0.0, pasados: Vec::new(), ordenado: Vec::new() };
         mesa.cuadro(Vec::new());
         (mesa, huella)
     }
@@ -481,7 +526,13 @@ impl Mesa {
     fn dibujar(&mut self, entrada: RawInput) {
         let ventana = &mut self.ventana;
         // Sin pantalla no hay quien suba las letras a la gráfica: se descartan.
-        self.ctx.run_ui(entrada, |ui| ventana.dibujar(ui)).textures_delta.clear();
+        let pase = |ui: &mut Ui| {
+            ventana.seguir(ui.ctx());
+            ventana.cuadro(ui);
+        };
+        let mut salida = self.ctx.run_ui(entrada, pase);
+        salida.textures_delta.clear();
+        self.ordenado = salida.viewport_output.remove(&ViewportId::ROOT).map(|v| v.commands).unwrap_or_default();
     }
 
     /// Todo lo escrito en un cuadro, cada texto con su caja. Lo que queda fuera
@@ -1320,7 +1371,7 @@ fn ningun_texto_se_monta_ni_se_sale() {
             }
         }
         for (n, estado) in ESTADOS.into_iter().enumerate() {
-            for pagina in HOJAS.map(Pagina::Ajustes).into_iter().chain([Pagina::Conecta]) {
+            for pagina in HOJAS.map(Pagina::Ajustes).into_iter().chain([Pagina::Conecta, Pagina::Cable]) {
                 for captura in Captura::TODAS {
                     let (mut mesa, _) = Mesa::con(|v| {
                         estado(v);
@@ -1369,7 +1420,8 @@ fn en_linux_ningun_texto_es_de_windows() {
             let (mut mesa, _) = Mesa::con(|v| v.cable = cable);
             mesa.mirar(&[]);
             revisar(&mut mesa, &format!("voz, cable {cable}"));
-            for pagina in HOJAS.map(Pagina::Ajustes).into_iter().chain([Pagina::Guia, Pagina::Conecta, Pagina::Acerca]) {
+            let demas = [Pagina::Guia, Pagina::Conecta, Pagina::Cable, Pagina::Acerca];
+            for pagina in HOJAS.map(Pagina::Ajustes).into_iter().chain(demas) {
                 mesa.mirar(&[pagina]);
                 revisar(&mut mesa, &format!("{pagina:?}, cable {cable}"));
             }
@@ -1414,8 +1466,16 @@ fn la_guia_cambia_con_lo_que_se_quiere_hacer() {
 
 const TUERCA: (f32, f32) = (668.0, 24.0);
 const INTERROGANTE: (f32, f32) = (638.0, 24.0);
-const HOJAS: [Hoja; 7] =
-    [Hoja::Portada, Hoja::Voz, Hoja::Ruido, Hoja::Fino, Hoja::Efectos, Hoja::Conexion, Hoja::Ventana];
+const HOJAS: [Hoja; 8] = [
+    Hoja::Portada,
+    Hoja::Voz,
+    Hoja::Ruido,
+    Hoja::Fino,
+    Hoja::Efectos,
+    Hoja::Conexion,
+    Hoja::Ventana,
+    Hoja::Atajo,
+];
 const TEMAS: [Tema; 4] =
     [Tema::Microfono, Tema::Parlante { del_celular: false }, Tema::Parlante { del_celular: true }, Tema::Dos];
 
@@ -1439,9 +1499,11 @@ const ESTADOS: [fn(&mut Vista); 6] = [
 fn caminos() -> Vec<Vec<Pagina>> {
     let de = |hojas: &[Hoja]| hojas.iter().map(|&h| Pagina::Ajustes(h)).collect::<Vec<_>>();
     let mut todos = vec![vec![Pagina::Guia], vec![Pagina::Guia, Pagina::Conecta], vec![Pagina::Guia, Pagina::Acerca]];
+    todos.push(vec![Pagina::Guia, Pagina::Conecta, Pagina::Cable]);
     todos.extend([de(&[Hoja::Portada]), de(&[Hoja::Portada, Hoja::Ruido, Hoja::Fino])]);
     todos.extend(
-        [Hoja::Voz, Hoja::Ruido, Hoja::Efectos, Hoja::Conexion, Hoja::Ventana].map(|h| de(&[Hoja::Portada, h])),
+        [Hoja::Voz, Hoja::Ruido, Hoja::Efectos, Hoja::Conexion, Hoja::Ventana, Hoja::Atajo]
+            .map(|h| de(&[Hoja::Portada, h])),
     );
     todos.push(vec![Pagina::Ajustes(Hoja::Portada), Pagina::Acerca]);
     todos
@@ -1540,6 +1602,254 @@ fn si_no_conecta_se_abre_desde_su_paso_y_se_vuelve_a_la_guia() {
     mesa.vista.borrow_mut().conexion = Conexion::Conectado;
     mesa.tocar_texto("Seguir con la guía");
     assert_eq!(mesa.arriba(), Some(Pagina::Guia));
+}
+
+/// «Conectar por cable», sin celular. Con `usb`, la PC escucha en el internet
+/// que comparte el celular.
+fn en_el_cable(usb: bool, cambiar: impl FnOnce(&mut Vista)) -> Mesa {
+    let (mut mesa, _) = Mesa::con(|v| {
+        (v.conexion, v.mic) = (Conexion::Esperando, Mic::Apagado);
+        v.direccion = "10.0.0.2:47800".parse().ok();
+        cambiar(v);
+    });
+    mesa.ventana.es_usb = if usb { |_| true } else { |_| false };
+    mesa.mirar(&[Pagina::Guia, Pagina::Conecta, Pagina::Cable]);
+    mesa
+}
+
+/// Como si ya hubiera pasado lo que se le da al celular para conectar solo.
+fn pasa_la_espera_del_codigo(mesa: &mut Mesa) {
+    mesa.ventana.cable.sin_celular = Some(Instant::now() - Duration::from_secs(5));
+    mesa.asentar();
+}
+
+#[test]
+fn el_cable_se_abre_desde_no_conecta_y_se_vuelve() {
+    let (mut mesa, _) = Mesa::con(|v| (v.conexion, v.mic) = (Conexion::Fuera, Mic::Apagado));
+    mesa.mirar(&[Pagina::Guia, Pagina::Conecta]);
+    mesa.tocar_texto("Conectar por cable");
+    assert_eq!(mesa.arriba(), Some(Pagina::Cable));
+    assert!(mesa.se_lee("Ayuda › Conectar por cable") && mesa.se_lee("Ojo con tus datos móviles"));
+    mesa.tocar_texto_de_la_barra("Volver");
+    assert_eq!(mesa.arriba(), Some(Pagina::Conecta));
+}
+
+#[test]
+fn sin_cable_se_espera_y_luego_dice_que_mirar_sin_pedir_codigo() {
+    for (idioma, espera, mira, datos) in [
+        (Idioma::Es, "Esperando tu celular", "Windows no reconoce el celular", "Ojo con tus datos móviles"),
+        (Idioma::En, "Waiting for your phone", "Windows doesn't recognize", "Watch your mobile data"),
+    ] {
+        let mut mesa = en_el_cable(false, |_| {});
+        mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+        mesa.asentar();
+        // En Linux no se sabe si hay cable.
+        if cfg!(windows) {
+            assert!(mesa.se_lee(espera) && !mesa.se_lee(mira) && mesa.se_lee(datos));
+            sin_montarse(&mut mesa, &format!("cable, esperando {idioma:?}"));
+            mesa.ventana.cable.sin_cable = Some(Instant::now() - Duration::from_secs(10));
+            mesa.asentar();
+            assert!(mesa.se_lee(mira) && mesa.se_lee(datos));
+            sin_montarse(&mut mesa, &format!("cable, qué mirar {idioma:?}"));
+        }
+        assert!(mesa.mandado().is_empty(), "sin cable no se abre ningún código");
+    }
+}
+
+#[test]
+fn con_el_cable_el_codigo_sale_si_no_llega_solo_y_se_anula_al_salir() {
+    let mut mesa = en_el_cable(true, |_| {});
+    assert!(mesa.mandado().is_empty(), "antes se le da tiempo a conectar solo");
+    pasa_la_espera_del_codigo(&mut mesa);
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::Invitar]));
+    mesa.vista.borrow_mut().invitacion = Some(("rustwaves1:prueba".into(), Instant::now() + Duration::from_secs(108)));
+    mesa.asentar();
+    assert!(mesa.se_lee("Falta el último paso") && mesa.se_lee("Vence en 1:4"));
+    assert_eq!(mesa.arriba(), Some(Pagina::Cable));
+    sin_montarse(&mut mesa, "cable, código");
+    mesa.tecla(Key::Escape);
+    mesa.asentar();
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::Entendido]), "el código no queda abierto");
+}
+
+/// Escondida al icono, el código no se queda abierto sin que se vea.
+#[test]
+fn al_esconder_la_ventana_el_codigo_del_cable_se_anula() {
+    let mut mesa = en_el_cable(true, |_| {});
+    pasa_la_espera_del_codigo(&mut mesa);
+    mesa.vista.borrow_mut().invitacion = Some(("rustwaves1:prueba".into(), Instant::now() + Duration::from_secs(108)));
+    mesa.asentar();
+    mesa.mandado();
+    // Como lo deja la X: un último cuadro, ya escondida.
+    (mesa.ventana.escondida, mesa.ventana.ultimo) = (true, true);
+    mesa.cuadro(Vec::new());
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::Entendido]));
+}
+
+#[test]
+fn por_wifi_no_es_por_cable_y_por_cable_se_dice() {
+    let mut wifi = en_el_cable(false, |v| v.conexion = Conexion::Conectado);
+    assert!(!wifi.se_lee("Conectado por cable"));
+    for (idioma, dice, quien) in
+        [(Idioma::Es, "Conectado por cable", "Conectado con Uno."), (Idioma::En, "Connected by cable", "Connected to Uno.")]
+    {
+        let mut mesa = en_el_cable(true, |v| v.conexion = Conexion::Conectado);
+        mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+        mesa.asentar();
+        assert!(mesa.se_lee(dice) && mesa.se_lee(quien));
+        sin_montarse(&mut mesa, &format!("cable, conectado {idioma:?}"));
+        assert!(mesa.mandado().is_empty());
+    }
+}
+
+/// Emparejado por el código de la página, no se salta a la guía.
+#[test]
+fn al_leer_el_codigo_del_cable_se_sigue_en_la_pagina() {
+    let mut mesa = en_el_cable(true, |_| {});
+    pasa_la_espera_del_codigo(&mut mesa);
+    mesa.mandado();
+    let mut vista = mesa.vista.borrow_mut();
+    (vista.conexion, vista.recien, vista.invitacion) = (Conexion::Conectado, true, None);
+    drop(vista);
+    mesa.asentar();
+    assert_eq!(mesa.arriba(), Some(Pagina::Cable));
+    assert!(mesa.se_lee("Conectado por cable") && mesa.mandado().is_empty());
+}
+
+/// La red pública de la PC se dice, con su botón, y no se saca código.
+#[cfg(windows)]
+#[test]
+fn con_la_red_del_cable_publica_se_ofrece_cambiarla() {
+    for (idioma, dice) in [(Idioma::Es, "como red pública"), (Idioma::En, "set as public")] {
+        let mut mesa = en_el_cable(true, |_| {});
+        mesa.ventana.revision = Revision::con(Arc::new(Fingido { publica: true, ..Fingido::default() }));
+        mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+        let mut leido = false;
+        for _ in 0..300 {
+            mesa.cuadro(Vec::new());
+            leido = mesa.escrito().iter().any(|(t, _)| t.contains(dice));
+            if leido {
+                break;
+            }
+            sleep(Duration::from_millis(10));
+        }
+        assert!(leido, "{idioma:?}");
+        sin_montarse(&mut mesa, &format!("cable, red pública {idioma:?}"));
+        mesa.mandado();
+        pasa_la_espera_del_codigo(&mut mesa);
+        assert!(mesa.mandado().is_empty());
+        // Si el código ya estaba pedido cuando se supo, se anula.
+        mesa.ventana.cable.invito = true;
+        mesa.cuadro(Vec::new());
+        assert!(matches!(mesa.mandado().as_slice(), [Orden::Entendido]));
+    }
+}
+
+/// La dirección de la propia PC no es la de ningún celular.
+#[test]
+fn la_direccion_propia_no_es_un_celular_por_usb() {
+    assert!(!super::cable::es_usb("127.0.0.1".parse().unwrap()));
+}
+
+/// Sigue pasando cuadros mientras contesta el hilo que pregunta.
+#[cfg(windows)]
+fn esperar(mesa: &mut Mesa, que: &str) {
+    for _ in 0..300 {
+        mesa.cuadro(Vec::new());
+        if mesa.se_lee(que) {
+            return;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    panic!("no se lee «{que}»");
+}
+
+/// «¿No conecta?» sin celular, sobre ese sistema de mentira.
+fn mirando_por_que(sistema: Fingido, cambiar: impl FnOnce(&mut Vista)) -> Mesa {
+    let (mut mesa, _) = Mesa::con(|v| {
+        (v.conexion, v.mic) = (Conexion::Esperando, Mic::Apagado);
+        cambiar(v);
+    });
+    mesa.ventana.revision = Revision::con(Arc::new(sistema));
+    mesa.mirar(&[Pagina::Guia, Pagina::Conecta]);
+    mesa
+}
+
+#[test]
+fn no_conecta_con_todo_mal_no_monta_un_texto_sobre_otro() {
+    // En Linux no se sabe si la red es pública.
+    let dicen = if cfg!(windows) {
+        [(Idioma::Es, "como red pública"), (Idioma::En, "as a public network")]
+    } else {
+        [(Idioma::Es, "Otra copia"), (Idioma::En, "Another copy")]
+    };
+    for (idioma, dice) in dicen {
+        let sistema = Fingido { publica: true, sin_regla: true.into(), ..Fingido::default() };
+        let mut mesa = mirando_por_que(sistema, |v| (v.cable, v.ocupado) = (false, Some(Ocupante::Copia(7))));
+        mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+        sleep(Duration::from_millis(200));
+        mesa.asentar();
+        assert!(mesa.escrito().iter().any(|(texto, _)| texto.contains(dice)), "{idioma:?}");
+        sin_montarse(&mut mesa, &format!("todo mal {idioma:?}"));
+    }
+}
+
+/// Cerrar y abrir no sirve si el puerto lo tiene otro: la X solo esconde.
+#[test]
+fn si_otro_tiene_el_puerto_la_pantalla_principal_dice_que_hacer() {
+    let casos = [
+        (Some(Ocupante::Copia(7)), "Hay otro RustWaves abierto", "Another RustWaves is open"),
+        (Some(Ocupante::Otro), "Otro programa, o un RustWaves", "Another program, or an older"),
+        (None, "Cierra RustWaves y ábrelo", "Close RustWaves and open it"),
+    ];
+    for (ocupado, es, en) in casos {
+        for (idioma, dice) in [(Idioma::Es, es), (Idioma::En, en)] {
+            let (mut mesa, _) = Mesa::con(|v| {
+                (v.conexion, v.mic) = (Conexion::Esperando, Mic::Apagado);
+                (v.sin_escucha, v.ocupado) = (true, ocupado);
+            });
+            mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+            mesa.asentar();
+            assert!(mesa.escrito().iter().any(|(texto, _)| texto.contains(dice)), "{ocupado:?} {idioma:?}");
+            sin_montarse(&mut mesa, &format!("{ocupado:?} {idioma:?}"));
+        }
+    }
+}
+
+#[test]
+fn con_todo_bien_y_sin_celular_a_los_diez_segundos_dice_que_mirar() {
+    for (idioma, falta) in [(Idioma::Es, "Falta mirar esto"), (Idioma::En, "Still to check")] {
+        let mut mesa = mirando_por_que(Fingido::default(), |_| {});
+        mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+        sleep(Duration::from_millis(200));
+        mesa.asentar();
+        assert!(!mesa.se_lee(falta) && mesa.ventana.revision.bien_desde.is_some());
+        mesa.ventana.revision.bien_desde = Some(Instant::now() - Duration::from_secs(10));
+        mesa.asentar();
+        assert!(mesa.se_lee(falta));
+        sin_montarse(&mut mesa, &format!("qué mirar {idioma:?}"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn arreglar_solo_se_pone_verde_si_la_regla_quedo() {
+    for niega in [false, true] {
+        let sistema = Fingido { sin_regla: true.into(), niega, ..Fingido::default() };
+        let mut mesa = mirando_por_que(sistema, |_| {});
+        esperar(&mut mesa, "Windows no deja entrar al celular.");
+        mesa.tocar_texto("Arreglar");
+        esperar(&mut mesa, if niega { "Windows no deja entrar al celular." } else { "Deja pasar a RustWaves." });
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn instalar_lleva_al_paso_del_cable() {
+    let mut mesa = mirando_por_que(Fingido::default(), |v| v.cable = false);
+    mesa.tocar_texto("Instalar");
+    assert_eq!(mesa.arriba(), Some(Pagina::Guia));
+    assert!(mesa.se_lee("Instala VB-CABLE"));
 }
 
 #[test]
@@ -1761,6 +2071,26 @@ fn renombrar_y_olvidar_desde_la_lista() {
     assert!(matches!(mesa.mandado().as_slice(), [Orden::Olvidar(h)] if *h == huella));
 }
 
+#[cfg(windows)]
+#[test]
+fn el_permiso_de_controlar_se_da_y_se_quita_en_celulares() {
+    let (mut mesa, huella) = Mesa::nueva();
+    mesa.tocar(523.0, 24.0);
+    // El interruptor, a la derecha de su texto.
+    let escrito = mesa.escrito();
+    let caja = |que: &str| escrito.iter().find(|(t, _)| t == que).expect("no está").1;
+    let (dice, abajo) = (caja("Puede controlar esta PC"), caja("Música y volumen. Nada más."));
+    let boton = caja("Cambiar nombre");
+    assert!(abajo.max.y < boton.min.y && dice.max.y <= abajo.min.y + 1.0, "{dice:?} {abajo:?} {boton:?}");
+    let y = (dice.min.y + abajo.max.y) / 2.0;
+    let x = caja("Olvidar").center().x + 58.0;
+    mesa.tocar(x, y);
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::Controla(h, true)] if *h == huella));
+    mesa.vista.borrow_mut().fichas.get_mut(&huella).unwrap().controla = true;
+    mesa.tocar(x, y);
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::Controla(h, false)] if *h == huella));
+}
+
 #[test]
 fn al_primer_cuadro_dice_que_version_abrio_y_no_lo_repite() {
     let (mut mesa, _) = Mesa::nueva();
@@ -1772,6 +2102,411 @@ fn al_primer_cuadro_dice_que_version_abrio_y_no_lo_repite() {
     std::fs::remove_file(&senal).unwrap();
     mesa.cuadro(Vec::new());
     assert!(!senal.exists());
+}
+
+/// Un icono de mentira: hace lo que se le deja puesto y apunta lo que se le dice.
+#[derive(Clone, Default)]
+struct RelojFalso {
+    puesto: Rc<Cell<bool>>,
+    pedidos: Rc<RefCell<Vec<Evento>>>,
+    contado: Rc<RefCell<Vec<(Estado, String)>>>,
+    avisos: Rc<RefCell<Vec<String>>>,
+    despedido: Rc<Cell<bool>>,
+    /// El atajo: lo que se le pidió a Windows y si las da, lo que se pulsa y lo
+    /// que escribe, y los cartelitos y tonos.
+    pedidas: Rc<RefCell<Vec<Option<Teclas>>>>,
+    ocupadas: Rc<Cell<bool>>,
+    pulsada: Rc<Cell<Option<Teclas>>>,
+    escribe: Rc<Cell<Option<char>>>,
+    carteles: Rc<RefCell<Vec<(Cartel, String)>>>,
+    tonos: Rc<RefCell<Vec<Cartel>>>,
+    /// Si hay isla, si está escondida y lo que se le contó.
+    isla: Rc<Cell<bool>>,
+    isla_escondida: Rc<Cell<bool>>,
+    a_la_isla: Rc<RefCell<Vec<ParaIsla>>>,
+}
+
+impl Reloj for RelojFalso {
+    fn puesto(&self) -> bool {
+        self.puesto.get()
+    }
+
+    fn evento(&self) -> Option<Evento> {
+        self.pedidos.borrow_mut().pop()
+    }
+
+    fn contar(&mut self, estado: Estado, linea: &str) {
+        self.contado.borrow_mut().push((estado, linea.into()));
+    }
+
+    fn avisar(&self, titulo: &str, _que: &str) {
+        self.avisos.borrow_mut().push(titulo.into());
+    }
+
+    fn despedirse(&self) {
+        self.despedido.set(true);
+    }
+
+    fn atajo(&self, teclas: Option<Teclas>) -> bool {
+        self.pedidas.borrow_mut().push(teclas);
+        teclas.is_none() || !self.ocupadas.get()
+    }
+
+    fn pulsada(&self) -> Option<Teclas> {
+        self.pulsada.get()
+    }
+
+    fn escribe(&self, _teclas: Teclas) -> Option<char> {
+        self.escribe.get()
+    }
+
+    fn cartel(&self, cartel: Cartel, texto: &str) {
+        self.carteles.borrow_mut().push((cartel, texto.into()));
+    }
+
+    fn tono(&self, cartel: Cartel) {
+        self.tonos.borrow_mut().push(cartel);
+    }
+
+    fn isla(&self) -> bool {
+        self.isla.get()
+    }
+
+    fn isla_a_la_vista(&self) -> bool {
+        self.isla.get() && !self.isla_escondida.get()
+    }
+
+    fn contar_a_la_isla(&self, estado: &ParaIsla) {
+        self.a_la_isla.borrow_mut().push(estado.clone());
+    }
+}
+
+/// Un pedido de la isla y lo que se le mandó al motor.
+fn pide_la_isla(mesa: &mut Mesa, reloj: &RelojFalso, que: Pide) -> Vec<Orden> {
+    reloj.pedidos.borrow_mut().push(Evento::Isla(que));
+    mesa.cuadro(Vec::new());
+    mesa.mandado()
+}
+
+#[test]
+fn la_isla_no_puede_encender_el_microfono() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|_| {});
+    reloj.isla.set(true);
+    mesa.ventana.fuente.mezcla().fijar_modo(Modo::Silenciado);
+    mesa.cuadro(Vec::new());
+    assert_eq!(reloj.a_la_isla.borrow().last().unwrap().mic, MicDicho::Silencio);
+    // Se apagó después de contárselo: manda lo de ahora.
+    mesa.vista.borrow_mut().mic = Mic::Apagado;
+    assert!(pide_la_isla(&mut mesa, &reloj, Pide::Hablar).is_empty());
+    mesa.vista.borrow_mut().mic = Mic::Llamada;
+    assert!(pide_la_isla(&mut mesa, &reloj, Pide::Hablar).is_empty());
+    // Con la salida caída tampoco: el silencio se queda puesto.
+    (mesa.vista.borrow_mut().mic, mesa.vista.borrow_mut().sin_salida) = (Mic::Encendido, true);
+    assert!(pide_la_isla(&mut mesa, &reloj, Pide::Hablar).is_empty());
+    mesa.vista.borrow_mut().sin_salida = false;
+    assert!(matches!(pide_la_isla(&mut mesa, &reloj, Pide::Hablar).as_slice(), [Orden::Modo(Modo::Vivo)]));
+    // Oírse a uno mismo no es estar en silencio.
+    mesa.ventana.fuente.mezcla().fijar_modo(Modo::Prueba);
+    assert!(pide_la_isla(&mut mesa, &reloj, Pide::Hablar).is_empty());
+    mesa.ventana.saliendo = Some(Instant::now());
+    for que in [Pide::Callar, Pide::Hablar, Pide::Oir, Pide::DejarDeOir, Pide::PararMusica] {
+        assert!(pide_la_isla(&mut mesa, &reloj, que).is_empty(), "{que:?} cerrándose");
+    }
+}
+
+#[test]
+fn la_isla_calla_la_voz_aunque_falte_el_cable_o_la_salida() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|v| v.cable = false);
+    // Sin cable la voz suena en los parlantes: se calla, y se puede deshacer.
+    assert!(matches!(pide_la_isla(&mut mesa, &reloj, Pide::Callar).as_slice(), [Orden::Modo(Modo::Silenciado)]));
+    mesa.ventana.fuente.mezcla().fijar_modo(Modo::Silenciado);
+    assert!(matches!(pide_la_isla(&mut mesa, &reloj, Pide::Hablar).as_slice(), [Orden::Modo(Modo::Vivo)]));
+    // La salida vuelve sola, y entonces no puede volver hablando.
+    mesa.ventana.fuente.mezcla().fijar_modo(Modo::Vivo);
+    mesa.vista.borrow_mut().sin_salida = true;
+    assert!(matches!(pide_la_isla(&mut mesa, &reloj, Pide::Callar).as_slice(), [Orden::Modo(Modo::Silenciado)]));
+}
+
+#[test]
+fn sin_un_silencio_puesto_la_isla_no_tiene_nada_que_quitar() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|_| {});
+    assert!(pide_la_isla(&mut mesa, &reloj, Pide::Hablar).is_empty());
+}
+
+#[test]
+fn la_isla_pide_lo_mismo_que_el_menu() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|_| {});
+    assert!(matches!(pide_la_isla(&mut mesa, &reloj, Pide::Callar).as_slice(), [Orden::Modo(Modo::Silenciado)]));
+    assert!(matches!(pide_la_isla(&mut mesa, &reloj, Pide::Oir).as_slice(), [Orden::Parlante(true)]));
+    assert!(matches!(pide_la_isla(&mut mesa, &reloj, Pide::DejarDeOir).as_slice(), [Orden::Parlante(false)]));
+    assert!(pide_la_isla(&mut mesa, &reloj, Pide::PararMusica).is_empty(), "no suena nada");
+    mesa.vista.borrow_mut().llegada = Llegada::Suena;
+    assert!(matches!(pide_la_isla(&mut mesa, &reloj, Pide::PararMusica).as_slice(), [Orden::PararMusica]));
+    mesa.vista.borrow_mut().conexion = Conexion::Perdida;
+    for que in [Pide::Callar, Pide::Hablar, Pide::Oir, Pide::DejarDeOir, Pide::PararMusica] {
+        assert!(pide_la_isla(&mut mesa, &reloj, que).is_empty(), "{que:?} sin celular");
+    }
+}
+
+#[test]
+fn a_la_isla_se_le_cuenta_todo_y_al_cerrar_que_no_hay_nadie() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|v| {
+        (v.parlante, v.llegada, v.fuente_musica) = (true, Llegada::Suena, "Spotify".into());
+    });
+    mesa.ventana.fuente.mezcla().fijar_senal(3);
+    mesa.cuadro(Vec::new());
+    assert!(reloj.a_la_isla.borrow().is_empty(), "sin isla no se prepara nada");
+    reloj.isla.set(true);
+    // Escondida también.
+    mesa.ventana.escondida = true;
+    let ultimo = |mesa: &mut Mesa| {
+        mesa.cuadro(Vec::new());
+        reloj.a_la_isla.borrow().last().unwrap().clone()
+    };
+    let todo = ParaIsla {
+        celular: "Uno".into(),
+        senal: 3,
+        mic: MicDicho::Vivo,
+        pc_en_celular: true,
+        musica: true,
+        musica_de: "Spotify".into(),
+        idioma: Idioma::Es,
+    };
+    assert_eq!(ultimo(&mut mesa), todo);
+    mesa.vista.borrow_mut().llegada = Llegada::Espera;
+    let sin_musica = ParaIsla { musica: false, musica_de: String::new(), ..todo };
+    assert_eq!(ultimo(&mut mesa), sin_musica, "la app de antes no se queda puesta");
+    // Al cerrar, aunque el celular siga conectado un momento.
+    reloj.pedidos.borrow_mut().push(Evento::Cerrar);
+    assert_eq!(ultimo(&mut mesa), ParaIsla::nadie(Idioma::Es));
+}
+
+#[test]
+fn con_la_isla_a_la_vista_no_sale_el_cartelito() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|_| {});
+    mesa.ventana.ajustes.tono = true;
+    // A la vista, escondida y sin ella.
+    for (isla, escondida, carteles) in [(true, false, 0), (true, true, 1), (false, false, 2)] {
+        reloj.isla.set(isla);
+        reloj.isla_escondida.set(escondida);
+        reloj.pedidos.borrow_mut().push(Evento::Atajo);
+        mesa.cuadro(Vec::new());
+        assert!(matches!(mesa.mandado().as_slice(), [Orden::Modo(Modo::Silenciado)]), "el atajo hace lo suyo");
+        assert_eq!(reloj.carteles.borrow().len(), carteles);
+    }
+    assert_eq!(reloj.tonos.borrow().len(), 3, "el tono sigue sonando");
+    // Con el micrófono apagado nada cambia en la isla: hay que decirlo aquí.
+    mesa.vista.borrow_mut().mic = Mic::Apagado;
+    reloj.isla.set(true);
+    reloj.pedidos.borrow_mut().push(Evento::Atajo);
+    mesa.cuadro(Vec::new());
+    assert_eq!(reloj.carteles.borrow().last().map(|c| c.0), Some(Cartel::Encender));
+}
+
+#[test]
+fn las_teclas_del_atajo_se_piden_se_cambian_y_dicen_por_que_no_valen() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|_| {});
+    mesa.mirar(&[Pagina::Ajustes(Hoja::Portada), Pagina::Ajustes(Hoja::Atajo)]);
+    assert!(reloj.pedidas.borrow().is_empty(), "viene apagado");
+    let ultima = |r: &RelojFalso| *r.pedidas.borrow().last().expect("no se pidió nada");
+    let dice = |m: &mut Mesa, que: &str| m.escrito().iter().any(|(texto, _)| texto == que);
+    let (llave, cambiar) = ((726.0, 308.0), (660.0, 308.0));
+
+    mesa.tocar(llave.0, llave.1);
+    assert_eq!(ultima(&reloj), Some(Teclas::DE_FABRICA));
+    // Mientras se eligen, se sueltan para que no salte.
+    mesa.tocar(cambiar.0, cambiar.1);
+    assert_eq!(ultima(&reloj), None);
+    assert!(dice(&mut mesa, "Pulsa las teclas que quieras. Esc cancela."));
+    // La que escribe un carácter no se guarda.
+    reloj.escribe.set(Some('@'));
+    reloj.pulsada.set(Some(Teclas { tecla: u16::from(b'Q'), ..Teclas::DE_FABRICA }));
+    mesa.asentar();
+    assert!(dice(&mut mesa, "Con esas teclas escribes «@». Elige otras."));
+    assert_eq!((mesa.ventana.ajustes.teclas, ultima(&reloj)), (Teclas::DE_FABRICA, None));
+    // Esc deja las de antes y no sale de la página.
+    reloj.pulsada.set(None);
+    mesa.tecla(Key::Escape);
+    assert_eq!(mesa.arriba(), Some(Pagina::Ajustes(Hoja::Atajo)));
+    assert_eq!(ultima(&reloj), Some(Teclas::DE_FABRICA));
+
+    // Unas buenas se guardan, y se piden al soltarlas.
+    reloj.escribe.set(None);
+    mesa.tocar(cambiar.0, cambiar.1);
+    let f13 = Teclas { ctrl: false, alt: false, tecla: 0x7C, ..Teclas::DE_FABRICA };
+    reloj.pulsada.set(Some(f13));
+    mesa.asentar();
+    assert_eq!((mesa.ventana.ajustes.teclas, ultima(&reloj)), (f13, None));
+    reloj.pulsada.set(None);
+    mesa.asentar();
+    assert_eq!(ultima(&reloj), Some(f13));
+
+    // Si las tiene otro programa, se dice y queda apagado.
+    mesa.tocar(llave.0, llave.1);
+    reloj.ocupadas.set(true);
+    mesa.tocar(llave.0, llave.1);
+    assert!(dice(&mut mesa, "Otro programa usa esas teclas. Elige otras."));
+    reloj.ocupadas.set(false);
+    mesa.tocar(llave.0, llave.1);
+    assert_eq!(ultima(&reloj), Some(f13), "se vuelve a intentar");
+}
+
+#[test]
+fn el_atajo_calla_y_devuelve_la_voz_pero_no_enciende_el_microfono() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|v| v.mic = Mic::Apagado);
+    let pulsar = |mesa: &mut Mesa| {
+        reloj.pedidos.borrow_mut().push(Evento::Atajo);
+        mesa.cuadro(Vec::new());
+    };
+    // Con la ventana escondida también.
+    mesa.ventana.escondida = true;
+    pulsar(&mut mesa);
+    assert!(mesa.mandado().is_empty());
+    let dicho = (Cartel::Encender, "Enciéndelo en tu celular".to_string());
+    assert_eq!(*reloj.carteles.borrow(), [dicho]);
+    assert!(reloj.tonos.borrow().is_empty(), "el tono viene apagado");
+
+    mesa.vista.borrow_mut().mic = Mic::Encendido;
+    (mesa.ventana.ajustes.cartel, mesa.ventana.ajustes.tono) = (false, true);
+    pulsar(&mut mesa);
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::Modo(Modo::Silenciado)]));
+    assert_eq!(*reloj.tonos.borrow(), [Cartel::Silencio]);
+    assert_eq!(reloj.carteles.borrow().len(), 1, "sin cartelito si no se quiere");
+}
+
+impl Mesa {
+    fn con_reloj(cambiar: impl FnOnce(&mut Vista)) -> (Mesa, RelojFalso) {
+        let (mut mesa, _) = Mesa::con(cambiar);
+        let reloj = RelojFalso::default();
+        reloj.puesto.set(true);
+        mesa.ventana.reloj = Some(Box::new(reloj.clone()));
+        (mesa, reloj)
+    }
+
+    fn pidio(&self, orden: &ViewportCommand) -> bool {
+        self.ordenado.contains(orden)
+    }
+}
+
+/// Donde sale el menú en estas pruebas.
+const LUGAR: Lugar = Lugar { en: (900, 700), area: [0, 0, 1000, 700], escala: 1.0 };
+
+#[test]
+fn la_x_la_deja_junto_al_reloj_y_lo_dice_una_sola_vez() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|_| {});
+    for _ in 0..2 {
+        mesa.cerrar();
+        assert!(mesa.pidio(&ViewportCommand::CancelClose) && mesa.pidio(&ViewportCommand::Visible(false)));
+        assert!(mesa.ventana.escondida && mesa.ventana.saliendo.is_none());
+        assert_eq!(*reloj.avisos.borrow(), ["RustWaves sigue abierto"]);
+        // Escondida, sin cambios, no se pide otro cuadro.
+        mesa.cuadro(Vec::new());
+        assert!(mesa.ordenado.is_empty());
+        reloj.pedidos.borrow_mut().push(Evento::Abrir);
+        mesa.cuadro(Vec::new());
+        for orden in [ViewportCommand::Visible(true), ViewportCommand::Minimized(false), ViewportCommand::Focus] {
+            assert!(mesa.pidio(&orden));
+        }
+        assert!(!mesa.ventana.escondida);
+    }
+    assert!(mesa.mandado().is_empty(), "el celular ni se entera");
+}
+
+#[test]
+fn sin_el_icono_puesto_la_x_cierra() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|_| {});
+    reloj.puesto.set(false);
+    mesa.cerrar();
+    // Sin onda que limpiar, Windows la cierra sin más.
+    assert!(!mesa.ventana.escondida && !mesa.pidio(&ViewportCommand::CancelClose));
+    mesa.ventana.voz.apagado.p = 0.0;
+    mesa.cerrar();
+    assert!(!mesa.ventana.escondida && mesa.ventana.saliendo.is_some());
+    assert!(!mesa.pidio(&ViewportCommand::Visible(false)));
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::Salir]));
+}
+
+#[test]
+fn salir_cierra_tambien_escondida() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|_| {});
+    mesa.cerrar();
+    reloj.pedidos.borrow_mut().push(Evento::Cerrar);
+    mesa.cuadro(Vec::new());
+    assert!(reloj.despedido.get() && mesa.ventana.escondida);
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::Salir]));
+    // Ya no vuelve, y se cierra enseguida: nadie ve apagarse la onda.
+    mesa.ventana.voz.apagado.p = 0.0;
+    reloj.pedidos.borrow_mut().push(Evento::Abrir);
+    mesa.cuadro(Vec::new());
+    assert!(mesa.ventana.escondida && mesa.pidio(&ViewportCommand::Close));
+    mesa.cerrar();
+    assert!(!mesa.pidio(&ViewportCommand::CancelClose));
+}
+
+#[test]
+fn a_la_vista_solo_espera_si_hay_onda_que_apagar() {
+    for (p, espera) in [(0.0, true), (1.0, false)] {
+        let (mut mesa, reloj) = Mesa::con_reloj(|_| {});
+        mesa.ventana.voz.apagado.p = p;
+        reloj.pedidos.borrow_mut().push(Evento::Cerrar);
+        mesa.cuadro(Vec::new());
+        mesa.cuadro(Vec::new());
+        assert_eq!(!mesa.pidio(&ViewportCommand::Close), espera, "p = {p}");
+    }
+}
+
+#[test]
+fn escondida_sigue_contando_al_icono_y_avisa_que_abrio() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|_| {});
+    mesa.ventana.escondida = true;
+    let senal = std::env::temp_dir().join(format!("rustwaves-escondida-{}", std::process::id()));
+    mesa.ventana.avisar_abierto = Some(senal.clone());
+    mesa.cuadro(Vec::new());
+    assert!(senal.exists());
+    std::fs::remove_file(&senal).unwrap();
+    assert_eq!(reloj.contado.borrow().last().unwrap().0, Estado::Habla);
+    mesa.vista.borrow_mut().conexion = Conexion::Esperando;
+    mesa.cuadro(Vec::new());
+    assert_eq!(*reloj.contado.borrow().last().unwrap(), (Estado::Nadie, "Abre RustWaves en tu celular".into()));
+}
+
+#[test]
+fn lo_elegido_en_el_menu_manda_lo_mismo_que_la_ventana() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|_| {});
+    let elegir = |mesa: &mut Mesa, texto: &str| {
+        if mesa.ventana.menu.is_none() {
+            reloj.pedidos.borrow_mut().push(Evento::Menu(LUGAR));
+            mesa.cuadro(Vec::new());
+        }
+        mesa.ventana.elegir_en_el_menu(texto);
+        mesa.cuadro(Vec::new());
+    };
+    elegir(&mut mesa, "Silenciar el micrófono");
+    elegir(&mut mesa, "Oír la PC en el celular");
+    assert!(mesa.ventana.menu.is_some(), "los interruptores no lo cierran");
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::Modo(Modo::Silenciado), Orden::Parlante(true)]));
+    elegir(&mut mesa, "Ajustes");
+    assert!(mesa.ventana.menu.is_none());
+    assert_eq!(mesa.arriba(), Some(Pagina::Ajustes(Hoja::Portada)));
+    assert!(mesa.pidio(&ViewportCommand::Visible(true)));
+    // Otra vez «Ajustes» no los cierra.
+    elegir(&mut mesa, "Ajustes");
+    assert_eq!(mesa.arriba(), Some(Pagina::Ajustes(Hoja::Portada)));
+    mesa.vista.borrow_mut().llegada = Llegada::Suena;
+    elegir(&mut mesa, "Parar la música del celular");
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::PararMusica]));
+    elegir(&mut mesa, "Cerrar RustWaves");
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::Salir]));
+}
+
+#[test]
+fn abrir_escondida_es_una_opcion_mas() {
+    let con = |args: &[&str]| opciones(args.iter().map(|a| a.to_string()));
+    let abierta = con(&["--ip", "192.168.1.5"]).expect("opciones");
+    assert!(!abierta.escondida);
+    let escondida = con(&["--escondido", "--salida", "Parlantes"]).expect("opciones");
+    assert_eq!((escondida.escondida, escondida.salida.as_deref()), (cfg!(windows), Some("Parlantes")));
+    assert!(con(&["--escondida"]).is_none());
 }
 
 #[test]

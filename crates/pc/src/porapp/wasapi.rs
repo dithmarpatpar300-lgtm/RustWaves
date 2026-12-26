@@ -27,8 +27,8 @@ use super::{Mezclador, Sesion};
 pub struct Sesiones {
     /// El nombre de cada programa se lee una vez.
     nombres: RefCell<HashMap<String, String>>,
-    /// El medidor de cada sesión de la última lista.
-    medidores: RefCell<HashMap<String, IAudioMeterInformation>>,
+    /// El volumen y el medidor de cada sesión de la última lista.
+    controles: RefCell<HashMap<String, (ISimpleAudioVolume, Option<IAudioMeterInformation>)>>,
 }
 
 fn pico(medidor: &IAudioMeterInformation) -> f32 {
@@ -62,13 +62,8 @@ fn abiertas() -> Option<Vec<(IAudioSessionControl2, ISimpleAudioVolume)>> {
     }
 }
 
-fn identificador(control: &IAudioSessionControl2) -> Option<String> {
-    // SAFETY: la interfaz es válida.
-    copiado(unsafe { control.GetSessionInstanceIdentifier() }.ok()?)
-}
-
 /// La copia de un texto de COM, que se libera aquí.
-fn copiado(texto: PWSTR) -> Option<String> {
+pub fn copiado(texto: PWSTR) -> Option<String> {
     // SAFETY: lo entregó COM para que se libere, y se lee antes.
     unsafe {
         let copia = texto.to_string().ok();
@@ -164,10 +159,10 @@ impl Mezclador for Sesiones {
         let propio = std::process::id();
         let mio = ruta(propio).map(|r| r.to_lowercase());
         let mut nombres = self.nombres.borrow_mut();
-        let mut medidores = self.medidores.borrow_mut();
-        medidores.clear();
+        let mut controles = self.controles.borrow_mut();
+        controles.clear();
         abiertas
-            .iter()
+            .into_iter()
             .filter_map(|(control, volumen)| {
                 // SAFETY: las interfaces son válidas.
                 let (pid, sistema, sonando, puesto, mudo) = unsafe {
@@ -193,30 +188,33 @@ impl Mezclador for Sesiones {
                         propio.unwrap_or_else(|| exe.trim_end_matches(".exe").to_string())
                     })
                     .clone();
-                let id = identificador(control)?;
+                // SAFETY: la interfaz es válida.
+                let id = copiado(unsafe { control.GetSessionInstanceIdentifier() }.ok()?)?;
                 // SAFETY: la interfaz es válida.
                 let guarda = copiado(unsafe { control.GetSessionIdentifier() }.ok()?)?;
                 let medidor = control.cast::<IAudioMeterInformation>().ok();
                 let (raiz, nivel) = (raiz(pid, &procesos), medidor.as_ref().map_or(0.0, pico));
-                if let Some(medidor) = medidor {
-                    medidores.insert(id.clone(), medidor);
-                }
+                controles.insert(id.clone(), (volumen, medidor));
                 Some(Sesion { id, clave, guarda, nombre, raiz, sonando, volumen: puesto, mudo, nivel })
             })
             .collect()
     }
 
     fn nivel(&self, id: &str) -> f32 {
-        self.medidores.borrow().get(id).map_or(0.0, pico)
+        self.controles.borrow().get(id).and_then(|(_, medidor)| medidor.as_ref()).map_or(0.0, pico)
     }
 
     fn poner_volumen(&self, id: &str, nivel: f32) -> bool {
-        let Some(abiertas) = abiertas() else { return false };
-        abiertas
-            .iter()
-            .find(|(control, _)| identificador(control).as_deref() == Some(id))
+        // SAFETY: la interfaz es válida; sin contexto de quien cambia.
+        let poner = |volumen: &ISimpleAudioVolume| unsafe { volumen.SetMasterVolume(nivel, std::ptr::null()).is_ok() };
+        self.controles.borrow().get(id).is_some_and(|(volumen, _)| poner(volumen))
+    }
+
+    fn quitar_silencio(&self, id: &str) {
+        if let Some((volumen, _)) = self.controles.borrow().get(id) {
             // SAFETY: la interfaz es válida; sin contexto de quien cambia.
-            .is_some_and(|(_, volumen)| unsafe { volumen.SetMasterVolume(nivel, std::ptr::null()).is_ok() })
+            let _ = unsafe { volumen.SetMute(false, std::ptr::null()) };
+        }
     }
 }
 

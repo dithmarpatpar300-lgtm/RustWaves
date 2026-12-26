@@ -19,6 +19,7 @@ use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
 use crate::captura;
+use crate::conecta::{Ocupante, quien_ocupa, sigue_abierta};
 use crate::fichas::{self, Fecha, Fichas};
 use crate::musica;
 use crate::plataforma::Microfono;
@@ -26,8 +27,8 @@ use crate::porapp::{PorApp, Sesiones, Turno};
 use crate::recepcion::{Aviso, atender};
 use crate::red::{PUERTO, direccion_local, direcciones_privadas};
 use crate::salida::{abrir_musica, destino_de_musica, general, salidas_de_musica, suena_por_el_cable};
-use crate::silencio::{self, Salidas, Silencio};
-use crate::{Aparato, CABLE, Destino, Estado, Mezcla, Salida, abrir, cerrojo, clave, por_defecto, prioridad, salidas};
+use crate::silencio::{self, Altavoces, Salidas, Silencio};
+use crate::{Aparato, CABLE, Destino, Estado, Mezcla, Salida, abrir, cerrojo, clave, por_defecto, prioridad, salidas, si_libre};
 
 /// Lo que dura una prueba de micrófono.
 pub const PRUEBA: Duration = Duration::from_secs(8);
@@ -117,6 +118,8 @@ pub struct Vista {
     pub sin_red: bool,
     /// Hay red, pero no se puede atender al celular.
     pub sin_escucha: bool,
+    /// El puerto lo tiene otro, y quién.
+    pub ocupado: Option<Ocupante>,
     /// No hay salida de sonido que abrir.
     pub sin_salida: bool,
     /// Se le está mandando al celular el sonido de la PC.
@@ -197,7 +200,8 @@ impl Vista {
                 // De quien ya estaba emparejado sin ficha no se inventa la fecha.
                 if *por_codigo {
                     let ficha = self.fichas.entry(*huella).or_default();
-                    ficha.emparejado = ficha.visto;
+                    // Emparejar otra vez no trae el permiso de antes.
+                    (ficha.emparejado, ficha.controla) = (ficha.visto, false);
                 }
             }
             // Lo último que manda un celular recién olvidado no cuenta.
@@ -247,8 +251,56 @@ impl Vista {
 /// portable guardan sus datos aparte, pero escuchan en el mismo sitio).
 fn sin_puerto(e: enlace::Error) -> Box<dyn Error> {
     match e {
-        enlace::Error::Disco(io) if io.kind() == std::io::ErrorKind::AddrInUse => "ya hay un RustWaves abierto".into(),
+        enlace::Error::Disco(io) if io.kind() == std::io::ErrorKind::AddrInUse => PuertoOcupado.into(),
         otro => otro.into(),
+    }
+}
+
+/// El puerto lo tiene otro. No impide abrir: la página «¿Por qué no conecta?» lo
+/// dice y el reloj lo toma cuando quede libre.
+#[derive(Debug)]
+struct PuertoOcupado;
+
+impl std::fmt::Display for PuertoOcupado {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ya hay un RustWaves abierto")
+    }
+}
+
+impl Error for PuertoOcupado {}
+
+/// Otro RustWaves que tenía el puerto. Mientras siga abierto es suyo: esta copia
+/// no se lo quita cuando lo suelta un momento, al cambiar de red o al
+/// actualizarse.
+struct Cedido {
+    a: u32,
+    /// Cuándo se le vio abierto por última vez.
+    visto: Instant,
+}
+
+/// Lo que se le espera al que se cerró, por si es que vuelve.
+const VUELVE: Duration = Duration::from_secs(3);
+
+impl Cedido {
+    fn de(quien: Option<Ocupante>) -> Option<Cedido> {
+        match quien {
+            Some(Ocupante::Copia(a)) => Some(Cedido { a, visto: Instant::now() }),
+            _ => None,
+        }
+    }
+
+    fn vale(&mut self, sigue: impl Fn(u32) -> bool, ahora: Instant) -> bool {
+        if sigue(self.a) {
+            self.visto = ahora;
+        }
+        ahora.duration_since(self.visto) < VUELVE
+    }
+}
+
+/// Anota quién tiene el puerto, o que no lo tiene nadie.
+fn anotar_ocupado(compartido: &Compartido, quien: Option<Ocupante>) {
+    if cerrojo(&compartido.vista).ocupado != quien {
+        compartido.cambiar(|v| v.ocupado = quien);
     }
 }
 
@@ -294,6 +346,19 @@ fn ajustar(vista: &mut Vista, mezcla: &Mezcla, huella: Huella, pedida: Voz, camp
     true
 }
 
+/// Da o quita a un celular el permiso de controlar la PC, conectado o no.
+/// `false` si no es uno de los emparejados.
+fn permitir(vista: &mut Vista, mezcla: &Mezcla, huella: Huella, controla: bool) -> bool {
+    if !vista.conocidos.contains(&huella) {
+        return false;
+    }
+    vista.fichas.entry(huella).or_default().controla = controla;
+    if vista.huella == Some(huella) {
+        mezcla.permitir(controla.then_some(huella));
+    }
+    true
+}
+
 /// La PC se calla solo con el celular oyéndola, y nunca durante una prueba, que
 /// suena en sus altavoces.
 fn toca_callar(vista: &Vista, mezcla: &Mezcla) -> bool {
@@ -310,9 +375,11 @@ fn toca_por_app(vista: &Vista, mezcla: &Mezcla, pendiente: bool) -> (bool, bool)
     (mirar, conectado && vista.oido && mezcla.por_app())
 }
 
-/// Mira el mezclador, baja o devuelve lo que toque y publica la lista.
-fn mirar_apps(por_app: &mut PorApp<Sesiones>, mezcla: &Mezcla, compartido: &Compartido) {
+/// Mira el mezclador, baja o devuelve lo que toque y publica la lista. `false` si
+/// el celular está moviendo un volumen: queda por hacer, sin esperarlo.
+fn mirar_apps(por_app: &mut PorApp<Sesiones>, mezcla: &Mezcla, compartido: &Compartido) -> bool {
     let (mirar, activo) = toca_por_app(&cerrojo(&compartido.vista), mezcla, por_app.pendiente());
+    let Some(_volumenes) = si_libre(&mezcla.volumenes) else { return false };
     let turno = if mirar { por_app.seguir(activo, &mezcla.elegidas(), Instant::now()) } else { Turno::default() };
     for id in turno.soltadas {
         mezcla.elegir_app(id, false);
@@ -323,6 +390,21 @@ fn mirar_apps(por_app: &mut PorApp<Sesiones>, mezcla: &Mezcla, compartido: &Comp
     // Los niveles se mueven solos: la ventana solo se despierta con ellos.
     if mezcla.lista_de_apps() != antes {
         (compartido.oyente.cambio)();
+    }
+    true
+}
+
+/// Calla la salida de la PC o la devuelve. Si el celular está moviendo un
+/// volumen no lo espera: se hace en la vuelta siguiente.
+fn seguir_silencio<A: Altavoces>(silencio: &mut Silencio<A>, mezcla: &Mezcla, callar: bool) {
+    // Se dice antes de callarla, y nadie mueve su volumen entretanto: un celular
+    // que lo moviera quitaría el silencio.
+    let Some(_volumenes) = si_libre(&mezcla.volumenes) else { return };
+    mezcla.fijar_callada(callar);
+    // La persona quitó el silencio en Windows: se le hace caso.
+    if silencio.seguir(callar) {
+        mezcla.fijar_solo_celular(false);
+        mezcla.fijar_callada(false);
     }
 }
 
@@ -361,6 +443,8 @@ pub enum Orden {
     Olvidar(Huella),
     /// Cambiar los `Campos` de los ajustes de voz de un celular.
     Ajustar(Huella, Voz, Campos),
+    /// Si ese celular puede controlar esta PC.
+    Controla(Huella, bool),
     /// Ponerle a un celular el nombre que la persona quiera; vacío, el suyo.
     Renombrar(Huella, String),
     Salir,
@@ -372,6 +456,8 @@ pub struct Opciones {
     pub ip: Option<IpAddr>,
     /// Donde viven la clave y la lista de confianza.
     pub carpeta: PathBuf,
+    /// Abrir sin enseñar la ventana, solo junto al reloj.
+    pub escondida: bool,
 }
 
 /// Lo que avisa hacia fuera: que la vista cambió, o algo que contar.
@@ -529,6 +615,7 @@ impl Escucha {
             {
                 return;
             }
+            let por_codigo = matches!(aviso, Aviso::Conectado(_, true));
             // El latido repite lo mismo: solo se avisa si algo cambió.
             let mut vista = cerrojo(&suyo.vista);
             let de = |v: &Vista| v.huella.and_then(|h| v.fichas.get(&h).cloned());
@@ -545,11 +632,13 @@ impl Escucha {
             };
             vista.aplicar(&aviso);
             let ahora = de(&vista);
-            // Antes de que salga la primera respuesta: los ajustes de este celular.
-            if let (Aviso::Conectado(..), Some(f)) = (&aviso, &ahora) {
+            // Antes de que salga la primera respuesta: los ajustes de este celular
+            // y si puede controlar la PC.
+            if let (Aviso::Conectado(huella, _), Some(f)) = (&aviso, &ahora) {
                 sonido.fijar_voz(f.voz);
+                sonido.permitir(f.controla.then_some(*huella));
             }
-            if ficha != ahora {
+            if ficha != ahora || por_codigo {
                 suyo.sin_guardar.store(true, Ordering::Relaxed);
             }
             let cambio = ficha != ahora
@@ -698,7 +787,10 @@ async fn correr(
     let mut ajustes = musica::cargar(&o.carpeta);
     mezcla.fijar_volumen_musica(ajustes.volumen);
     compartido.cambiar(|v| (v.fichas, v.volumen_musica) = (fichas, ajustes.volumen));
-    let mut escucha = ip.map(|ip| Escucha::abrir(&o.carpeta, ip, &mezcla, &compartido)).transpose()?;
+    let mut escucha = match ip.map(|ip| Escucha::abrir(&o.carpeta, ip, &mezcla, &compartido)).transpose() {
+        Err(e) if e.is::<PuertoOcupado>() => None,
+        otro => otro?,
+    };
     // Con el candado de la escucha ya tomado. Va antes que `salida`: al cerrar
     // primero se corta el sonido y después se quita el micrófono.
     let microfono = Arc::new(Microfono::nuevo(&o.carpeta));
@@ -718,6 +810,10 @@ async fn correr(
         compartido.cambiar(|v| v.conocidos = c.lista());
     }
     compartido.marcar(|v| &mut v.sin_red, ip.is_none());
+    compartido.marcar(|v| &mut v.sin_escucha, ip.is_some() && escucha.is_none());
+    let ocupado = (ip.is_some() && escucha.is_none()).then(|| quien_ocupa(PUERTO));
+    let mut cedido = Cedido::de(ocupado);
+    anotar_ocupado(&compartido, ocupado);
     compartido.marcar(|v| &mut v.sin_salida, salida.is_none());
     if let Some(e) = &escucha {
         anunciar(e, o.ip.is_some(), &compartido);
@@ -727,8 +823,9 @@ async fn correr(
     }
     let _ = listo.send(Ok(()));
 
-    // Después de escuchar: una segunda copia ya habrá salido y no devuelve el
-    // silencio que puso la primera.
+    // Después de escuchar. Una copia que comparte la carpeta no llega aquí (la
+    // para el icono), y la que abre sin puerto tiene la suya: ninguna devuelve
+    // el silencio que puso otra.
     let mut silencio = Silencio::nuevo(Salidas, &o.carpeta);
     let mut recordado = silencio::recordado(&o.carpeta);
     mezcla.fijar_solo_celular(recordado);
@@ -736,6 +833,8 @@ async fn correr(
     let mut por_app = PorApp::nuevo(Sesiones::default(), &o.carpeta);
     // El mezclador se mira una vuelta de cada dos.
     let mut media = false;
+    // Quedó por mirar: se hace en la siguiente, toque o no.
+    let mut sin_mirar = false;
     let mut medidor = tokio::time::interval(MEDIDOR);
     // Tras un rato sin mirar no se ponen al día las vueltas perdidas.
     medidor.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -802,6 +901,10 @@ async fn correr(
                     });
                 }
                 (Some(Orden::Olvidar(huella)), e) => {
+                    // Lo primero, y aunque luego no se pudiera olvidar.
+                    if permitir(&mut cerrojo(&compartido.vista), &mezcla, huella, false) {
+                        compartido.sin_guardar.store(true, Ordering::Relaxed);
+                    }
                     let hecho = olvidar(e.as_ref().map(|e| &*e.servidor), &o.carpeta, &huella);
                     compartido.cambiar(|v| {
                         v.no_se_olvido = hecho.is_err();
@@ -833,6 +936,15 @@ async fn correr(
                     drop(vista);
                     if hecho {
                         compartido.sin_guardar.store(true, Ordering::Relaxed);
+                        (compartido.oyente.cambio)();
+                    }
+                }
+                (Some(Orden::Controla(huella, si)), _) => {
+                    let hecho = permitir(&mut cerrojo(&compartido.vista), &mezcla, huella, si);
+                    if hecho {
+                        // Sin esperar al reloj: quitado, no debe volver tras un corte.
+                        compartido.sin_guardar.store(true, Ordering::Relaxed);
+                        compartido.guardar_fichas(&o.carpeta);
                         (compartido.oyente.cambio)();
                     }
                 }
@@ -875,10 +987,7 @@ async fn correr(
             }
             _ = vigia.tick() => {
                 let callar = toca_callar(&cerrojo(&compartido.vista), &mezcla);
-                // La persona quitó el silencio en Windows: se le hace caso.
-                if silencio.seguir(callar) {
-                    mezcla.fijar_solo_celular(false);
-                }
+                seguir_silencio(&mut silencio, &mezcla, callar);
                 // La cambie quien la cambie (ventana, celular o Windows), aquí
                 // se anota y se enseña.
                 if mezcla.solo_celular() != recordado {
@@ -887,11 +996,11 @@ async fn correr(
                     (compartido.oyente.cambio)();
                 }
                 media = !media;
-                if media {
-                    mirar_apps(&mut por_app, &mezcla, &compartido);
+                if media || sin_mirar {
+                    sin_mirar = !mirar_apps(&mut por_app, &mezcla, &compartido);
                 }
             }
-            _ = mezcla.eleccion.notified() => mirar_apps(&mut por_app, &mezcla, &compartido),
+            _ = mezcla.eleccion.notified() => sin_mirar = !mirar_apps(&mut por_app, &mezcla, &compartido),
             // Empezó o dejó de llegar: no se espera al reloj.
             _ = mezcla.envio.notified() => {
                 vueltas_musica = 0;
@@ -905,7 +1014,8 @@ async fn correr(
                 // Red: se reabre si la escucha murió o si la PC cambió de dirección.
                 let nueva = o.ip.or_else(direccion_local);
                 let muerta = escucha.as_ref().is_none_or(|e| e.tarea.is_finished());
-                if let Some(nueva) = nueva.filter(|n| muerta || Some(*n) != ip) {
+                let cede = cedido.as_mut().is_some_and(|c| c.vale(sigue_abierta, Instant::now()));
+                if let Some(nueva) = nueva.filter(|n| !cede && (muerta || Some(*n) != ip)) {
                     if let Some(vieja) = escucha.take() {
                         vieja.cerrar().await;
                         compartido.cambiar(|v| {
@@ -922,13 +1032,23 @@ async fn correr(
                                 e.invitar(&compartido);
                             }
                             escucha = Some(e);
+                            cedido = None;
+                            anotar_ocupado(&compartido, None);
                         }
-                        Err(e) if !dicho_red => {
-                            dicho_red = true;
-                            compartido.decir(format!("Sin red: {e}. Se reintenta."));
+                        Err(e) => {
+                            let ocupado = e.is::<PuertoOcupado>().then(|| quien_ocupa(PUERTO));
+                            cedido = Cedido::de(ocupado);
+                            anotar_ocupado(&compartido, ocupado);
+                            if !std::mem::replace(&mut dicho_red, true) {
+                                compartido.decir(format!("Sin red: {e}. Se reintenta."));
+                            }
                         }
-                        Err(_) => {}
                     }
+                }
+                if nueva.is_none() {
+                    anotar_ocupado(&compartido, None);
+                } else if let Some(c) = cedido.as_ref().filter(|_| cede) {
+                    anotar_ocupado(&compartido, Some(Ocupante::Copia(c.a)));
                 }
                 compartido.marcar(|v| &mut v.sin_red, nueva.is_none());
                 compartido.marcar(|v| &mut v.sin_escucha, nueva.is_some() && escucha.is_none());
@@ -1172,6 +1292,41 @@ mod pruebas {
     }
 
     #[test]
+    fn el_permiso_es_de_cada_celular_y_emparejar_otra_vez_lo_quita() {
+        let (uno, otro) = (Huella([1; 32]), Huella([2; 32]));
+        let mezcla = Mezcla::nueva(Duration::ZERO);
+        let mut v = Vista { conocidos: vec![uno, otro], huella: Some(uno), ..Vista::default() };
+        assert!(!mezcla.puede(&uno), "de fábrica, no");
+        assert!(permitir(&mut v, &mezcla, uno, true));
+        assert!(mezcla.puede(&uno) && !mezcla.puede(&otro));
+        // El de uno que no está conectado se anota y no toca lo de ahora.
+        assert!(permitir(&mut v, &mezcla, otro, true));
+        assert!(v.fichas[&otro].controla && mezcla.puede(&uno) && !mezcla.puede(&otro));
+        assert!(permitir(&mut v, &mezcla, uno, false));
+        assert!(!mezcla.puede(&uno));
+        assert!(!permitir(&mut v, &mezcla, Huella([3; 32]), true));
+        assert_eq!(v.fichas.len(), 2);
+        // Volver sin código lo conserva; con código, no.
+        v.aplicar(&Aviso::Conectado(otro, false));
+        assert!(v.fichas[&otro].controla);
+        v.aplicar(&Aviso::Conectado(otro, true));
+        assert!(!v.fichas[&otro].controla);
+    }
+
+    #[test]
+    fn quitado_el_permiso_no_sale_nada_mas() {
+        let (h, mezcla) = (Huella([1; 32]), Mezcla::nueva(Duration::ZERO));
+        let mut salio = 0;
+        mezcla.si_puede(&h, || salio += 1);
+        mezcla.permitir(Some(h));
+        mezcla.si_puede(&h, || salio += 1);
+        mezcla.si_puede(&Huella([2; 32]), || salio += 1);
+        mezcla.permitir(None);
+        mezcla.si_puede(&h, || salio += 1);
+        assert_eq!(salio, 1);
+    }
+
+    #[test]
     fn olvidar_sin_escucha_distingue_lo_hecho_de_lo_que_no() {
         let carpeta = std::env::temp_dir().join(format!("rustwaves-olvidar-{}", std::process::id()));
         std::fs::create_dir_all(&carpeta).unwrap();
@@ -1225,7 +1380,21 @@ mod pruebas {
     fn el_puerto_ocupado_se_dice_como_otra_copia_abierta() {
         let ocupado = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let fallo = std::net::UdpSocket::bind(ocupado.local_addr().unwrap()).unwrap_err();
-        assert_eq!(sin_puerto(enlace::Error::Disco(fallo)).to_string(), "ya hay un RustWaves abierto");
+        let dicho = sin_puerto(enlace::Error::Disco(fallo));
+        assert_eq!(dicho.to_string(), "ya hay un RustWaves abierto");
+        // Con este el programa abre igual.
+        assert!(dicho.is::<PuertoOcupado>());
+    }
+
+    #[test]
+    fn a_otra_copia_abierta_no_se_le_quita_el_puerto() {
+        assert!(Cedido::de(Some(Ocupante::Otro)).is_none() && Cedido::de(None).is_none());
+        let mut cedido = Cedido::de(Some(Ocupante::Copia(7))).expect("la otra copia");
+        let luego = cedido.visto + Duration::from_secs(3600);
+        assert!(cedido.vale(|p| p == 7, luego), "sigue abierta");
+        // Al cerrarse se le espera un poco, por si se estaba actualizando.
+        assert!(cedido.vale(|_| false, luego + VUELVE / 2));
+        assert!(!cedido.vale(|_| false, luego + VUELVE));
     }
 
     #[test]
@@ -1242,6 +1411,40 @@ mod pruebas {
         assert!(!toca_callar(&v, &mezcla), "sin el celular, vuelve a sonar");
         (v.conexion, v.oido) = (Conexion::Conectado, false);
         assert!(!toca_callar(&v, &mezcla));
+    }
+
+    /// Mientras el celular mueve un volumen, el motor sigue: ni lo espera ni da
+    /// por hecho lo que no hizo.
+    #[test]
+    fn el_motor_no_espera_a_quien_mueve_un_volumen() {
+        struct Nada;
+        impl Altavoces for Nada {
+            fn por_defecto(&self) -> Option<silencio::Defecto> {
+                None
+            }
+            fn mudo(&self, _id: &str) -> Option<bool> {
+                None
+            }
+            fn poner_mudo(&self, _id: &str, _mudo: bool) -> bool {
+                false
+            }
+        }
+        let oyente = Oyente { cambio: Box::new(|| {}), decir: Box::new(|_| {}) };
+        let compartido = Compartido { vista: Mutex::default(), oyente, sin_guardar: AtomicBool::new(false) };
+        let mezcla = Mezcla::nueva(Duration::ZERO);
+        // No existe: ni hay nada que devolver ni se anota nada.
+        let carpeta = std::env::temp_dir().join(format!("rustwaves-motor-{}", std::process::id()));
+        let mut por_app = PorApp::nuevo(Sesiones::default(), &carpeta);
+        let mut silencio = Silencio::nuevo(Nada, &carpeta);
+
+        let moviendo = cerrojo(&mezcla.volumenes);
+        assert!(!mirar_apps(&mut por_app, &mezcla, &compartido), "quedó por mirar");
+        seguir_silencio(&mut silencio, &mezcla, true);
+        assert!(!mezcla.callada());
+        drop(moviendo);
+        assert!(mirar_apps(&mut por_app, &mezcla, &compartido));
+        seguir_silencio(&mut silencio, &mezcla, true);
+        assert!(mezcla.callada());
     }
 
     #[test]

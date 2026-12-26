@@ -25,6 +25,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use crate::envio::{Cola, Subida, volumen_pedido};
+use crate::mando::Mando;
 use crate::musica::Musica;
 
 /// Sin contestar este tiempo al abrir, se avisa que no se encuentra la PC.
@@ -33,22 +34,66 @@ const REINTENTO: Duration = Duration::from_secs(2);
 /// Cuánto se sigue hablando sin señal antes de darla por perdida del todo.
 pub const GRACIA: Duration = Duration::from_secs(30);
 
-/// La PC emparejada, tal como se guarda en el celular.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Cuántas direcciones de la PC se recuerdan: el wifi, el cable y alguna más.
+const MAX_DIRECCIONES: usize = 4;
+/// Lo que se espera a cada dirección cuando hay otras que probar.
+const PLAZO_DIRECCION: Duration = Duration::from_millis(1500);
+/// A lo que llega al alargarse: lo mismo que se le da a una sola.
+const PLAZO_DIRECCION_LENTA: Duration = Duration::from_secs(10);
+
+/// La PC emparejada, tal como se guarda en el celular. A la PC la distingue su
+/// huella; las direcciones solo dicen dónde buscarla.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PcGuardada {
     pub huella: Huella,
-    pub direccion: SocketAddr,
+    /// De 1 a [`MAX_DIRECCIONES`], la última que sirvió primero.
+    direcciones: Vec<SocketAddr>,
 }
 
 impl PcGuardada {
+    pub fn nueva(huella: Huella, direccion: SocketAddr) -> PcGuardada {
+        PcGuardada { huella, direcciones: vec![direccion] }
+    }
+
+    pub fn direcciones(&self) -> &[SocketAddr] {
+        &self.direcciones
+    }
+
+    /// Pone `direccion` delante; si ya no caben, sale la más vieja.
+    fn al_frente(&mut self, direccion: SocketAddr) {
+        self.direcciones.retain(|d| *d != direccion);
+        self.direcciones.insert(0, direccion);
+        self.direcciones.truncate(MAX_DIRECCIONES);
+    }
+
+    /// Primera línea, «huella dirección», como siempre; si hay más, van en la
+    /// segunda, también tras la huella.
     pub fn a_texto(&self) -> String {
-        format!("{} {}", self.huella, self.direccion)
+        let mut texto = format!("{} {}", self.huella, self.direcciones[0]);
+        if self.direcciones.len() > 1 {
+            texto.push_str(&format!("\n{}", self.huella));
+            for direccion in &self.direcciones[1..] {
+                texto.push_str(&format!(" {direccion}"));
+            }
+        }
+        texto
     }
 
     pub fn de_texto(texto: &str) -> Result<PcGuardada, Error> {
         let malo = || Error::Formato("PC guardada");
-        let (huella, direccion) = texto.split_once(' ').ok_or_else(malo)?;
-        Ok(PcGuardada { huella: huella.parse()?, direccion: direccion.parse().map_err(|_| malo())? })
+        let (primera, segunda) = texto.split_once('\n').unwrap_or((texto, ""));
+        let (huella, direccion) = primera.split_once(' ').ok_or_else(malo)?;
+        let mut pc = PcGuardada::nueva(huella.parse()?, direccion.parse().map_err(|_| malo())?);
+        // Lo que no se entienda ahí, o sea de otra PC, se ignora sin perder la buena.
+        let mut otras = segunda.split_whitespace();
+        if otras.next().and_then(|h| h.parse::<Huella>().ok()) == Some(pc.huella) {
+            for direccion in otras.filter_map(|d| d.parse().ok()) {
+                if pc.direcciones.len() < MAX_DIRECCIONES && !pc.direcciones.contains(&direccion) {
+                    pc.direcciones.push(direccion);
+                }
+            }
+        }
+        Ok(pc)
     }
 }
 
@@ -82,6 +127,8 @@ pub struct EnPc {
 struct Enlace {
     estado: Estado,
     sesion: Option<Arc<Sesion>>,
+    /// Con qué PC, y dónde buscarla.
+    guardada: PcGuardada,
     /// `None` hasta que la PC lo diga.
     pc: Option<EnPc>,
     /// El cambio de ajustes que la PC aún no confirma.
@@ -156,6 +203,8 @@ pub struct Cliente {
     musica: Arc<Mutex<Musica>>,
     /// La música del celular hacia la PC.
     subida: Mutex<Subida>,
+    /// Controlar la PC.
+    pub(crate) mando: Arc<Mando>,
 }
 
 /// Lo que cada trama reutiliza, para no pedir memoria cien veces por segundo.
@@ -179,13 +228,26 @@ fn entorno() -> Result<Runtime, Error> {
 }
 
 impl Cliente {
-    /// Usa el texto del QR. Falla si la PC no contesta o no lo acepta.
-    pub fn emparejar(identidad: Identidad, invitacion: &str) -> Result<(Cliente, PcGuardada), Error> {
+    /// Usa el texto del QR. Falla si la PC no contesta o no lo acepta. Si es la
+    /// PC de `anterior`, la dirección del código se suma a las que ya había.
+    pub fn emparejar(
+        identidad: Identidad,
+        invitacion: &str,
+        anterior: Option<PcGuardada>,
+    ) -> Result<(Cliente, PcGuardada), Error> {
         let i = Invitacion::from_texto(invitacion)?;
-        let pc = PcGuardada { huella: i.huella, direccion: i.direccion };
+        let mut pc = anterior
+            .filter(|pc| pc.huella == i.huella)
+            .unwrap_or_else(|| PcGuardada::nueva(i.huella, i.direccion));
+        pc.al_frente(i.direccion);
         let entorno = entorno()?;
         let sesion = entorno.block_on(conectar(&identidad, i.huella, i.direccion, Saludo::Emparejar(i.codigo)))?;
-        Ok((Cliente::arrancar(entorno, identidad, pc, Some(sesion))?, pc))
+        Ok((Cliente::arrancar(entorno, identidad, pc.clone(), Some(sesion))?, pc))
+    }
+
+    /// La PC emparejada, con la dirección que sirvió por última vez delante.
+    pub fn guardada(&self) -> PcGuardada {
+        cerrojo(&self.enlace).guardada.clone()
     }
 
     /// Con una PC ya emparejada. No espera: el resultado se ve en `estado`.
@@ -205,6 +267,7 @@ impl Cliente {
         let enlace = Arc::new(Mutex::new(Enlace {
             estado,
             sesion,
+            guardada: pc,
             pc: None,
             pedido: None,
             n: 0,
@@ -235,10 +298,12 @@ impl Cliente {
         let musica = Musica::nueva().map_err(|_| Error::Formato("no se pudo preparar el sonido"))?;
         let musica = Arc::new(Mutex::new(musica));
         let subida = Subida::nueva().map_err(|_| Error::Formato("no se pudo preparar el códec"))?;
-        let tarea = entorno.spawn(mantener(identidad, pc, enlace.clone(), cambio.clone(), musica.clone()));
+        let mando = Arc::<Mando>::default();
+        let tarea =
+            entorno.spawn(mantener(identidad, enlace.clone(), cambio.clone(), musica.clone(), mando.clone()));
         let voz = Voz { codificador: voz, seq: 0, paquete: BytesMut::with_capacity(RESERVA) };
         let (voz, subida) = (Mutex::new(voz), Mutex::new(subida));
-        Ok(Cliente { entorno: Some(entorno), tarea, enlace, cambio, voz, musica, subida })
+        Ok(Cliente { entorno: Some(entorno), tarea, enlace, cambio, voz, musica, subida, mando })
     }
 
     /// Qué versión es la PC y qué sabe. `None` si no lo ha dicho.
@@ -491,7 +556,7 @@ impl Drop for Cliente {
 }
 
 /// Mientras la sesión viva: cuenta cómo está el micrófono y escucha a la PC.
-async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify, musica: &Mutex<Musica>) {
+async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify, musica: &Mutex<Musica>, mando: &Mando) {
     let mut proximo = tokio::time::Instant::now();
     loop {
         tokio::select! {
@@ -536,7 +601,11 @@ async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify, mus
                         }
                         e.apps = Some((por_app, apps));
                     }
-                    Some(Mensaje::Equipo(equipo)) => cerrojo(enlace).equipo = Some(equipo),
+                    Some(Mensaje::Equipo(equipo)) => {
+                        cerrojo(enlace).equipo = Some(equipo);
+                        mando.equipo(equipo);
+                    }
+                    Some(Mensaje::Control(control)) => mando.oir(control),
                     Some(Mensaje::Recibe { sonando, parar, volumen }) => {
                         let mut e = cerrojo(enlace);
                         e.recibe = Some((sonando, parar));
@@ -590,24 +659,38 @@ async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify, mus
         let soy = Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades });
         // El volumen, tras el envío: sin él la PC no lo atiende.
         let pendientes = microfono.into_iter().chain(oir).chain(callar).chain(elegir).chain(envio).chain(volumen);
+        let pendientes = pendientes.chain(mando.latido().map(Mensaje::Control));
         for aviso in [soy, aviso].into_iter().chain(pendientes) {
             let _ = sesion.enviar(Bytes::from(aviso.codificar()));
         }
     }
 }
 
+/// Tras el más largo se vuelve al corto: después de un rato fuera, una dirección
+/// que ya no existe no retrasa 10 s a la buena en cada vuelta.
+fn plazo_siguiente(plazo: Duration) -> Duration {
+    if plazo >= PLAZO_DIRECCION_LENTA { PLAZO_DIRECCION } else { (plazo * 2).min(PLAZO_DIRECCION_LENTA) }
+}
+
 async fn mantener(
     identidad: Identidad,
-    pc: PcGuardada,
     enlace: Arc<Mutex<Enlace>>,
     cambio: Arc<Notify>,
     musica: Arc<Mutex<Musica>>,
+    mando: Arc<Mando>,
 ) {
     let mut desde = Instant::now();
+    // Lo que se le da a cada dirección cuando hay varias.
+    let mut plazo = PLAZO_DIRECCION;
     loop {
         let abierta = cerrojo(&enlace).sesion.clone();
         if let Some(sesion) = abierta {
-            conversar(&sesion, &enlace, &cambio, &musica).await;
+            // Lo del control vive lo que la charla: al acabar, se suelta.
+            tokio::select! {
+                () = conversar(&sesion, &enlace, &cambio, &musica, &mando) => {}
+                () = mando.llevar(&sesion) => {}
+            }
+            mando.cortar();
             // La música no sigue sola tras un corte.
             cerrojo(&musica).vaciar();
             let mut e = cerrojo(&enlace);
@@ -637,25 +720,57 @@ async fn mantener(
             }
             return;
         }
-        match conectar(&identidad, pc.huella, pc.direccion, Saludo::Conocido).await {
-            Ok(sesion) => {
-                let mut e = cerrojo(&enlace);
-                e.sesion = Some(Arc::new(sesion));
-                (e.estado, e.ultima) = (Estado::Conectado, Instant::now());
-            }
-            Err(Error::Rechazado) => {
-                cerrojo(&enlace).estado = Estado::Olvidado;
-                return;
-            }
-            Err(_) => {
-                {
+        // Una vuelta por sus direcciones, de una en una: nunca dos conexiones.
+        let pc = cerrojo(&enlace).guardada.clone();
+        let unica = pc.direcciones.len() == 1;
+        for &direccion in &pc.direcciones {
+            let intento = conectar(&identidad, pc.huella, direccion, Saludo::Conocido);
+            // Con varias, ninguna se lleva el plazo entero.
+            let resultado =
+                if unica { Ok(intento.await) } else { tokio::time::timeout(plazo, intento).await };
+            match resultado {
+                Ok(Ok(sesion)) => {
+                    let mut e = cerrojo(&enlace);
+                    e.guardada.al_frente(direccion);
+                    e.sesion = Some(Arc::new(sesion));
+                    (e.estado, e.ultima) = (Estado::Conectado, Instant::now());
+                    plazo = PLAZO_DIRECCION;
+                    break;
+                }
+                // `conectar` exige la clave de la huella antes de saludar: quien
+                // rechaza es su PC. Otro equipo en esa dirección solo es un fallo.
+                Ok(Err(Error::Rechazado)) => {
+                    cerrojo(&enlace).estado = Estado::Olvidado;
+                    return;
+                }
+                _ => {
                     let mut e = cerrojo(&enlace);
                     if e.estado == Estado::Conectando && desde.elapsed() >= PACIENCIA {
                         e.estado = Estado::SinPc;
                     }
                 }
-                tokio::time::sleep(REINTENTO).await;
             }
         }
+        if cerrojo(&enlace).sesion.is_none() {
+            // Una red lenta no cabe en el plazo corto: cada vuelta en balde lo alarga.
+            plazo = plazo_siguiente(plazo);
+            tokio::time::sleep(REINTENTO).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn el_plazo_se_alarga_y_vuelve_a_ser_corto() {
+        let mut plazo = PLAZO_DIRECCION;
+        let vueltas = [(); 5].map(|()| {
+            let este = plazo.as_millis();
+            plazo = plazo_siguiente(plazo);
+            este
+        });
+        assert_eq!(vueltas, [1_500, 3_000, 6_000, 10_000, 1_500]);
     }
 }

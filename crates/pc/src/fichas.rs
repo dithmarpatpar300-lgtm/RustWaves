@@ -11,6 +11,8 @@ use enlace::identidad::Huella;
 use enlace::voz::Voz;
 
 const ARCHIVO: &str = "celulares.txt";
+/// Cómo se escribe el permiso; cualquier otra cosa es que no.
+const CONTROLA: &str = "controla";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ficha {
@@ -21,6 +23,8 @@ pub struct Ficha {
     pub emparejado: Option<Fecha>,
     pub visto: Option<Fecha>,
     pub voz: Voz,
+    /// «Puede controlar esta PC». Solo lo da y lo quita la persona en la PC.
+    pub controla: bool,
 }
 
 pub type Fichas = HashMap<Huella, Ficha>;
@@ -111,7 +115,9 @@ fn leer_linea(linea: &str) -> Option<(Huella, Ficha)> {
     let visto = Fecha::de_texto(campos.next()?);
     // Unos ajustes que no se entienden vuelven a los de fábrica.
     let voz = campos.next()?.parse().ok().and_then(Voz::desempacar).unwrap_or_default();
-    Some((huella, Ficha { nombre, apodo, emparejado, visto, voz }))
+    // Una línea de antes no lo trae: sin permiso.
+    let controla = campos.next() == Some(CONTROLA);
+    Some((huella, Ficha { nombre, apodo, emparejado, visto, voz, controla }))
 }
 
 /// Lo que no se entiende se ignora: a ese celular se le verá sin datos.
@@ -128,7 +134,8 @@ pub fn guardar(carpeta: &Path, fichas: &Fichas) -> std::io::Result<()> {
         .iter()
         .map(|(h, f)| {
             let (emparejado, visto) = (fecha(f.emparejado), fecha(f.visto));
-            format!("{h}\t{}\t{}\t{emparejado}\t{visto}\t{}\n", f.nombre, f.apodo, f.voz.empacar())
+            let controla = if f.controla { CONTROLA } else { "" };
+            format!("{h}\t{}\t{}\t{emparejado}\t{visto}\t{}\t{controla}\n", f.nombre, f.apodo, f.voz.empacar())
         })
         .collect();
     let (ruta, temporal) = (carpeta.join(ARCHIVO), carpeta.join("celulares.tmp"));
@@ -171,6 +178,7 @@ mod pruebas {
             emparejado: Some(fecha),
             visto: Some(fecha),
             voz: Voz { volumen: 80, ..Voz::default() },
+            controla: true,
         };
         let fichas = Fichas::from([(Huella([7; 32]), entera), (Huella([9; 32]), Ficha::default())]);
         guardar(&carpeta, &fichas).unwrap();
@@ -183,6 +191,19 @@ mod pruebas {
         std::fs::write(carpeta.join(ARCHIVO), "roto\nxx\tPixel\n").unwrap();
         assert!(cargar(&carpeta).is_empty());
         std::fs::remove_dir_all(&carpeta).unwrap();
+    }
+
+    #[test]
+    fn el_permiso_solo_vale_escrito_tal_cual() {
+        let h = Huella([7; 32]);
+        let linea = |resto: &str| leer_linea(&format!("{h}\tPixel\t\t\t\t0{resto}")).map(|(_, f)| f.controla);
+        // La de la 0.5.3 no lo trae.
+        assert_eq!(linea(""), Some(false));
+        assert_eq!(linea("\tcontrola"), Some(true));
+        for otro in ["\t", "\t1", "\ttrue", "\tControla", "\tcontrola ", "\t\tcontrola"] {
+            assert_eq!(linea(otro), Some(false), "{otro:?}");
+        }
+        assert!(!Ficha::default().controla);
     }
 
     #[test]

@@ -14,6 +14,13 @@ Gratis y de código abierto. Sin cuentas, sin anuncios y sin nube.</p>
   <img src="https://img.shields.io/badge/hecho_en-Rust-d94300" alt="Hecho en Rust">
 </p>
 
+<p align="center">
+  <a href="https://www.producthunt.com/products/rustwaves"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1382916&theme=dark">
+    <img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1382916&theme=light" width="250" height="54" alt="RustWaves en Product Hunt">
+  </picture></a>
+</p>
+
 <p align="center"><a href="README.md">English</a> · <b>Español</b></p>
 
 <p align="center">
@@ -21,6 +28,7 @@ Gratis y de código abierto. Sin cuentas, sin anuncios y sin nube.</p>
   <a href="#usar">Usar</a> ·
   <a href="#el-sonido-de-tu-pc-en-el-celular">Parlante</a> ·
   <a href="#el-sonido-de-tu-celular-en-la-pc">Enviar</a> ·
+  <a href="#controla-la-música-de-tu-pc">Controlar</a> ·
   <a href="#cómo-funciona">Cómo funciona</a> ·
   <a href="#seguridad-y-privacidad">Seguridad</a> ·
   <a href="#preguntas">Preguntas</a> ·
@@ -34,7 +42,7 @@ Gratis y de código abierto. Sin cuentas, sin anuncios y sin nube.</p>
   <a href="https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/rustwaves.apk"><img src="docs/imagenes/boton-android-es.svg" width="272" alt="Descargar para Android"></a>
 </p>
 
-Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC lo recibe como un micrófono más. También puedes escuchar en el celular lo que suena en tu PC, o en la PC lo que suena en tu celular.
+Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC lo recibe como un micrófono más. También puedes escuchar en el celular lo que suena en tu PC, o en la PC lo que suena en tu celular. Y desde el celular manejas la música de la PC: pausar, cambiar de canción, moverte por ella y subir o bajar el volumen.
 
 <p align="center">
   <img src="docs/imagenes/voz.png" width="72%" alt="Ventana de RustWaves con la voz llegando">
@@ -57,6 +65,16 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 > [!IMPORTANT]
 > Descarga RustWaves solo de [Releases](https://github.com/dithmarpatpar300-lgtm/RustWaves/releases). Los instaladores de Windows no están firmados: si aparece «Windows protegió su PC», compara la huella con `SHA256SUMS.txt` antes de continuar.
 
+### Celulares probados
+
+| Celular | Qué se probó | PC |
+| :--- | :--- | :--- |
+| Samsung Galaxy S26 Ultra | Todo: micrófono, parlante y enviar | Windows 11 LTSC |
+| Honor X6 | Funciona | Windows 11 Pro |
+| Samsung Galaxy S25 FE | Todo: micrófono, parlante y enviar | Windows 11 LTSC |
+
+¿Lo probaste en otro? [Cuéntalo aquí](https://github.com/dithmarpatpar300-lgtm/RustWaves/issues), funcione o no.
+
 ## Usar
 
 **Instalar (PC y celular) → Misma red Wi‑Fi → Escanear el QR → Hablar, escuchar o las dos**
@@ -66,9 +84,10 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 3. **Para hablar:** toca el micrófono y, en tu programa, elige **CABLE Output**.
 4. **Para escuchar la PC en el celular:** toca el parlante en el celular.
 5. **Para escuchar el celular en la PC:** en el celular, elige **Enviar** sobre ese mismo botón y tócalo.
+6. **Para manejar la música de la PC:** en la PC, enciende **Puede controlar esta PC** en la pestaña **Celulares**; en el celular, toca el disco junto a tu PC.
 
 > [!TIP]
-> Con los dos encendidos, usa audífonos en el celular para que no haya eco.
+> Con los dos encendidos, usa audífonos en el celular para que no haya eco. ¿Sin wifi? [Conéctalos por cable](#sin-wifi-por-cable-usb).
 
 <p align="center">
   <picture>
@@ -95,12 +114,40 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 - Es para música y pódcast: llega con algo de retraso, y en un video se nota. Algunas apps no dejan copiar su sonido.
 - No va a la vez que escuchar la PC en el celular. El micrófono sí puede seguir encendido.
 
+## Controla la música de tu PC
+
+<p align="center">
+  <img src="docs/imagenes/control.png" width="30%" alt="La app del celular con lo que suena en la PC: un disco con la carátula, junto al dibujo de la PC">
+</p>
+
+- **Un disco junto a tu PC** muestra lo que suena, y su borde sigue la música. Tócalo para abrir los controles; mantenlo apretado para pausar o seguir.
+- **Pausa, cambia de canción y muévete por ella** con el dedo. También cambias el volumen de toda la PC o el de un solo programa.
+- **La PC decide:** nadie controla nada hasta que enciendes **Puede controlar esta PC** en ese celular. Se quita cuando quieras.
+- **En la barra del sistema de Android,** si lo enciendes en los ajustes: ves y manejas la música sin abrir la app. Con el celular bloqueado se puede ver el título.
+- Solo en Windows, y solo con los programas que le cuentan a Windows qué suena. Algunos no dejan moverse por la canción o no dicen cuánto dura.
+
+## Sin wifi: por cable USB
+
+<p align="center"><img src="docs/imagenes/cable.png" width="72%" alt="Ventana de RustWaves con el celular conectado por cable"></p>
+
+- En la PC, abre **?** → **¿Por qué no conecta?** → **Conectar por cable**. La página te lleva paso a paso y muestra qué falta.
+- La primera vez se lee un código QR. Al volver al wifi, el celular se conecta solo.
+
+> [!WARNING]
+> Mientras el celular comparte internet por USB, la PC usa ese internet aunque tenga el suyo, y puede gastar tus datos móviles.
+
+## Con Radixdot, la isla para Windows
+
+Radixdot es una isla dinámica para Windows 11, del mismo autor. Todavía no está publicada; RustWaves ya viene listo para ella. Con los dos programas abiertos, la isla muestra cuándo te oyen y sus ondas siguen tu voz. Desde ahí puedes silenciarte y volver a hablar, pasar el sonido de la PC al celular, parar la música del celular y abrir RustWaves.
+
+La isla nunca puede encender el micrófono. Los dos programas se hablan dentro de tu PC, sin usar la red y sin pasarse sonido. Es opcional: cada uno funciona sin el otro.
+
 ## Linux (experimental)
 
 > [!WARNING]
 > Probado solo dentro de Windows (WSL, Ubuntu 22.04), donde un celular real se emparejó y su voz llegó al micrófono. Nadie lo ha probado todavía en una PC con Linux de verdad.
 
-- **Solo el micrófono:** la voz del celular llega a tus apps. El parlante, por ahora, es solo de Windows, y el sonido del celular en la PC no se ha probado en Linux.
+- **Solo el micrófono:** la voz del celular llega a tus apps. El parlante y el control de la música, por ahora, son solo de Windows, y el sonido del celular en la PC no se ha probado en Linux.
 - Sin VB-CABLE: RustWaves crea un micrófono llamado **RustWaves** mientras está abierto. Pide PipeWire o PulseAudio.
 - Instala el `.deb` con `sudo apt install ./RustWaves-linux-x64.deb`, o extrae el `.tar.gz` y sigue su `LEEME.txt`.
 - Si tienes cortafuegos, abre el puerto UDP 47800 solo a tu red local.
@@ -113,11 +160,17 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 | 🎙️ **Micrófono en Windows** | En tus programas eliges **CABLE Output** |
 | 🔊 **Parlante** | El sonido de la PC en el celular, todo o app por app |
 | 📲 **Enviar** | El sonido del celular en la PC, todo o solo las apps que elijas |
+| 🎵 **Controlar la PC** | Pausa, canción, posición y volumen de la música de la PC, desde el celular (Windows) |
+| 🔌 **Por cable** | Sin wifi, por USB, con una página que te guía |
 | 〰️ **Ondas en vivo** | Graves, medios y agudos dibujados con lo que de verdad suena, en las dos pantallas |
 | 🎧 **Elegir micrófono** | El del celular, uno con cable o, desde Android 12, el de tus audífonos Bluetooth |
 | 📷 **Emparejar** | Un código QR, una sola vez |
 | 🔁 **Reconexión** | La conexión vuelve sola; tras un corte de más de 30 s, toca otra vez el micrófono |
 | 🌙 **Pantalla apagada** | Sigue enviando, con un aviso fijo para silenciar |
+| 🕒 **Junto al reloj** | En Windows, la X lo esconde y el sonido sigue; su icono tiene un menú |
+| ⌨️ **Atajo** | Ctrl + Alt + M te silencia desde cualquier programa de Windows; se cambia o se apaga |
+| ⚡ **Botón rápido** | Enciende el micrófono desde la barra de Android, sin buscar la app |
+| 🩺 **¿Por qué no conecta?** | Revisa la red, el firewall y el cable virtual, y arregla lo que puede |
 | 📞 **Llamadas** | Mientras dura una llamada, queda silenciado y bloqueado |
 | 🎛️ **Sonido** | Volumen, captura, nivelar la voz y tres perfiles |
 | 🧹 **Filtros y efectos** | Corte de graves y agudos, ruido; anti-pitido en captura natural o sin tratar; radio, voz grave, voz aguda y eco |
@@ -126,7 +179,7 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 
 ## Cómo funciona
 
-La voz, el sonido de la PC y el del celular viajan por la misma conexión cifrada.
+La voz, el sonido de la PC, el del celular y el control de la música viajan por la misma conexión cifrada.
 
 **Tu voz, del celular a la PC**
 
@@ -155,6 +208,15 @@ La voz, el sonido de la PC y el del celular viajan por la misma conexión cifrad
   </picture>
 </p>
 
+**El control de la música**
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/imagenes/mando-es-movil.svg">
+    <img src="docs/imagenes/mando-es.svg" width="720" alt="El camino de una orden: el celular la manda cifrada; la PC con Windows comprueba que es el celular emparejado y que tiene permiso, y se la pasa al programa que suena">
+  </picture>
+</p>
+
 **El emparejamiento**
 
 <p align="center">
@@ -170,6 +232,7 @@ La voz, el sonido de la PC y el del celular viajan por la misma conexión cifrad
 - **El micrófono solo se enciende con un toque en el celular.** La PC no puede encenderlo.
 - **El sonido de la PC solo va a tu celular emparejado** y empieza apagado en cada conexión.
 - **El sonido del celular solo se envía cuando tocas Enviar,** y solo a tu PC emparejada. La PC no puede encenderlo ni elegir qué se manda; solo pararlo.
+- **El celular solo controla la música de la PC si tú lo permites en la PC.** El permiso vale para música y volumen, nada más. Sin permiso, la PC no manda ni los títulos.
 - **No se graba audio** y la PC no escucha fuera de la red local.
 - **Por su cuenta, RustWaves solo usa internet para buscar versiones nuevas:** una vez al día lee un archivo pequeño de GitHub. GitHub ve tu dirección IP, como cuando abres esta página; no se manda nada tuyo. Se apaga en **Ajustes → Aspecto → Actualizaciones**.
 - Las claves se guardan cifradas: por Windows en la PC y con el almacén de claves de Android en el celular. En Linux la clave solo la protege el permiso del archivo.
@@ -191,7 +254,7 @@ Deja RustWaves abierto en el celular y toca el parlante. Si la PC suena por **CA
 
 <details><summary><b>¿Funciona por internet?</b></summary>
 
-No. El celular y la PC deben estar en el mismo router, y ningún sonido sale de tu red.
+No. El celular y la PC deben estar en el mismo router o unidos por cable USB, y ningún sonido sale de tu red.
 
 </details>
 
@@ -207,19 +270,33 @@ Sí: toca la pastilla que está sobre el micrófono. Por Bluetooth la voz tiene 
 
 </details>
 
+<details><summary><b>No puedo controlar la música de la PC</b></summary>
+
+En la PC, abre **Celulares** y enciende **Puede controlar esta PC** en tu celular. Los dos deben tener la 0.6.0. Si un programa no aparece, es que no le cuenta a Windows qué está sonando.
+
+</details>
+
 <details><summary><b>¿Qué necesito?</b></summary>
 
 - PC con Windows 11 (Linux x64 es experimental).
 - Celular con Android 10 o superior, de 64 bits (Android 12 para audífonos Bluetooth).
 - Servicios de Google Play, para leer el código QR.
-- Los dos en el mismo router, con el puerto UDP 47800.
+- Los dos en el mismo router o unidos por cable USB, con el puerto UDP 47800.
 - [VB-CABLE](https://vb-audio.com/Cable/), en Windows.
 
 </details>
 
 <details><summary><b>¿Cuánto pesa y cuánto consume?</b></summary>
 
-La ventana pesa unos 8 MB, usa unos 80 MB de memoria, entre 11 y 13 % de un núcleo mientras dibuja la voz y cerca de 1 % en reposo (medido el 2026-12-23, versión 0.1.0, solo el micrófono).
+El programa de Windows pesa unos 11 MB. Lecturas sueltas en una sola PC:
+
+| Situación en la PC | Memoria | Procesador |
+| :--- | :--- | :--- |
+| Ventana abierta, con el celular emparejado (0.6.0) | unos 100 MB | cerca de 3,5 % de un núcleo |
+| Escondido junto al reloj, sin celular (0.5.1) | unos 83 MB | casi nada: 16 ms en 10 s |
+| Dibujando la voz (0.1.0) | unos 80 MB | de 11 a 13 % de un núcleo |
+
+La conexión, medida con la 0.1.0 y solo el micrófono:
 
 | Situación | Resultado |
 | :--- | :--- |
@@ -227,7 +304,7 @@ La ventana pesa unos 8 MB, usa unos 80 MB de memoria, entre 11 y 13 % de un núc
 | Pantalla apagada 2 min | Cerca de 0,6 % de cortes; el retraso sube unos 20 a 30 ms |
 | Wi-Fi fuera 10 s | Vuelve solo; unos 12 s de silencio |
 
-Sin medir: el retraso total de la voz y el aguante de una hora.
+Sin medir: el retraso total de la voz, el aguante de una hora y cuánta batería gasta.
 
 </details>
 
@@ -260,10 +337,11 @@ cargo build --release --locked -p pc
 <details><summary><b>¿Qué no hace?</b></summary>
 
 - No envía a la PC las llamadas, los avisos ni las alarmas del celular.
-- La ventana no se queda junto al reloj: al cerrarla, el micrófono y el parlante dejan de funcionar.
-- Si cambia la dirección de la PC en la red, hay que emparejar de nuevo.
+- En Linux no se queda junto al reloj: al cerrar la ventana, el micrófono deja de funcionar. En Windows, la X la esconde y se cierra con clic derecho en su icono.
+- Si la PC recibe una dirección que el celular no conoce, hay que leer el código otra vez. El celular recuerda las cuatro últimas.
+- No controla la música de una PC con Linux.
 - En Linux no hay parlante, y no está probado en una PC real.
-- Probado solo en Windows 11 y en un modelo de celular.
+- Probado solo en Windows 11 y en [estos celulares](#celulares-probados).
 
 </details>
 

@@ -1,6 +1,7 @@
 package pe.rustwaves
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -12,19 +13,32 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** La identidad de este celular, cifrada con una clave que no sale de Android. */
 class Boveda(context: Context) {
-    class Guardado(val identidad: ByteArray, val pc: String)
+    /** `pc`, «huella dirección»; `direcciones`, eso y las demás, como las entiende Rust. */
+    class Guardado(val identidad: ByteArray, val pc: String, val direcciones: String)
 
     private val datos = context.getSharedPreferences("pc", Context.MODE_PRIVATE)
 
-    fun guardar(identidad: ByteArray, pc: String) {
+    fun guardar(identidad: ByteArray, direcciones: String) {
         val cifra = Cipher.getInstance(FORMA)
         cifra.init(Cipher.ENCRYPT_MODE, clave())
         val todo = cifra.iv + cifra.doFinal(identidad)
         datos.edit()
             .putString("identidad", Base64.encodeToString(todo, Base64.NO_WRAP))
-            .putString("pc", pc)
+            .poner(direcciones)
             .apply()
     }
+
+    fun recordar(direcciones: String) {
+        datos.edit().poner(direcciones).apply()
+    }
+
+    /**
+     * La primera línea va en «pc», como la guardaba una versión anterior, que
+     * así la sigue leyendo; las demás, aparte.
+     */
+    private fun SharedPreferences.Editor.poner(direcciones: String) =
+        putString("pc", direcciones.substringBefore('\n'))
+            .putString("otras", direcciones.substringAfter('\n', ""))
 
     /** Olvida la PC y la identidad: la próxima vez hay que leer el código. */
     fun borrar() {
@@ -39,7 +53,8 @@ class Boveda(context: Context) {
             val todo = Base64.decode(texto, Base64.NO_WRAP)
             val cifra = Cipher.getInstance(FORMA)
             cifra.init(Cipher.DECRYPT_MODE, clave(), GCMParameterSpec(128, todo, 0, IV))
-            Guardado(cifra.doFinal(todo, IV, todo.size - IV), pc)
+            val otras = datos.getString("otras", "").orEmpty()
+            Guardado(cifra.doFinal(todo, IV, todo.size - IV), pc, if (otras.isEmpty()) pc else "$pc\n$otras")
         }.getOrNull()
     }
 

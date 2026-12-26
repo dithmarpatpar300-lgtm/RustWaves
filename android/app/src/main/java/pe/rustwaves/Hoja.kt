@@ -3,6 +3,7 @@ package pe.rustwaves
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioManager
+import android.os.Build
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
@@ -52,8 +53,14 @@ class Hoja(context: Context, private val acciones: Acciones) :
     } else {
         listOf(
             Ajustes.voz, conectado(), Enlace.pc, Ajustes.ingles, Ajustes.luz, pregunta != 0L, fino, porBluetooth(),
-            deshacer.hay, Actualizar.nueva,
+            deshacer.hay, Actualizar.nueva, Ajustes.botonPuesto, conTarjeta(),
         )
+    }
+
+    /** Solo con el permiso de la PC. Encendida y sin señal se sigue viendo, para poder apagarla. */
+    private fun conTarjeta(): Boolean {
+        val permiso = Enlace.control?.permiso ?: -1
+        return permiso == 1 || permiso < 0 && Ajustes.tarjeta
     }
 
     /** Si la voz entra, o entrará, por un Bluetooth. */
@@ -130,7 +137,7 @@ class Hoja(context: Context, private val acciones: Acciones) :
         val alcance = if (conectado()) Alcance.COMPARTIDO.dicho() else tx("Conéctate para cambiarlos", "Connect to change them")
         return Contenido(
             tx("Ajustes", "Settings"),
-            listOf(
+            listOfNotNull(
                 rotulo(tx("Tu voz", "Your voice"), Alcance.COMPARTIDO.icono, alcance, 0),
                 rejilla,
                 rotulo("RustWaves", Alcance.PROPIO.icono, Alcance.PROPIO.dicho(), 12),
@@ -140,6 +147,8 @@ class Hoja(context: Context, private val acciones: Acciones) :
                         if (Ajustes.luz) tx("con luz al hablar", "glow while talking") else tx("sin luz al hablar", "no glow"),
                     ancha = true,
                 ),
+                botonRapido(),
+                if (conTarjeta()) tarjeta() else null,
                 ficha(
                     Pagina.ACERCA, R.drawable.ic_info, Acerca.titulo(),
                     if (nueva.isEmpty()) {
@@ -230,6 +239,47 @@ class Hoja(context: Context, private val acciones: Acciones) :
                 ir(a)
             }
         }
+    }
+
+    /** No lleva a otra página: dice si el botón rápido está puesto y, si Android deja, lo ofrece. */
+    private fun botonRapido() = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = context.dp(72)
+        background = context.fondo(0xFF000000.toInt(), 20f, RAYA)
+        setPadding(context.dp(16), context.dp(12), context.dp(16), context.dp(12))
+        addView(context.icono(R.drawable.ic_mic, 24, 0xFFCFCFCF.toInt()))
+        val puesto = Ajustes.botonPuesto
+        val como = when {
+            puesto -> tx("Puesto en la barra del celular", "Added to quick settings")
+            Build.VERSION.SDK_INT >= 33 -> tx("En la barra del celular", "In quick settings")
+            else -> tx("Edita la barra del celular y arrastra RustWaves", "Edit quick settings and drag RustWaves in")
+        }
+        val textos = context.columna().apply {
+            addView(context.texto(15f, grueso = true).apply { text = tx("Botón rápido", "Quick button") }, MATCH_PARENT, WRAP_CONTENT)
+            addView(context.nota(como), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(4) })
+        }
+        addView(textos, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = context.dp(16) })
+        if (puesto) {
+            addView(context.icono(R.drawable.ic_bien, 20, 0xFF3DDC84.toInt()))
+        } else if (Build.VERSION.SDK_INT >= 33) {
+            val anadir = context.botonCorto(tx("Añadir", "Add")) { BotonRapido.anadir(context) }
+            (anadir.layoutParams as LinearLayout.LayoutParams).marginStart = context.dp(10)
+            addView(anadir)
+        }
+    }
+
+    /** La música de la PC en la barra del sistema. La pone la pantalla cuando algo suena. */
+    private fun tarjeta(): View {
+        val como = if (Mando.seVe(context)) {
+            tx("Sigue conectado aunque salgas de la app. Gasta algo de batería.", "Stays connected when you leave the app. Uses some battery.")
+        } else {
+            tx("Apagaste sus avisos en Android: así no se ve.", "You turned off its notifications in Android, so it won't show.")
+        }
+        val llave = context.filaLlave(tx("Música de la PC en la barra del sistema", "PC music in the system bar"), como, Ajustes.tarjeta) {
+            Ajustes.tarjeta = it
+            if (it) Mando.abierta() else Mando.apagar(context)
+        }
+        return context.bloque(listOf(llave))
     }
 
     // --- Lo de la voz. ---

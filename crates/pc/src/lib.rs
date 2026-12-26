@@ -2,13 +2,18 @@
 
 pub mod acople;
 pub mod actualizar;
+pub mod atajo;
+#[cfg(windows)]
+pub mod bandeja;
 pub mod captura;
 pub mod clave;
+pub mod conecta;
 pub mod consola;
 pub mod fichas;
 pub mod filtros;
 #[cfg(windows)]
 pub mod instalar;
+mod mando;
 pub mod motor;
 mod musica;
 mod plataforma;
@@ -23,12 +28,13 @@ pub mod ventana;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use audio::colchon::Colchon;
 use enlace::estado::{App, Escucha, Modo};
+use enlace::identidad::Huella;
 use enlace::voz::{Campos, Voz};
 use tokio::sync::Notify;
 
@@ -110,6 +116,18 @@ pub struct Mezcla {
     pub envio: Notify,
     /// Mientras el celular la oiga, la PC se queda en silencio.
     solo_celular: AtomicBool,
+    /// El celular conectado que puede controlar esta PC. Va con su huella: el
+    /// que llega después nunca hereda el permiso del anterior.
+    permitido: Mutex<Option<Huella>>,
+    /// Se dio o se quitó: la sesión se entera en el momento.
+    pub permiso: Notify,
+    /// RustWaves tiene callada la salida de la PC por «Solo el celular».
+    callada: AtomicBool,
+    /// Lo toma quien vaya a mover volúmenes de Windows: que el celular no mueva
+    /// uno mientras «Por app» o «Solo el celular» lo están bajando.
+    pub volumenes: Mutex<()>,
+    /// Los hilos y las capturas del mando que aún no acaban.
+    vivos: mando::Vivos,
     /// Lo de «Por app».
     apps: Mutex<Apps>,
     /// Lo último que sonó, para dibujarlo.
@@ -187,6 +205,15 @@ impl Muestras {
         destino[..viejas.len()].copy_from_slice(viejas);
         destino[viejas.len()..].copy_from_slice(nuevas);
     }
+
+    /// Lo fuerte que sonó la última décima de segundo, con la escala de las
+    /// ondas: 0 con −48 dB o menos y 100 con −8 dB o más.
+    fn nivel(&self) -> u8 {
+        let tramo = (self.frecuencia as usize / 10).clamp(1, EN_PANTALLA);
+        let suma: f32 = (1..=tramo).map(|k| self.anillo[(self.proximo + EN_PANTALLA - k) % EN_PANTALLA].powi(2)).sum();
+        let db = 10.0 * (suma / tramo as f32).max(1e-10).log10();
+        (((db + 48.0) / 40.0).clamp(0.0, 1.0) * 100.0).round() as u8
+    }
 }
 
 impl Mezcla {
@@ -214,10 +241,26 @@ impl Mezcla {
             parar_musica: AtomicU16::new(0),
             envio: Notify::new(),
             solo_celular: AtomicBool::new(false),
+            permitido: Mutex::default(),
+            permiso: Notify::new(),
+            callada: AtomicBool::new(false),
+            volumenes: Mutex::default(),
+            vivos: mando::Vivos::default(),
             apps: Mutex::default(),
             muestras: Mutex::default(),
             calentamiento,
             cifras: Cifras::default(),
+        }
+    }
+
+    /// Quien pregunte lo fuerte que suena la voz, de 0 a 100: 0 en silencio o si
+    /// no sonó nada desde la pregunta anterior. El hilo del sonido no lo espera.
+    pub fn medidor(self: &Arc<Mezcla>) -> impl Fn() -> u8 + Send + Sync + 'static {
+        let (mezcla, oidas) = (self.clone(), AtomicU64::new(0));
+        move || {
+            let muestras = cerrojo(&mezcla.muestras);
+            let nuevas = oidas.swap(muestras.total, Ordering::Relaxed) != muestras.total;
+            if nuevas && mezcla.modo() != Modo::Silenciado { muestras.nivel() } else { 0 }
         }
     }
 
@@ -321,6 +364,35 @@ impl Mezcla {
 
     pub fn fijar_solo_celular(&self, solo: bool) {
         self.solo_celular.store(solo, Ordering::Relaxed);
+    }
+
+    /// Qué celular puede controlar esta PC; `None`, ninguno.
+    pub fn permitir(&self, cual: Option<Huella>) {
+        let antes = std::mem::replace(&mut *cerrojo(&self.permitido), cual);
+        if antes != cual {
+            self.permiso.notify_one();
+        }
+    }
+
+    pub fn puede(&self, celular: &Huella) -> bool {
+        cerrojo(&self.permitido).as_ref() == Some(celular)
+    }
+
+    /// Hace algo solo si ese celular puede. Mientras dura no se le puede quitar
+    /// el permiso: al volver de [`Mezcla::permitir`] ya no sale nada más.
+    pub fn si_puede(&self, celular: &Huella, hacer: impl FnOnce()) {
+        let permitido = cerrojo(&self.permitido);
+        if permitido.as_ref() == Some(celular) {
+            hacer();
+        }
+    }
+
+    pub fn callada(&self) -> bool {
+        self.callada.load(Ordering::Relaxed)
+    }
+
+    pub fn fijar_callada(&self, callada: bool) {
+        self.callada.store(callada, Ordering::Relaxed);
     }
 
     /// Si se manda «Por app» en lugar de todo.
@@ -460,6 +532,15 @@ pub fn cerrojo<T>(dato: &Mutex<T>) -> MutexGuard<'_, T> {
     dato.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Como [`cerrojo`], sin esperar: `None` si lo tiene otro.
+fn si_libre<T>(dato: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    match dato.try_lock() {
+        Ok(libre) => Some(libre),
+        Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
 /// Llama a `paso` cada `periodo` hasta que se pida el fin. Si el hilo se
 /// atrasa, los pasos pendientes salen seguidos.
 pub fn a_compas(mezcla: &Mezcla, periodo: Duration, mut paso: impl FnMut()) {
@@ -468,5 +549,30 @@ pub fn a_compas(mezcla: &Mezcla, periodo: Duration, mut paso: impl FnMut()) {
         paso();
         proximo += periodo;
         thread::sleep(proximo.saturating_duration_since(Instant::now()));
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn el_medidor_sigue_a_la_voz_y_calla_en_silencio_o_sin_nada_nuevo() {
+        let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));
+        let medir = mezcla.medidor();
+        let sonar = |fuerte: f32| cerrojo(&mezcla.muestras).anotar(&vec![fuerte; 4800], 48_000);
+        assert_eq!(medir(), 0);
+        sonar(1.0);
+        assert_eq!(medir(), 100);
+        assert_eq!(medir(), 0, "lo viejo no cuenta");
+        // −28 dB: la mitad de la escala.
+        sonar(0.0398);
+        assert_eq!(medir(), 50);
+        sonar(0.001);
+        assert_eq!(medir(), 0);
+        // En silencio la voz se sigue anotando para la ventana.
+        mezcla.fijar_modo(Modo::Silenciado);
+        sonar(1.0);
+        assert_eq!(medir(), 0);
     }
 }

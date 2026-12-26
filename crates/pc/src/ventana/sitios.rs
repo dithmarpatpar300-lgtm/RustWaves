@@ -19,6 +19,8 @@ pub enum Hoja {
     Efectos,
     Conexion,
     Ventana,
+    /// Solo en Windows.
+    Atajo,
 }
 
 /// Lo que se abre encima de la ventana de siempre.
@@ -28,6 +30,8 @@ pub(super) enum Pagina {
     Guia,
     /// «Si no conecta».
     Conecta,
+    /// «Conectar por cable».
+    Cable,
     Acerca,
     Ajustes(Hoja),
 }
@@ -139,7 +143,8 @@ impl Ventana {
 
     /// Recién emparejado se empieza por la ayuda.
     pub(super) fn estrenar(&mut self, recien: bool) {
-        if recien && !self.estrenando {
+        // Emparejado desde «Conectar por cable», ahí mismo se ve conectado.
+        if recien && !self.estrenando && self.pila.arriba() != Some(Pagina::Cable) {
             (self.pila, self.guia) = (Pila::con(&[Pagina::Guia]), Default::default());
         }
         self.estrenando = recien;
@@ -151,6 +156,7 @@ impl Ventana {
         match pagina {
             Pagina::Guia => t.guia.titulo.into(),
             Pagina::Conecta => h.si_no_conecta.into(),
+            Pagina::Cable => t.cable.arriba.into(),
             Pagina::Acerca => t.guia.acerca.into(),
             Pagina::Ajustes(Hoja::Portada) => h.ajustes.into(),
             Pagina::Ajustes(hoja) => format!("{} › {}", h.ajustes, h.nombre(hoja)),

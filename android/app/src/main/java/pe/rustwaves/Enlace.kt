@@ -45,6 +45,9 @@ object Enlace {
     /** La PC emparejada («huella dirección»), para mostrarla. */
     @Volatile var pc: String? = null
 
+    /** Donde se guarda la dirección que sirve; se pone al abrir. */
+    private var boveda: Boveda? = null
+
     /** Se acaba de emparejar. */
     @Volatile var recien = false
 
@@ -113,6 +116,16 @@ object Enlace {
     val enMarcha: Boolean
         get() = hablando || oyendo || enviando
 
+    /** [Toque] la sostiene mientras conecta y enciende el micrófono desde el botón rápido. */
+    @Volatile var sostenida = false
+
+    /** La música de la PC está en la barra del sistema ([Mando]). Mantiene la conexión, no la abre. */
+    @Volatile var controlando = false
+
+    /** Alguien la usa: sin esto no se abre ni se mantiene. */
+    private val usada: Boolean
+        get() = visible || enMarcha || sostenida || controlando
+
     /** -1 la PC no ha dicho qué es, 0 dice que no tiene parlante, 1 que sí. */
     val sabeParlante: Int
         get() = if (id == 0L) -1 else Nativo.sabeParlante(id)
@@ -147,8 +160,55 @@ object Enlace {
         if (id != 0L) Nativo.elegir(id, porApp, ids.joinToString(","))
     }
 
+    // --- Controlar la PC. Se mira desde el hilo de la pantalla. ---
+
+    /** Lo último que contó la PC de lo que se controla; `null` sin conexión o sin mirarlo. */
+    var control: EnControl? = null
+        private set
+
+    /**
+     * Le dice a la PC qué se está mirando, y si hace falta el baile de lo que
+     * suena, y deja en [control] lo que ella contó. El programa elegido lo
+     * recuerda Rust: -1 deja el que hay.
+     */
+    fun mirarControl(que: Mira, baile: Boolean = false) {
+        val suyo = id
+        if (suyo != 0L) Nativo.controlMirar(suyo, que.ordinal, baile, -1)
+        control = if (suyo == 0L || que == Mira.NADA) null else EnControl.de(Nativo.control(suyo))
+    }
+
+    /** Qué programa se controla desde ahora. No pausa a los demás. */
+    fun elegirPrograma(cual: Int) {
+        if (id != 0L) Nativo.controlMirar(id, Mira.HOJA.ordinal, false, cual)
+    }
+
+    /** Las seis bandas de lo que suena en la PC, empaquetadas como [ondaPc]; 0 si no llegan. */
+    fun baile() = if (id == 0L) 0L else Nativo.controlBaile(id)
+
+    /** Una orden a la música de ese programa. */
+    fun mandarPc(cual: Int, orden: OrdenPc) {
+        if (id != 0L) Nativo.controlMandar(id, cual, orden.ordinal)
+    }
+
+    /** Lleva la canción de ese programa a `ms`. */
+    fun saltarPc(cual: Int, ms: Long) {
+        if (id != 0L) Nativo.controlSaltar(id, cual, ms)
+    }
+
+    /** Mueve el volumen de ese programa; 0, el de toda la PC. */
+    fun moverPc(cual: Int, valor: Int) {
+        if (id != 0L) Nativo.controlMover(id, cual, valor)
+    }
+
+    /** La carátula de ese número (JPEG), si ya llegó. */
+    fun caratula(numero: Int): ByteArray? = if (id == 0L) null else Nativo.controlCaratula(id, numero)
+
     /** Android le dio el micrófono a otro. */
     @Volatile var silenciado = false
+
+    /** La PC silencia la voz, según lo último que dijo. */
+    @Volatile var mudo = false
+        private set
 
     /** Por cuánto se multiplica la voz antes de enviarla. */
     @Volatile var ganancia = 1f
@@ -260,7 +320,13 @@ object Enlace {
      */
     @Synchronized
     fun mirarPc(): Long {
+        recordar()
         val dicho = if (estado == Nativo.CONECTADO) Nativo.pc(id) else 0L
+        val calla = (dicho and 15).toInt() == Nativo.PC_SILENCIA
+        if (calla != mudo) {
+            mudo = calla
+            BotonRapido.reflejar()
+        }
         if (dicho and Nativo.PC_DICHO != 0L) {
             apps = dicho and Nativo.PC_APPS != 0L
             val voz = Voz.desempacar((dicho shr 16).toInt())
@@ -284,11 +350,14 @@ object Enlace {
         val app = context.applicationContext
         turno.execute {
             // Sin pantalla y sin nada en marcha no se abre nada.
-            if (!visible && !enMarcha) return@execute
+            if (!usada) return@execute
             if (id != 0L && !denuevo) return@execute
-            val guardado = Boveda(app).leer() ?: return@execute
             soltar()
-            runCatching { abrir(Nativo.reconectar(guardado.identidad, guardado.pc)) }
+            val guardada = Boveda(app).also { boveda = it }
+            val guardado = guardada.leer() ?: return@execute
+            // Sin pantalla (el botón rápido) también hay que saber cuál era.
+            pc = guardado.pc
+            runCatching { abrir(Nativo.reconectar(guardado.identidad, guardado.direcciones)) }
                 .onFailure { fallo(Aviso.EMPAREJAR, it) }
         }
     }
@@ -298,15 +367,16 @@ object Enlace {
         ocupado = true
         aviso = null
         turno.execute {
-            val boveda = Boveda(app)
+            val guardada = Boveda(app).also { boveda = it }
             runCatching {
-                val identidad = boveda.leer()?.identidad ?: Nativo.identidadNueva()
                 // Antes se suelta la anterior, para no reemplazarse a sí mismo.
                 soltar()
-                val partes = Nativo.emparejar(identidad, qr).split(" ", limit = 2)
+                val antes = guardada.leer()
+                val identidad = antes?.identidad ?: Nativo.identidadNueva()
+                val partes = Nativo.emparejar(identidad, qr, antes?.direcciones.orEmpty()).split(" ", limit = 2)
                 abrir(partes[0].toLong())
-                boveda.guardar(identidad, partes[1])
-                pc = partes[1]
+                guardada.guardar(identidad, partes[1])
+                pc = partes[1].substringBefore('\n')
                 guiaPuesta = false
                 recien = true
             }.onFailure { fallo(Aviso.EMPAREJAR, it) }
@@ -329,7 +399,7 @@ object Enlace {
 
     /** Suelta la conexión si, al llegar su turno, nadie la usa. */
     fun cerrar() {
-        turno.execute { if (!visible && !enMarcha) soltar() }
+        turno.execute { if (!usada) soltar() }
     }
 
     /**
@@ -358,8 +428,24 @@ object Enlace {
     }
 
     private fun soltar() {
-        val viejo = id
-        id = 0L
+        // Junto, para que [recordar] no anote una PC que ya se está dejando.
+        val viejo = synchronized(this) {
+            recordar()
+            id.also { id = 0L }
+        }
         if (viejo != 0L) Nativo.cerrar(viejo)
+    }
+
+    /**
+     * Guarda la dirección que sirve si cambió, para empezar por ella la próxima
+     * vez. Olvidando la PC no se anota nada. Solo con el cerrojo de [Enlace].
+     */
+    private fun recordar() {
+        if (id == 0L || pc == null) return
+        val direcciones = Nativo.pcGuardada(id)
+        val primera = direcciones.substringBefore('\n')
+        if (primera == pc) return
+        boveda?.recordar(direcciones)
+        pc = primera
     }
 }

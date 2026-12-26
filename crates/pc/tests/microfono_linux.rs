@@ -43,7 +43,8 @@ fn carpeta(nombre: &str) -> std::path::PathBuf {
 }
 
 fn arrancar(nombre: &str) -> Motor {
-    let opciones = Opciones { salida: None, ip: Some("127.0.0.1".parse().unwrap()), carpeta: carpeta(nombre) };
+    let ip = Some("127.0.0.1".parse().unwrap());
+    let opciones = Opciones { salida: None, ip, carpeta: carpeta(nombre), escondida: false };
     let oyente = Oyente { cambio: Box::new(|| {}), decir: Box::new(|l| println!("  motor: {l}")) };
     Motor::arrancar(opciones, oyente).expect("el motor no arrancó")
 }

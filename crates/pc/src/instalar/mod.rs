@@ -102,6 +102,17 @@ pub(crate) fn pedir_actualizacion() -> Result<(), String> {
     real::pedir_permiso("--actualizar")
 }
 
+/// Abre este programa pidiendo permiso para poner la regla del cortafuegos.
+/// `false` si no se concedió.
+pub(crate) fn pedir_cortafuegos() -> bool {
+    real::pedir_permiso("--permitir").is_ok()
+}
+
+/// `--permitir`: ya con permiso, pone la regla. No abre nada más.
+pub fn permitir() -> Result<(), String> {
+    real::permitir()
+}
+
 /// La portable deja al lado el programa nuevo que trae `zip` y lo abre para
 /// que releve a este.
 pub(crate) fn lanzar_relevo(zip: &std::path::Path) -> std::io::Result<()> {

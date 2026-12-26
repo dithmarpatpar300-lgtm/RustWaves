@@ -12,8 +12,8 @@ use audio::colchon::Colchon;
 use audio::trama::Trama;
 use enlace::Error;
 use enlace::estado::{
-    App, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo, Mensaje, Mic, SILENCIO,
-    es_posterior,
+    App, CAP_CONTROL, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo, Mensaje, Mic,
+    SILENCIO, es_posterior,
 };
 use enlace::identidad::Huella;
 use enlace::sesion::{Corte, Servidor, Sesion};
@@ -22,6 +22,7 @@ use novedad::Version;
 use tokio::task::JoinHandle;
 
 use crate::captura::{Capturar, Entrega, Fuente, Guardia};
+use crate::mando::{Mando, Salida};
 use crate::{Mezcla, cerrojo};
 
 const ENTRE_SESIONES: Duration = Duration::from_millis(500);
@@ -275,14 +276,21 @@ async fn conversar(
     };
     let par = sesion.par();
     avisar(Aviso::Conectado(par, sesion.por_codigo()));
+    // Al soltarse, también si esta tarea se corta, no queda nada abierto.
+    let mut mando = Mando::nuevo(Salida::nueva(sesion.clone(), mezcla.clone(), capturar), mezcla.clone(), par);
+    let novedades = mando.aviso.clone();
     // Lo que, si cambia, se cuenta sin esperar al latido.
     let ahora = || (mezcla.modo(), mezcla.escucha(), mezcla.voz(), mezcla.recibe(), mezcla.volumen_musica());
     // El último pedido de ajustes y el último de volumen aplicados en esta
     // sesión: la siguiente empieza de cero.
     let (mut visto, mut volumen_visto) = (0, 0);
     // Qué es este programa: el parlante solo si sabe capturar. Recibir la
-    // música del celular y que él mueva su volumen lo sabe siempre.
-    let capacidades = CAP_MUSICA_A_PC | CAP_VOLUMEN | if capturar.is_some() { CAP_PARLANTE | CAP_POR_APP } else { 0 };
+    // música del celular y que él mueva su volumen lo sabe siempre. Que la
+    // controlen, solo en Windows.
+    let capacidades = CAP_MUSICA_A_PC
+        | CAP_VOLUMEN
+        | if capturar.is_some() { CAP_PARLANTE | CAP_POR_APP } else { 0 }
+        | if cfg!(windows) { CAP_CONTROL } else { 0 };
     let soy = Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades }).codificar();
     // Lo que se avisó del celular. Si al rato de conectar no dijo nada de sí,
     // es de antes; un aviso suyo que se pierda no lo parece.
@@ -371,8 +379,13 @@ async fn conversar(
                 } else if let Some(Mensaje::Microfono { clase, respaldo, nombre }) = Mensaje::leer(&datos) {
                     // Acompaña al latido: no se contesta.
                     avisar(Aviso::Microfono(clase, respaldo, nombre));
+                } else if let Some(Mensaje::Control(control)) = Mensaje::leer(&datos) {
+                    mando.recibir(control, Instant::now());
                 }
             }
+            // Le dieron o le quitaron el permiso, o Windows contó algo.
+            () = mezcla.permiso.notified() => mando.revisar(Instant::now()),
+            () = novedades.notified() => mando.revisar(Instant::now()),
             _ = revision.tick() => {
                 if ahora() != dicho {
                     dicho = contar(visto, volumen_visto);
@@ -381,6 +394,7 @@ async fn conversar(
                     parlante.callado = true;
                     avisar(Aviso::SinNoticias);
                 }
+                mando.revisar(Instant::now());
                 // La ventana también puede encenderlo o apagarlo.
                 if parlante.seguir(&mezcla, avisar) || parlante.atrasado(&mezcla) {
                     parlante.contar(&mezcla);

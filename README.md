@@ -14,6 +14,13 @@ Free and open source. No accounts, no ads and no cloud.</p>
   <img src="https://img.shields.io/badge/built_with-Rust-d94300" alt="Built with Rust">
 </p>
 
+<p align="center">
+  <a href="https://www.producthunt.com/products/rustwaves"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1382916&theme=dark">
+    <img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1382916&theme=light" width="250" height="54" alt="RustWaves on Product Hunt">
+  </picture></a>
+</p>
+
 <p align="center"><b>English</b> · <a href="README.es.md">Español</a></p>
 
 <p align="center">
@@ -21,6 +28,7 @@ Free and open source. No accounts, no ads and no cloud.</p>
   <a href="#use">Use</a> ·
   <a href="#your-pcs-sound-on-the-phone">Speaker</a> ·
   <a href="#your-phones-sound-on-the-pc">Send</a> ·
+  <a href="#control-your-pcs-music">Control</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#security-and-privacy">Security</a> ·
   <a href="#faq">FAQ</a> ·
@@ -34,7 +42,7 @@ Free and open source. No accounts, no ads and no cloud.</p>
   <a href="https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/rustwaves.apk"><img src="docs/imagenes/boton-android-en.svg" width="272" alt="Download for Android"></a>
 </p>
 
-Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC receives it as one more microphone. You can also hear your PC's sound on the phone, or your phone's sound on the PC.
+Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC receives it as one more microphone. You can also hear your PC's sound on the phone, or your phone's sound on the PC. And you run the PC's music from the phone: pause, change songs, move through them and turn the volume up or down.
 
 <p align="center">
   <img src="docs/imagenes/voice.png" width="72%" alt="RustWaves window with a voice coming in">
@@ -57,6 +65,16 @@ Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC 
 > [!IMPORTANT]
 > Download RustWaves only from [Releases](https://github.com/dithmarpatpar300-lgtm/RustWaves/releases). The Windows installers are not signed: if "Windows protected your PC" shows up, check the file against `SHA256SUMS.txt` before going on.
 
+### Tested phones
+
+| Phone | What was tested | PC |
+| :--- | :--- | :--- |
+| Samsung Galaxy S26 Ultra | Everything: microphone, speaker and sending | Windows 11 LTSC |
+| Honor X6 | Works | Windows 11 Pro |
+| Samsung Galaxy S25 FE | Everything: microphone, speaker and sending | Windows 11 LTSC |
+
+Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm/RustWaves/issues), whether it works or not.
+
 ## Use
 
 **Install (PC and phone) → Same Wi‑Fi → Scan the QR → Talk, listen or both**
@@ -66,9 +84,10 @@ Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC 
 3. **To talk:** tap the microphone and, in your program, pick **CABLE Output**.
 4. **To hear the PC on the phone:** tap the speaker on the phone.
 5. **To hear the phone on the PC:** on the phone, pick **Send** above that same button and tap it.
+6. **To run the PC's music:** on the PC, turn on **Can control this PC** in the **Phones** tab; on the phone, tap the disc next to your PC.
 
 > [!TIP]
-> With both on, wear headphones on the phone to avoid echo.
+> With both on, wear headphones on the phone to avoid echo. No Wi-Fi? [Connect them by cable](#no-wi-fi-by-usb-cable).
 
 <p align="center">
   <picture>
@@ -95,12 +114,40 @@ Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC 
 - It is meant for music and podcasts: it arrives with some delay, which you will notice in a video. Some apps don't let their sound be copied.
 - It does not run at the same time as hearing the PC on the phone. The microphone can stay on.
 
+## Control your PC's music
+
+<p align="center">
+  <img src="docs/imagenes/control-en.png" width="30%" alt="The phone app with what the PC is playing: a disc with the cover, next to the drawing of the PC">
+</p>
+
+- **A disc next to your PC** shows what is playing, and its edge follows the music. Tap it to open the controls; hold it to pause or resume.
+- **Pause, change songs and move through them** with your finger. You can also change the volume of the whole PC or of a single program.
+- **The PC decides:** nobody controls anything until you turn on **Can control this PC** for that phone. Take it back at any time.
+- **In Android's system bar,** if you turn it on in the settings: see and run the music without opening the app. The title may show while the phone is locked.
+- Windows only, and only with programs that tell Windows what is playing. Some don't let you move through the song or don't say how long it is.
+
+## No Wi-Fi: by USB cable
+
+<p align="center"><img src="docs/imagenes/cable-en.png" width="72%" alt="RustWaves window with the phone connected by cable"></p>
+
+- On the PC, open **?** → **Why won't it connect?** → **Connect by cable**. The page takes you step by step and shows what is missing.
+- The first time you scan a QR code. When you go back to Wi-Fi, the phone reconnects on its own.
+
+> [!WARNING]
+> While the phone shares its internet over USB, the PC uses that internet even if it has its own, and it can use up your mobile data.
+
+## With Radixdot, the island for Windows
+
+Radixdot is a dynamic island for Windows 11 by the same author. It is not published yet; RustWaves is already prepared for it. With both apps open, the island shows when you can be heard and its waves follow your voice. From there you can mute and unmute yourself, send the PC's sound to the phone, stop the phone's music and open RustWaves.
+
+The island can never turn the microphone on. The two apps talk inside your PC, without the network and without passing sound to each other. It is optional: each one works without the other.
+
 ## Linux (experimental)
 
 > [!WARNING]
 > Tried only inside Windows (WSL, Ubuntu 22.04), where a real phone paired and its voice reached the microphone. Nobody has tried it yet on a real Linux PC.
 
-- **Microphone only:** your phone's voice reaches your apps. The speaker is Windows only for now, and the phone's sound on the PC is untested on Linux.
+- **Microphone only:** your phone's voice reaches your apps. The speaker and the music control are Windows only for now, and the phone's sound on the PC is untested on Linux.
 - No VB-CABLE: RustWaves creates a microphone called **RustWaves** while it is open. It needs PipeWire or PulseAudio.
 - Install the `.deb` with `sudo apt install ./RustWaves-linux-x64.deb`, or extract the `.tar.gz` and follow its `LEEME.txt`.
 - With a firewall on, open UDP port 47800 to your local network only.
@@ -113,11 +160,17 @@ Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC 
 | 🎙️ **Microphone in Windows** | In your programs you pick **CABLE Output** |
 | 🔊 **Speaker** | The PC's sound on the phone, all of it or app by app |
 | 📲 **Send** | The phone's sound on the PC, everything or only the apps you pick |
+| 🎵 **Control the PC** | Pause, song, position and volume of the PC's music, from the phone (Windows) |
+| 🔌 **By cable** | Without Wi-Fi, over USB, with a page that guides you |
 | 〰️ **Live waves** | Bass, mids and treble drawn from what is really sounding, on both screens |
 | 🎧 **Choose the microphone** | The phone's, a wired one or, from Android 12, your Bluetooth headset |
 | 📷 **Pairing** | One QR code, once |
 | 🔁 **Reconnection** | The link comes back on its own; after more than 30 s out, tap the microphone again |
 | 🌙 **Screen off** | Keeps sending, with a persistent notification to mute |
+| 🕒 **Next to the clock** | On Windows, the X hides it and the sound goes on; its icon has a menu |
+| ⌨️ **Shortcut** | Ctrl + Alt + M mutes you from any Windows program; change it or turn it off |
+| ⚡ **Quick button** | Turns the microphone on from Android's quick settings, without looking for the app |
+| 🩺 **Why won't it connect?** | Checks the network, the firewall and the virtual cable, and fixes what it can |
 | 📞 **Calls** | Muted and locked while a phone call lasts |
 | 🎛️ **Sound** | Volume, capture, voice levelling and three profiles |
 | 🧹 **Filters and effects** | Low and high cut, noise; anti-howl on natural or raw capture; radio, deep voice, high voice and echo |
@@ -126,7 +179,7 @@ Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC 
 
 ## How it works
 
-Your voice, the PC's sound and the phone's sound travel over the same encrypted link.
+Your voice, the PC's sound, the phone's sound and the music control travel over the same encrypted link.
 
 **Your voice, from the phone to the PC**
 
@@ -155,6 +208,15 @@ Your voice, the PC's sound and the phone's sound travel over the same encrypted 
   </picture>
 </p>
 
+**The music control**
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/imagenes/mando-en-movil.svg">
+    <img src="docs/imagenes/mando-en.svg" width="720" alt="Where a command goes: the phone sends it encrypted; the Windows PC checks that it comes from the paired phone and that it has permission, and hands it to the program that is playing">
+  </picture>
+</p>
+
 **Pairing**
 
 <p align="center">
@@ -170,6 +232,7 @@ Your voice, the PC's sound and the phone's sound travel over the same encrypted 
 - **The microphone only turns on with a tap on the phone.** The PC cannot turn it on.
 - **The PC's sound only goes to your paired phone** and starts off on every connection.
 - **The phone's sound is only sent when you tap Send,** and only to your paired PC. The PC cannot turn it on or choose what is sent; it can only stop it.
+- **The phone only controls the PC's music if you allow it on the PC.** The permission covers music and volume, nothing else. Without it, the PC does not even send the titles.
 - **No audio is recorded** and the PC does not listen outside the local network.
 - **On its own, RustWaves only uses the internet to look for new versions:** once a day, one small file is read from GitHub. GitHub sees your IP address, as when you open this page; nothing of yours is sent. Turn it off under **Settings → Look → Updates**.
 - Keys are stored encrypted: by Windows on the PC and with Android's Keystore on the phone. On Linux the key is only protected by file permissions.
@@ -191,7 +254,7 @@ Keep RustWaves open on the phone and tap the speaker. If the PC is playing throu
 
 <details><summary><b>Does it work over the internet?</b></summary>
 
-No. Phone and PC must be on the same router, and no sound ever leaves your network.
+No. Phone and PC must be on the same router or joined by a USB cable, and no sound ever leaves your network.
 
 </details>
 
@@ -207,19 +270,33 @@ Yes: tap the pill above the microphone. Over Bluetooth the voice has call qualit
 
 </details>
 
+<details><summary><b>I can't control the PC's music</b></summary>
+
+On the PC, open **Phones** and turn on **Can control this PC** for your phone. Both need version 0.6.0. If a program does not show up, it is not telling Windows what is playing.
+
+</details>
+
 <details><summary><b>What do I need?</b></summary>
 
 - A PC with Windows 11 (Linux x64 is experimental).
 - A phone with Android 10 or later, 64-bit (Android 12 for Bluetooth headsets).
 - Google Play services, to scan the QR code.
-- Both on the same router, using UDP port 47800.
+- Both on the same router or joined by a USB cable, using UDP port 47800.
 - [VB-CABLE](https://vb-audio.com/Cable/), on Windows.
 
 </details>
 
 <details><summary><b>How big is it and what does it use?</b></summary>
 
-The window weighs about 8 MB, uses about 80 MB of memory, 11 to 13 % of one core while drawing the voice and about 1 % when idle (measured on 2026-12-23, version 0.1.0, microphone only).
+The Windows program weighs about 11 MB. Single readings on one PC:
+
+| Situation on the PC | Memory | Processor |
+| :--- | :--- | :--- |
+| Window open, phone paired (0.6.0) | about 100 MB | about 3.5 % of one core |
+| Hidden next to the clock, no phone (0.5.1) | about 83 MB | next to nothing: 16 ms in 10 s |
+| Drawing the voice (0.1.0) | about 80 MB | 11 to 13 % of one core |
+
+The link, measured with 0.1.0 and the microphone only:
 
 | Situation | Result |
 | :--- | :--- |
@@ -227,7 +304,7 @@ The window weighs about 8 MB, uses about 80 MB of memory, 11 to 13 % of one core
 | Screen off for 2 min | About 0.6 % dropouts; delay grows by some 20 to 30 ms |
 | Wi-Fi off for 10 s | Comes back on its own; about 12 s of silence |
 
-Not measured: the total voice delay and a one-hour endurance run.
+Not measured: the total voice delay, a one-hour endurance run and how much battery it uses.
 
 </details>
 
@@ -260,10 +337,11 @@ cargo build --release --locked -p pc
 <details><summary><b>What doesn't it do?</b></summary>
 
 - It does not send the phone's calls, notifications or alarms to the PC.
-- The window does not stay in the system tray: closing it stops the microphone and the speaker.
-- If the PC's address on the network changes, you have to pair again.
+- On Linux it does not stay in the system tray: closing the window stops the microphone. On Windows, the X hides it, and you quit by right-clicking its icon.
+- If the PC gets an address the phone does not know, you have to scan the code again. The phone remembers the last four.
+- It does not control the music of a Linux PC.
 - On Linux there is no speaker, and it is untested on a real PC.
-- Tested only on Windows 11 and on one phone model.
+- Tested only on Windows 11 and on [these phones](#tested-phones).
 
 </details>
 

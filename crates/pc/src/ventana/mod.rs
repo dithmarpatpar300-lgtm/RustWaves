@@ -9,19 +9,26 @@ mod bajada;
 mod banda;
 mod cadena;
 mod caras;
+mod cable;
+mod cable_textos;
 mod celulares;
+mod conecta;
+mod conecta_textos;
 mod configurar;
 mod deshacer;
 mod guia;
 mod guia_textos;
+mod hoja_atajo;
 mod hoja_opciones;
 mod hoja_ruido;
 mod hoja_ventana;
 mod hoja_voz;
 mod hojas;
 mod hojas_textos;
+mod isla;
 mod lado;
 mod llegada;
+mod menu;
 mod ondas;
 mod parlante;
 mod pasos;
@@ -36,11 +43,13 @@ mod transicion;
 mod voz;
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, ViewportCommand, pos2, vec2,
+    self, Align2, Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, ViewportCommand, ViewportId, pos2, vec2,
 };
 use enlace::estado::{Mic, Modo};
 use enlace::identidad::Huella;
@@ -56,13 +65,20 @@ use self::sitios::{Pagina, Parte, Pila};
 use self::textos::Textos;
 use self::transicion::Transito;
 use crate::actualizar::{ABIERTO, Actualizador, Busqueda, Cambio};
+use crate::atajo::Teclas;
+use crate::conecta::Ocupante;
 use crate::motor::{Conexion, Motor, Opciones, Orden, Oyente, Vista};
 use crate::{EN_PANTALLA, Mezcla, captura, cerrojo, plataforma};
 
+pub use self::isla::{MicDicho, ParaIsla, Pide};
+pub use self::menu::{Estado, Evento, Lugar, Reloj};
 pub use self::sitios::Hoja;
 pub use self::textos::Idioma;
 pub use crate::plataforma::avisar_fallo;
 
+const TITULO: &str = "RustWaves";
+/// Con lo que Windows la abre al iniciar sesión: solo junto al reloj.
+pub(crate) const ESCONDIDO: &str = "--escondido";
 const TAMANO: [f32; 2] = [768.0, 496.0];
 /// Unos 30 cuadros por segundo mientras algo se mueve.
 const CUADRO: Duration = Duration::from_millis(33);
@@ -268,6 +284,25 @@ pub struct Ventana {
     preguntando_actualizar: bool,
     /// Cómo va llegando lo que se baja, para su barra.
     ritmo: bajada::Ritmo,
+    /// El icono junto al reloj, donde lo hay.
+    reloj: Option<Box<dyn Reloj>>,
+    /// Solo se ve su icono: no hay nada que dibujar.
+    escondida: bool,
+    /// Se esconde en este cuadro: es el último que se ve, y va entero.
+    ultimo: bool,
+    /// El menú del icono, abierto, y cuántos se han abierto.
+    menu: Option<menu::Menu>,
+    menus: u32,
+    /// Las teclas del atajo que se están eligiendo.
+    eligiendo: Option<hoja_atajo::Eligiendo>,
+    /// Las que Windows tiene pedidas, y si no dio las guardadas.
+    atajo_puesto: Option<Teclas>,
+    atajo_ocupado: bool,
+    /// Lo que «¿Por qué no conecta?» le pregunta al sistema.
+    revision: crate::conecta::Revision,
+    /// Si una dirección es la del internet que comparte un celular por USB.
+    es_usb: fn(IpAddr) -> bool,
+    cable: cable::Cable,
 }
 
 impl Ventana {
@@ -329,7 +364,37 @@ impl Ventana {
             avisar_abierto: None,
             preguntando_actualizar: false,
             ritmo: bajada::Ritmo::default(),
+            reloj: None,
+            escondida: false,
+            ultimo: false,
+            menu: None,
+            menus: 0,
+            eligiendo: None,
+            atajo_puesto: None,
+            atajo_ocupado: false,
+            revision: crate::conecta::Revision::con(Arc::new(crate::conecta::Real)),
+            es_usb: cable::es_usb,
+            cable: cable::Cable::default(),
         }
+    }
+
+    /// Con otro sistema al que preguntarle. Es para revisar el dibujo.
+    pub fn con_sistema(mut self, sistema: Arc<dyn crate::conecta::Sistema>) -> Ventana {
+        self.revision = crate::conecta::Revision::con(sistema);
+        self
+    }
+
+    /// Abre en «Conectar por cable», con la respuesta que se diga. Es para
+    /// revisar el dibujo.
+    pub fn en_cable(mut self, es_usb: fn(IpAddr) -> bool) -> Ventana {
+        (self.pila, self.es_usb) = (Pila::con(&[Pagina::Guia, Pagina::Conecta, Pagina::Cable]), es_usb);
+        self
+    }
+
+    /// Con su icono junto al reloj; `escondida`, solo con él.
+    pub fn con_reloj(mut self, reloj: Box<dyn Reloj>, escondida: bool) -> Ventana {
+        (self.reloj, self.escondida) = (Some(reloj), escondida);
+        self
     }
 
     pub fn con_busqueda(mut self, busqueda: Box<dyn Busqueda>) -> Ventana {
@@ -384,7 +449,7 @@ impl Ventana {
         self
     }
 
-    /// Abre en «Si no conecta». Es para revisar el dibujo.
+    /// Abre en «¿No conecta?». Es para revisar el dibujo.
     pub fn en_conecta(mut self) -> Ventana {
         self.pila = Pila::con(&[Pagina::Guia, Pagina::Conecta]);
         self
@@ -423,24 +488,78 @@ impl Ventana {
         }
     }
 
-    /// Cerrar despacio: el celular se entera ya y la onda se apaga aquí.
-    fn cierre(&mut self, ctx: &egui::Context) {
+    /// Lo que se atiende en cada pase, se vea o no la ventana.
+    fn seguir(&mut self, ctx: &egui::Context) {
+        let mut salir = self.atender_menu(ctx);
+        while let Some(evento) = self.reloj.as_ref().and_then(|r| r.evento()) {
+            match evento {
+                Evento::Abrir => self.volver(ctx),
+                Evento::Menu(lugar) => self.abrir_menu(ctx, lugar),
+                Evento::Cerrar => salir = true,
+                Evento::Atajo => self.atajo_pulsado(),
+                Evento::Isla(que) => self.pide_la_isla(que),
+            }
+        }
+        self.cierre(ctx, salir);
+        self.seguir_atajo(ctx);
+        self.contar(ctx);
+        self.contar_a_la_isla();
+    }
+
+    /// Cerrar despacio: el celular se entera ya y la onda se apaga aquí, si se
+    /// ve. Con el icono puesto, la X solo la esconde y se cierra al pedir `salir`.
+    fn cierre(&mut self, ctx: &egui::Context, salir: bool) {
+        let pedido = ctx.input(|i| i.viewport().close_requested());
         // Cerrar no puede dejar sin hacer un olvido ya confirmado.
-        if ctx.input(|i| i.viewport().close_requested())
+        if (pedido || salir)
             && let Some((huella, _)) = self.olvidando.take()
         {
             self.fuente.ordenar(Orden::Olvidar(huella));
         }
         if let Some(desde) = self.saliendo {
-            if desde.elapsed().as_secs_f32() >= LIMPIEZA {
+            let nada_que_ver = self.escondida || self.voz.apagado.p >= 1.0;
+            if nada_que_ver || desde.elapsed().as_secs_f32() >= LIMPIEZA {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             } else {
                 ctx.request_repaint_after(CUADRO);
             }
-        } else if ctx.input(|i| i.viewport().close_requested()) && self.voz.apagado.p < 1.0 {
+        } else if pedido && !salir && self.reloj.as_ref().is_some_and(|r| r.puesto()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.esconder(ctx);
+        } else if salir || pedido && self.voz.apagado.p < 1.0 {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.saliendo = Some(Instant::now());
+            if let Some(reloj) = &self.reloj {
+                reloj.despedirse();
+            }
+            self.cerrar_menu(ctx);
             self.fuente.ordenar(Orden::Salir);
+            ctx.request_repaint_after(CUADRO);
+        }
+    }
+
+    /// Deja solo el icono. La primera vez se dice dónde queda.
+    fn esconder(&mut self, ctx: &egui::Context) {
+        (self.escondida, self.ultimo) = (true, true);
+        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        if let Some(reloj) = self.reloj.as_ref().filter(|_| !self.ajustes.avisado) {
+            let (titulo, que) = self.ajustes.idioma.textos().menu.sigue;
+            reloj.avisar(titulo, que);
+            self.guardar(Ajustes { avisado: true, ..self.ajustes });
+        }
+    }
+
+    /// La enseña y la trae al frente, esté escondida, minimizada o detrás.
+    fn volver(&mut self, ctx: &egui::Context) {
+        if self.saliendo.is_some() {
+            return;
+        }
+        self.escondida = false;
+        // La que abrió escondida sigue tapada.
+        #[cfg(windows)]
+        crate::bandeja::tapar(TITULO, false);
+        for orden in [ViewportCommand::Visible(true), ViewportCommand::Minimized(false), ViewportCommand::Focus] {
+            ctx.send_viewport_cmd(orden);
         }
     }
 
@@ -542,8 +661,13 @@ impl eframe::App for Ventana {
         [0.0; 4]
     }
 
+    /// Corre también con la ventana minimizada, cuando no se dibuja.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.seguir(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        self.dibujar(ui);
+        self.cuadro(ui);
     }
 }
 
@@ -559,11 +683,28 @@ impl Ventana {
         match pagina {
             Pagina::Guia => self.configurar(&mut ui, cuerpo, t, v, momento),
             Pagina::Conecta => self.si_no_conecta(&ui, cuerpo, t, v),
+            Pagina::Cable => self.por_cable_usb(&ui, cuerpo, t, v),
             _ => self.acerca(&mut ui, cuerpo, t, v, momento),
         }
     }
 
-    /// Un cuadro entero. Aparte de `eframe`, así las pruebas lo pueden tocar.
+    /// Un cuadro, se vea o no. Aparte de `eframe`, así las pruebas lo pueden tocar.
+    fn cuadro(&mut self, ui: &mut Ui) {
+        self.mostrar_menu(ui.ctx());
+        // Windows sigue pidiendo cuadros de la que está escondida.
+        if std::mem::take(&mut self.ultimo) || !self.escondida {
+            self.dibujar(ui);
+        }
+        // Pasado el primero: el programa abre.
+        if let Some(senal) = self.avisar_abierto.take() {
+            let _ = std::fs::write(senal, Version::ESTA.to_string());
+            // Solo ya abierto: si no llegara, se vuelve a la versión de antes, que
+            // no entendería la entrada nueva.
+            #[cfg(windows)]
+            plataforma::renovar_inicio();
+        }
+    }
+
     fn dibujar(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         piezas::seguir_teclado(&ctx);
@@ -575,14 +716,21 @@ impl Ventana {
         let se_ve = momento.vivo() || hasta_aqui;
         self.avanzar(se_ve);
         self.seguir_sentido(&vista);
-        self.cierre(&ctx);
 
         let todo = ui.max_rect();
         // Sobre Mica va un velo de la cuarta parte, para suavizarla; sin ella, liso.
         let fondo = Color32::from_rgba_unmultiplied(30, 28, 30, if self.mica { 64 } else { 255 });
         ui.painter().rect(todo, CornerRadius::same(8), fondo, Stroke::new(1.0, velo(0.12)), StrokeKind::Inside);
 
-        self.emparejando = (vista.invitacion.is_some() || vista.codigo_fallido.is_some()) && !vista.recien;
+        let en_el_cable = self.pila.arriba() == Some(Pagina::Cable);
+        // Al esconderse se dibuja uno más: tampoco ahí queda un código abierto.
+        if !en_el_cable || self.escondida {
+            self.anular_codigo_del_cable(&vista);
+            self.cable = Default::default();
+        }
+        // El código de «Conectar por cable» se lee en su página, no en «Emparejar».
+        self.emparejando =
+            (vista.invitacion.is_some() || vista.codigo_fallido.is_some()) && !vista.recien && !en_el_cable;
         self.no_conecta &= self.emparejando;
         self.estrenar(vista.recien);
         // Con el celular dentro y sin cable, la voz no llega a ningún sitio:
@@ -595,7 +743,11 @@ impl Ventana {
             }
         }
         // «Volver» y Escape hacen lo mismo: suben un nivel.
-        if self.pila.arriba().is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        // Si se están eligiendo teclas, Escape solo cancela eso.
+        if self.pila.arriba().is_some()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            && self.eligiendo.take().is_none()
+        {
             self.subir();
         }
         let barra = Rect::from_min_size(todo.min, vec2(todo.width(), 48.0));
@@ -626,8 +778,13 @@ impl Ventana {
                     self.escena_parlante(ui, escena, t, &vista, momento);
                     self.lado_parlante(ui, lado, t, &vista, momento);
                 } else {
-                    let redes = momento == Momento::Esperando && vista.varias_redes;
-                    self.escena(ui, escena, t, momento, if redes { t.redes } else { momento.pista(t) });
+                    let pista = match (momento, vista.ocupado) {
+                        (Momento::Esperando, _) if vista.varias_redes => t.redes,
+                        (Momento::SinEscucha, Some(Ocupante::Copia(_))) => t.pista_otra_copia,
+                        (Momento::SinEscucha, Some(Ocupante::Otro)) => t.pista_otro_programa,
+                        _ => momento.pista(t),
+                    };
+                    self.escena(ui, escena, t, momento, pista);
                     self.lado(ui, lado, t, &vista, momento);
                     // Al cerrar «Ajustes», la onda vuelve a su sitio por encima.
                     if let Some(u) = self.transito.onda(&ctx) {
@@ -649,20 +806,19 @@ impl Ventana {
         if (se_ve || self.voz.se_mueve() || ondas) && !ctx.input(|i| i.viewport().minimized == Some(true)) {
             ctx.request_repaint_after(CUADRO);
         }
-        // Dibujada la primera vez: el programa abre.
-        if let Some(senal) = self.avisar_abierto.take() {
-            let _ = std::fs::write(senal, Version::ESTA.to_string());
-        }
     }
 }
 
-/// Las opciones de la ventana: `--salida NOMBRE` e `--ip DIRECCIÓN`.
+/// Las opciones de la ventana: `--salida NOMBRE`, `--ip DIRECCIÓN` y la de
+/// abrirse al iniciar sesión.
 pub fn opciones(mut args: impl Iterator<Item = String>) -> Option<Opciones> {
     let mut o = Opciones::default();
     while let Some(a) = args.next() {
         match a.as_str() {
             "--salida" => o.salida = Some(args.next()?),
             "--ip" => o.ip = Some(args.next()?.parse().ok()?),
+            // Donde no hay icono se abre como siempre: si no, no habría cómo verla.
+            ESCONDIDO => o.escondida = cfg!(windows),
             _ => return None,
         }
     }
@@ -673,7 +829,7 @@ pub fn opciones(mut args: impl Iterator<Item = String>) -> Option<Opciones> {
 pub fn como_abrir() -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("RustWaves")
+            .with_title(TITULO)
             .with_icon(egui::IconData { rgba: include_bytes!("../../icono.rgba").to_vec(), width: 64, height: 64 })
             .with_inner_size(TAMANO)
             .with_min_inner_size(TAMANO)
@@ -689,21 +845,48 @@ pub fn como_abrir() -> eframe::NativeOptions {
 pub fn abrir(mut opciones: Opciones) -> Result<(), String> {
     opciones.carpeta = crate::carpeta()?;
     let carpeta = opciones.carpeta.clone();
+    // Una sola abierta con los mismos datos: si ya la hay, se muestra esa.
+    #[cfg(windows)]
+    if !crate::bandeja::ser_la_unica(&carpeta) {
+        return Ok(());
+    }
+    let mut como = como_abrir();
+    // Al iniciar sesión no se le quita el teclado a nadie.
+    como.viewport.active = Some(!opciones.escondida);
     eframe::run_native(
-        "RustWaves",
-        como_abrir(),
+        TITULO,
+        como,
         Box::new(move |cc| {
+            // A la ventana, aunque en ese momento se dibuje el menú.
+            let despertar = |ctx: egui::Context| move || ctx.request_repaint_of(ViewportId::ROOT);
+            #[cfg(windows)]
+            let escondida = opciones.escondida;
+            #[cfg(windows)]
+            if escondida {
+                // `eframe` enseña la ventana tras su primer cuadro: tapada, no
+                // se llega a ver.
+                crate::bandeja::tapar(TITULO, true);
+                cc.egui_ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Visible(false));
+            }
             let ctx = cc.egui_ctx.clone();
-            let llego = ctx.clone();
-            let oyente = Oyente { cambio: Box::new(move || ctx.request_repaint()), decir: Box::new(|_| {}) };
+            let oyente = Oyente { cambio: Box::new(despertar(ctx.clone())), decir: Box::new(|_| {}) };
             let motor = Motor::arrancar(opciones, oyente)?;
             // Ya abrió: lo que dejó una versión que no abrió sobra.
             #[cfg(windows)]
             crate::instalar::limpiar_portable();
             crate::al_apagar(motor.despedida());
-            let (en_uso, avisar) = (Box::new(motor.en_uso()), Box::new(move || llego.request_repaint()));
+            #[cfg(windows)]
+            let nivel = motor.mezcla.medidor();
+            let (en_uso, avisar) = (Box::new(motor.en_uso()), Box::new(despertar(ctx.clone())));
             let busqueda = Actualizador::nuevo(carpeta.clone(), en_uso, avisar);
             let mut ventana = Ventana::nueva(cc, Box::new(motor), carpeta.clone(), Pestana::Voz);
+            #[cfg(windows)]
+            match crate::bandeja::Bandeja::nueva(&carpeta, nivel, despertar(ctx.clone())) {
+                Some(bandeja) => ventana = ventana.con_reloj(Box::new(bandeja), escondida),
+                // Sin icono no habría cómo volver a ella.
+                None if escondida => ventana.volver(&ctx),
+                None => {}
+            }
             ventana.avisar_abierto = Some(carpeta.join(ABIERTO));
             Ok(Box::new(match busqueda {
                 Some(busqueda) => ventana.con_busqueda(Box::new(busqueda)),

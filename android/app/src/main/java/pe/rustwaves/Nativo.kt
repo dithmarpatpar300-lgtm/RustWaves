@@ -57,10 +57,17 @@ object Nativo {
 
     external fun identidadNueva(): ByteArray
 
-    /** Devuelve «número huella dirección». Espera a la PC. */
-    external fun emparejar(identidad: ByteArray, qr: String): String
+    /**
+     * Devuelve «número huella dirección» y, si recuerda más, una segunda línea
+     * con las demás. Espera a la PC. `anterior`: lo guardado, o vacío; si es la
+     * misma PC, sus direcciones se conservan.
+     */
+    external fun emparejar(identidad: ByteArray, qr: String, anterior: String): String
 
     external fun reconectar(identidad: ByteArray, pc: String): Long
+
+    /** Lo que hay que guardar ahora de la PC: la dirección que sirvió va primero. */
+    external fun pcGuardada(id: Long): String
 
     external fun enviar(id: Long, pcm: ShortArray): Boolean
 
@@ -221,4 +228,50 @@ object Nativo {
 
     /** La versión de la PC, o vacío si no la ha dicho. */
     external fun versionPc(id: Long): String
+
+    // --- Controlar la PC. Lo imposible se ignora. ---
+
+    /**
+     * Qué se está mirando (`que`: 0 nada, 1 la barra, 2 la hoja), si se quiere
+     * el baile y qué `programa` de la música se acaba de elegir: -1, el que ya
+     * estaba; 0, el que diga la PC. Solo lo recuerda Rust, y vuelve a 0 al
+     * cortarse la conexión o cuando la PC ya no lo trae entre sus fuentes.
+     */
+    external fun controlMirar(id: Long, que: Int, baile: Boolean, programa: Int)
+
+    /** `orden`: 0 pausar, 1 seguir, 2 anterior, 3 siguiente. Va de una en una. */
+    external fun controlMandar(id: Long, programa: Int, orden: Int)
+
+    /**
+     * Mueve la canción de ese programa a `ms`. Vale lo mismo que para una orden,
+     * salvo que otro salto reemplaza al que va en camino. Mientras la PC no
+     * contesta, y hasta que alcanza, `va` ya es el pedido; si no hizo caso, vuelve.
+     */
+    external fun controlSaltar(id: Long, programa: Int, ms: Long)
+
+    /** La barra de un programa (`programa` 0, toda la PC), de 0 a 100. */
+    external fun controlMover(id: Long, programa: Int, valor: Int)
+
+    /**
+     * Lo que se enseña, una línea por cosa y los campos separados por
+     * tabuladores; vacío sin conexión. Sí es 1 y no es 0.
+     *
+     * La primera: sabe (-1 la PC no ha dicho, 0 no, 1 sí), por qué no (1 es
+     * anterior a esto, -1 no se sabe), permiso (-1 sin saber, 0, 1), la última
+     * orden (0 ninguna, 1 esperando, 2 hecha, 3 sin respuesta) y su número.
+     * Después, las que haya:
+     * - `medio` id suena pausa anterior siguiente salta carátula va dura
+     *   programa título artista (de pausa a salta, si se permite; `va` y
+     *   `dura` en ms, `dura` 0 si no se sabe; carátula 0, no tiene)
+     * - `fuente` id suena programa título (cero o más, para elegir)
+     * - `pc` valor mudo soloCelular
+     * - `programa` id valor mudo enCelular nombre (cero o más)
+     */
+    external fun control(id: Long): String
+
+    /** La carátula de ese `numero` (JPEG), o `null` si no ha llegado. */
+    external fun controlCaratula(id: Long, numero: Int): ByteArray?
+
+    /** Lo que baila en la PC, empaquetado como [ondaPc]; 0 si no llega. */
+    external fun controlBaile(id: Long): Long
 }

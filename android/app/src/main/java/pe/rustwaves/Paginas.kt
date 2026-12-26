@@ -1,7 +1,7 @@
 package pe.rustwaves
 
-/** Las páginas de la ayuda y de Ajustes. */
-enum class Pagina { AYUDA, CONECTA, AJUSTES, VOZ, RUIDO, EFECTOS, CONEXION, PANTALLA, ACERCA }
+/** Las páginas de la ayuda, de Ajustes y de «Tu PC». */
+enum class Pagina { AYUDA, CONECTA, AJUSTES, VOZ, RUIDO, EFECTOS, CONEXION, PANTALLA, ACERCA, PC, FUENTES }
 
 /**
  * Por dónde se fue entrando. «Volver» y el gesto atrás suben un nivel, así que

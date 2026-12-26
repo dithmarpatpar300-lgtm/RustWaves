@@ -41,6 +41,7 @@ use windows::core::{BOOL, HSTRING, PCWSTR, w};
 use cpal::traits::DeviceTrait;
 
 use crate::fichas::Fecha;
+use crate::ventana::ESCONDIDO;
 
 /// El icono que Windows enseña para ese programa: su lado y sus puntos en RGBA.
 pub fn icono_de(ruta: &str) -> Option<(usize, Vec<u8>)> {
@@ -64,7 +65,7 @@ pub fn icono_de(ruta: &str) -> Option<(usize, Vec<u8>)> {
 
 /// # Safety
 /// `icono` tiene que ser un icono válido.
-unsafe fn puntos_del_icono(icono: HICON) -> Option<(usize, Vec<u8>)> {
+pub unsafe fn puntos_del_icono(icono: HICON) -> Option<(usize, Vec<u8>)> {
     let mut partes = ICONINFO::default();
     // SAFETY: Windows entrega dos mapas de bits que se sueltan aquí; cada lectura
     // cabe en `puntos`, del tamaño que se le declara.
@@ -275,7 +276,8 @@ pub fn colocar(temporal: &Path, ruta: &Path) -> std::io::Result<()> {
         .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
 }
 
-fn poner(ventana: HWND, que: DWMWINDOWATTRIBUTE, valor: i32) -> bool {
+/// Cambia cómo muestra Windows esa ventana. `false` si no sabe hacerlo.
+pub fn poner(ventana: HWND, que: DWMWINDOWATTRIBUTE, valor: i32) -> bool {
     // SAFETY: se pasa un entero de 4 bytes y su tamaño.
     unsafe { DwmSetWindowAttribute(ventana, que, (&raw const valor).cast(), 4) }.is_ok()
 }
@@ -318,9 +320,8 @@ pub fn mica() -> bool {
 const RUTA: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const NOMBRE: PCWSTR = w!("RustWaves");
 
-/// Si Windows abre al iniciar sesión **este** programa: la instalada y la
-/// portable comparten la entrada, y ninguna debe mostrar ni borrar la de la otra.
-pub fn inicia_con_la_sesion() -> bool {
+/// Lo que Windows abre como RustWaves al iniciar sesión; vacío si nada.
+fn orden_de_inicio() -> String {
     let mut orden = [0u16; 1024];
     let mut bytes = size_of_val(&orden) as u32;
     // SAFETY: `orden` tiene los `bytes` que se declaran.
@@ -335,13 +336,36 @@ pub fn inicia_con_la_sesion() -> bool {
             Some(&raw mut bytes),
         )
     };
-    let largo = orden.iter().position(|c| *c == 0).unwrap_or(0);
-    let Ok(programa) = std::env::current_exe() else { return false };
-    leido.is_ok() && apunta_a(&String::from_utf16_lossy(&orden[..largo]), &programa)
+    let largo = orden.iter().position(|c| *c == 0).filter(|_| leido.is_ok()).unwrap_or(0);
+    String::from_utf16_lossy(&orden[..largo])
 }
 
-fn apunta_a(orden: &str, programa: &Path) -> bool {
-    orden.trim_matches('"').to_lowercase() == programa.to_string_lossy().to_lowercase()
+/// Si Windows abre al iniciar sesión **este** programa: la instalada y la
+/// portable comparten la entrada, y ninguna debe mostrar ni borrar la de la otra.
+pub fn inicia_con_la_sesion() -> bool {
+    std::env::current_exe().is_ok_and(|programa| apunta_a(&orden_de_inicio(), &programa).is_some())
+}
+
+/// Si esa orden abre `programa`, y si lo abre ya escondido: hasta la 0.5.0 no.
+fn apunta_a(orden: &str, programa: &Path) -> Option<bool> {
+    let (abre, escondido) = match orden.strip_suffix(ESCONDIDO) {
+        Some(abre) => (abre.trim_end(), true),
+        None => (orden, false),
+    };
+    (abre.trim_matches('"').to_lowercase() == programa.to_string_lossy().to_lowercase()).then_some(escondido)
+}
+
+/// Entre comillas: la carpeta puede tener espacios.
+fn para_abrir(programa: &Path) -> String {
+    format!("\"{}\" {ESCONDIDO}", programa.display())
+}
+
+/// La entrada que dejó una versión de antes abría la ventana; desde ahora, solo
+/// su icono. No la crea ni toca la de otra copia.
+pub fn renovar_inicio() {
+    if std::env::current_exe().is_ok_and(|programa| apunta_a(&orden_de_inicio(), &programa) == Some(false)) {
+        iniciar_con_la_sesion(true);
+    }
 }
 
 /// Apunta (o borra) este programa en lo que Windows abre al iniciar sesión.
@@ -352,8 +376,7 @@ pub fn iniciar_con_la_sesion(si: bool) {
         return;
     }
     let Ok(programa) = std::env::current_exe() else { return };
-    // Entre comillas: la carpeta puede tener espacios.
-    let orden: Vec<u16> = format!("\"{}\"", programa.display()).encode_utf16().chain([0]).collect();
+    let orden: Vec<u16> = para_abrir(&programa).encode_utf16().chain([0]).collect();
     // SAFETY: se pasan los bytes de `orden`, que vive durante la llamada.
     let _ = unsafe {
         RegSetKeyValueW(HKEY_CURRENT_USER, RUTA, NOMBRE, REG_SZ.0, Some(orden.as_ptr().cast()), (orden.len() * 2) as u32)
@@ -537,8 +560,17 @@ mod pruebas {
     #[test]
     fn el_arranque_de_otra_copia_no_cuenta_como_propio() {
         let este = Path::new(r"C:\Archivos de programa\RustWaves\rustwaves.exe");
-        assert!(apunta_a("\"c:\\archivos de programa\\rustwaves\\RustWaves.exe\"", este));
-        assert!(!apunta_a("\"E:\\portable\\rustwaves.exe\"", este));
+        assert_eq!(apunta_a("\"c:\\archivos de programa\\rustwaves\\RustWaves.exe\"", este), Some(false));
+        assert_eq!(apunta_a("\"E:\\portable\\rustwaves.exe\"", este), None);
+        assert_eq!(apunta_a("\"E:\\portable\\rustwaves.exe\" --escondido", este), None);
+        assert_eq!(apunta_a("", este), None);
+    }
+
+    #[test]
+    fn lo_que_se_apunta_abre_escondido_y_se_reconoce() {
+        let este = Path::new(r"C:\Archivos de programa\RustWaves\rustwaves.exe");
+        assert_eq!(para_abrir(este), r#""C:\Archivos de programa\RustWaves\rustwaves.exe" --escondido"#);
+        assert_eq!(apunta_a(&para_abrir(este), este), Some(true));
     }
 
     fn pegado() -> Option<String> {

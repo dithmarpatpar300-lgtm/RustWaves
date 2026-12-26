@@ -37,17 +37,19 @@ class Estela {
     private val fases = FloatArray(3)
     private var cabeza = 0
 
+    /** La altura del cuadro anterior. Se reutiliza: aquí se pasa 30 veces por segundo. */
+    private val antes = FloatArray(3)
+
+    private fun byte(onda: Long, i: Int) = (onda shr (8 * i) and 255L).toFloat()
+
     /** Un cuadro con lo que dan [Nativo.ondaVoz] u [Nativo.ondaPc]; la altura sigue a la reacción. */
     fun empujar(onda: Long) {
-        val (sube, baja) = when (Ajustes.reaccion) {
-            0 -> 0.14f to 0.035f
-            2 -> 0.8f to 0.22f
-            else -> 0.35f to 0.08f
-        }
-        val byte = { i: Int -> (onda shr (8 * i) and 255L).toFloat() }
-        val antes = FloatArray(3) { banda(it, PUNTOS - 1) }
+        val reaccion = Ajustes.reaccion
+        val sube = if (reaccion == 0) 0.14f else if (reaccion == 2) 0.8f else 0.35f
+        val baja = if (reaccion == 0) 0.035f else if (reaccion == 2) 0.22f else 0.08f
+        for (k in 0..2) antes[k] = banda(k, PUNTOS - 1)
         for (k in 0..2) {
-            val meta = byte(k) / 255f
+            val meta = byte(onda, k) / 255f
             val valor = antes[k] + (meta - antes[k]) * if (meta > antes[k]) sube else baja
             puntos[k][escribir] = if (valor < 0.002f) 0f else valor
         }
@@ -57,7 +59,7 @@ class Estela {
             for (k in 0..2) {
                 // El ritmo viene en sextos de vaivén por segundo.
                 val vuelta = 2 * PI.toFloat()
-                fases[k] = (fases[k] + vuelta * byte(3 + k) / 6 / (30 * POR_CUADRO)) % vuelta
+                fases[k] = (fases[k] + vuelta * byte(onda, 3 + k) / 6 / (30 * POR_CUADRO)) % vuelta
                 val alto = antes[k] + (banda(k, PUNTOS - 1) - antes[k]) * parte
                 cuerdas[k][cabeza] = alto * sin(fases[k])
             }
@@ -258,19 +260,20 @@ class Luz(context: Context, private val pulso: Pulso) : View(context) {
 }
 
 /**
- * El contorno de un cuadrado de medio lado `m` y esquinas de radio `r` (si son
- * iguales, un círculo): x, y, normal y avance de cada punto. Empieza en el
- * centro del lado derecho.
+ * El contorno de un rectángulo de medio ancho `m`, medio alto `n` y esquinas de
+ * radio `r` (si son iguales, un círculo): x, y, normal y avance de cada punto.
+ * Empieza en el centro del lado derecho.
  */
-private fun contorno(m: Float, r: Float): FloatArray {
+fun contorno(m: Float, n: Float, r: Float, pasos: Int): FloatArray {
     val a = m - r
+    val b = n - r
     val arco = r * PI.toFloat() / 2
     // Medio lado, esquina, lado, esquina, lado, esquina, lado, esquina, medio.
-    val largos = floatArrayOf(a, arco, 2 * a, arco, 2 * a, arco, 2 * a, arco, a)
+    val largos = floatArrayOf(b, arco, 2 * a, arco, 2 * b, arco, 2 * a, arco, b)
     val total = largos.sum()
-    val puntos = FloatArray(PASOS * 5)
-    for (i in 0 until PASOS) {
-        var s = i.toFloat() / PASOS * total
+    val puntos = FloatArray(pasos * 5)
+    for (i in 0 until pasos) {
+        var s = i.toFloat() / pasos * total
         var tramo = 0
         while (tramo < 8 && s > largos[tramo]) {
             s -= largos[tramo]
@@ -281,7 +284,7 @@ private fun contorno(m: Float, r: Float): FloatArray {
             puntos[i * 5 + 1] = y
             puntos[i * 5 + 2] = nx
             puntos[i * 5 + 3] = ny
-            puntos[i * 5 + 4] = i.toFloat() / PASOS
+            puntos[i * 5 + 4] = i.toFloat() / pasos
         }
         fun curva(cx: Float, cy: Float, desde: Double) {
             val angulo = desde + s / r
@@ -291,14 +294,14 @@ private fun contorno(m: Float, r: Float): FloatArray {
         }
         when (tramo) {
             0 -> poner(m, s, 1f, 0f)
-            1 -> curva(a, a, 0.0)
-            2 -> poner(a - s, m, 0f, 1f)
-            3 -> curva(-a, a, PI / 2)
-            4 -> poner(-m, a - s, -1f, 0f)
-            5 -> curva(-a, -a, PI)
-            6 -> poner(-a + s, -m, 0f, -1f)
-            7 -> curva(a, -a, PI * 1.5)
-            else -> poner(m, -a + s, 1f, 0f)
+            1 -> curva(a, b, 0.0)
+            2 -> poner(a - s, n, 0f, 1f)
+            3 -> curva(-a, b, PI / 2)
+            4 -> poner(-m, b - s, -1f, 0f)
+            5 -> curva(-a, -b, PI)
+            6 -> poner(-a + s, -n, 0f, -1f)
+            7 -> curva(a, -b, PI * 1.5)
+            else -> poner(m, -b + s, 1f, 0f)
         }
     }
     return puntos
@@ -338,8 +341,8 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
     private val punto = mancha(0xFFFFBE78.toInt())
     private val puntoGris = mancha(0xFFD2D2D2.toInt())
     private val relleno = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val boton = contorno(52 * d, 52 * d)
-    private val nodo = contorno(36 * d, 20 * d)
+    private val boton = contorno(52 * d, 52 * d, 52 * d, PASOS)
+    private var nodo = FloatArray(PASOS * 5)
 
     /** Lo que hay del centro a cada botón. */
     private val brazo = 80 * d
@@ -367,9 +370,22 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
     /** Con el micrófono encendido, el aro del botón queda en naranja. */
     var encendido = false
 
-    /** Dónde empiezan y acaban los hilos. */
+    /** La mitad de lo que mide el recuadro de la PC, en dp. */
+    var medio = 0
+        set(valor) {
+            if (field == valor) return
+            field = valor
+            nodo = contorno(valor * d, valor * d, valor * 0.556f * d, PASOS)
+        }
+
+    /** Lo que baja su centro, en dp. */
+    var bajada = 0
+    private val centroPc get() = bajada * d
+    private val medioPc get() = medio * d
+
+    /** Dónde empiezan y acaban los hilos: en el borde del botón y en el del recuadro. */
     private val ya get() = height - 180 * d
-    private val yb get() = 96 * d
+    private val yb get() = centroPc + medioPc
 
     /** La x del camino de ese lado (1 voz, -1 sonido) a la altura `u` (0 botón, 1 PC). */
     private fun base(x: Float, lado: Float, u: Float): Float {
@@ -462,7 +478,11 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
         val aqui = media(suena, Estela.PUNTOS - 5, oyendo || enviando)
         recuadro(canvas, boton, 52 * d, x + brazo, height - 128 * d, -1f, sale, encendido)
         recuadro(canvas, boton, 52 * d, x - brazo, height - 128 * d, -1f, aqui, oyendo || enviando, blanco = true)
-        recuadro(canvas, nodo, 36 * d, x, 60 * d, 1f, llega, sube, blanco = sube)
+        // Lo que une la PC con el disco de lo que suena en ella.
+        linea.pathEffect = null
+        linea.color = 0x24FFFFFF
+        canvas.drawLine(x - (DiscoPc.LADO - DiscoPc.RADIO) * d, centroPc, x - medioPc, centroPc, linea)
+        recuadro(canvas, nodo, medioPc, x, centroPc, 1f, llega, sube, blanco = sube)
         if (height < 330 * d) return
         sonido(canvas, x)
         gris(canvas, x)

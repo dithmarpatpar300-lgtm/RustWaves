@@ -82,7 +82,7 @@ class Microfono : Service() {
 
     /** Quitar la app de la lista de recientes apaga el micrófono. */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        stopSelf()
+        if (!Toque.esSuya(rootIntent)) stopSelf()
     }
 
     override fun onDestroy() {
@@ -100,6 +100,8 @@ class Microfono : Service() {
         Enlace.hablando = false
         Enlace.silenciado = false
         Enlace.contar(if (llamada) Nativo.MIC_LLAMADA else Nativo.MIC_APAGADO)
+        BotonRapido.anotarApagado()
+        BotonRapido.reflejar()
         // «Silenciar» desde la notificación, con la app cerrada.
         if (!Enlace.visible) Enlace.cerrar()
     }
@@ -195,6 +197,7 @@ class Microfono : Service() {
         seguir = sigue
         Enlace.hablando = true
         Enlace.contar(Nativo.MIC_ENCENDIDO)
+        BotonRapido.reflejar()
         val suyo = inicio
         val primera = toma
         hilo = Thread({ capturar(primera, sigue, suyo) }, "voz").apply { start() }
@@ -266,6 +269,7 @@ class Microfono : Service() {
         var fallo = false
         var tramas = 0
         var sinCliente = 0
+        var enlace = Enlace.estado
         var mudas = 0
         if (Enlace.hayLlamada(this)) llamada = true
         try {
@@ -349,6 +353,10 @@ class Microfono : Service() {
                 }
                 // Si la PC ya no está para escuchar, el micrófono se apaga.
                 val estado = Enlace.estado
+                if (estado != enlace) {
+                    enlace = estado
+                    BotonRapido.reflejar()
+                }
                 // Sin conexión ninguna apenas un instante es normal; si dura, se apaga.
                 sinCliente = if (estado == Nativo.SIN_CLIENTE) sinCliente + 1 else 0
                 if (estado == Nativo.REEMPLAZADO || estado == Nativo.OLVIDADO ||
@@ -369,6 +377,8 @@ class Microfono : Service() {
 
     private fun avisar() {
         getSystemService(NotificationManager::class.java).notify(AVISO, notificacion())
+        // Lo que cambia la notificación cambia también el botón rápido.
+        BotonRapido.reflejar()
     }
 
     private fun notificacion(): Notification {

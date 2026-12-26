@@ -23,6 +23,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_SZ, REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_ANY,
     RRF_RT_REG_SZ, RegCloseKey, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegOpenCurrentUser,
@@ -44,6 +45,7 @@ use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w};
 
 use super::{Descarga, Motivo, PLAZO, Sistema, relevo};
 use crate::actualizar::{ABIERTO, ANUNCIADA, DESCARGAS, SETUP, leer_hasta, misma_ruta};
+use crate::bandeja;
 
 /// Que `curl`, `netsh` y compañía no abran una consola.
 const SIN_VENTANA: u32 = 0x0800_0000;
@@ -165,14 +167,17 @@ unsafe extern "system" fn pedir_cierre(ventana: HWND, proceso: LPARAM) -> BOOL {
     true.into()
 }
 
-/// Pide a ese proceso que cierre sus ventanas y, si no lo hace, lo termina.
+/// Pide a ese proceso que salga y, si no lo hace, lo termina. El que tiene icono
+/// junto al reloj solo escondería su ventana si se le cerrara.
 fn cerrar(id: u32) -> Result<(), String> {
     // SAFETY: el manejador se usa solo aquí y se cierra al final.
     unsafe {
         let Ok(proceso) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, id) else {
             return Ok(());
         };
-        let _ = EnumWindows(Some(pedir_cierre), LPARAM(id as isize));
+        if !bandeja::pedir_salida(id) {
+            let _ = EnumWindows(Some(pedir_cierre), LPARAM(id as isize));
+        }
         let mut hecho = Ok(());
         if WaitForSingleObject(proceso, 5000).0 != 0 {
             hecho = TerminateProcess(proceso, 1).map_err(|e| e.to_string());
@@ -287,17 +292,40 @@ impl Windows {
         self.origen.with_file_name(nombre)
     }
 
-    fn regla(&self, accion: &str) -> Result<Command, String> {
-        let mut orden = de_windows("netsh.exe")?;
-        orden.args(["advfirewall", "firewall", accion, "rule"]);
-        Ok(orden)
-    }
+}
 
-    fn borrar_reglas(&self) -> Result<(), String> {
-        let mut orden = self.regla("delete")?;
-        orden.arg("name=all").arg(format!("program={}", self.programa().display()));
-        correcto(orden)
-    }
+fn regla(accion: &str) -> Result<Command, String> {
+    let mut orden = de_windows("netsh.exe")?;
+    orden.args(["advfirewall", "firewall", accion, "rule"]);
+    Ok(orden)
+}
+
+/// Todas las de ese programa, permitan o bloqueen.
+fn borrar_reglas(programa: &Path) -> Result<(), String> {
+    let mut orden = regla("delete")?;
+    orden.arg("name=all").arg(format!("program={}", programa.display()));
+    correcto(orden)
+}
+
+/// La regla que deja entrar al celular en las redes privadas.
+fn poner_regla(programa: &Path) -> Result<(), String> {
+    // Fuera las que hubiera, también las de «bloquear» de un aviso anterior,
+    // que ganarían a la nueva. Que no hubiera ninguna no es un fallo.
+    let _ = borrar_reglas(programa);
+    let mut orden = regla("add")?;
+    orden.args(["name=RustWaves", "dir=in", "action=allow"]);
+    orden.arg(format!("program={}", programa.display()));
+    orden.args(["protocol=UDP", "profile=private", "remoteip=localsubnet", "enable=yes"]);
+    correcto(orden)
+}
+
+/// `--permitir`: deja entrar al celular a este mismo programa, esté donde esté.
+/// Corre con permiso de administrador y no recibe nada de fuera.
+pub fn permitir() -> Result<(), String> {
+    // Tampoco las DLL que se carguen después salen de la carpeta del programa.
+    // SAFETY: es un ajuste de este proceso, sin punteros.
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) }.map_err(|e| e.to_string())?;
+    poner_regla(&std::env::current_exe().map_err(|e| e.to_string())?)
 }
 
 impl Sistema for Windows {
@@ -362,14 +390,7 @@ impl Sistema for Windows {
     }
 
     fn abrir_cortafuegos(&mut self) -> Result<(), String> {
-        // Fuera las que hubiera, también las de «bloquear» de un aviso anterior,
-        // que ganarían a la nueva. Que no hubiera ninguna no es un fallo.
-        let _ = self.borrar_reglas();
-        let mut orden = self.regla("add")?;
-        orden.args(["name=RustWaves", "dir=in", "action=allow"]);
-        orden.arg(format!("program={}", self.programa().display()));
-        orden.args(["protocol=UDP", "profile=private", "remoteip=localsubnet", "enable=yes"]);
-        correcto(orden)
+        poner_regla(&self.programa())
     }
 
     fn bajar_cable(&mut self, de: &Descarga, avance: &mut dyn FnMut(u64) -> bool) -> Result<Vec<u8>, Motivo> {
@@ -416,7 +437,7 @@ impl Sistema for Windows {
 
     fn quitar_cortafuegos(&mut self) -> Result<(), String> {
         // Si no había regla, netsh lo dice como fallo y no lo es.
-        let _ = self.borrar_reglas();
+        let _ = borrar_reglas(&self.programa());
         Ok(())
     }
 

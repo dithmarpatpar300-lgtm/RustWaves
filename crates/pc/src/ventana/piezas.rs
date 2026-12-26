@@ -375,6 +375,15 @@ pub enum Icono {
     Efecto,
     Conexion,
     Idioma,
+    Teclado,
+    /// Los del menú junto al reloj: una ventana, los ajustes y apagar.
+    Programa,
+    Perillas,
+    Apagar,
+    /// Seguir y pausar: el celular que puede controlar esta PC.
+    Mando,
+    /// El cable USB.
+    Usb,
     /// El punto de «encendido» de una pestaña, del color que se diga.
     Punto(Color32),
 }
@@ -429,6 +438,20 @@ pub fn icono(ui: &Ui, que: Icono, centro: Pos2, lado: f32, color: Color32) {
         ));
     };
     match que {
+        Icono::Teclado => {
+            caja(3.0, 6.0, 18.0, 12.0, 2.0);
+            for x in [7.0, 11.0, 15.0] {
+                linea(&[(x, 10.0), (x + 1.0, 10.0)]);
+            }
+            linea(&[(8.0, 14.0), (16.0, 14.0)]);
+        }
+        Icono::Mando => {
+            let punta = vec![p(4.0, 6.0), p(4.0, 18.0), p(12.0, 12.0)];
+            pintor.add(PathShape::convex_polygon(punta, color, Stroke::NONE));
+            for x in [16.0, 20.0] {
+                pintor.line_segment([p(x, 6.0), p(x, 18.0)], Stroke::new(2.6 * e, color));
+            }
+        }
         Icono::Bien => linea(&[(5.0, 13.0), (9.0, 17.0), (19.0, 7.0)]),
         Icono::Lupa => {
             pintor.circle_stroke(p(11.0, 11.0), 6.0 * e, trazo);
@@ -446,6 +469,26 @@ pub fn icono(ui: &Ui, que: Icono, centro: Pos2, lado: f32, color: Color32) {
         }
         Icono::Abajo => linea(&[(8.0, 10.0), (12.0, 14.0), (16.0, 10.0)]),
         Icono::Alto => caja(7.0, 7.0, 10.0, 10.0, 2.0),
+        Icono::Programa => {
+            caja(3.0, 5.0, 18.0, 14.0, 2.0);
+            linea(&[(3.0, 9.0), (21.0, 9.0)]);
+        }
+        Icono::Perillas => {
+            for (y, x) in [(7.0, 16.0), (17.0, 8.0)] {
+                pintor.circle_stroke(p(x, y), 2.5 * e, trazo);
+                linea(&[(4.0, y), (x - 3.0, y)]);
+                linea(&[(x + 3.0, y), (20.0, y)]);
+            }
+        }
+        Icono::Apagar => {
+            linea(&[(12.0, 3.0), (12.0, 12.0)]);
+            // Casi una vuelta, abierta por arriba.
+            let punto = |i: u8| {
+                let (sen, cos) = (45.4 + f32::from(i) * 269.2 / 24.0).to_radians().sin_cos();
+                (12.0 + 8.0 * sen, 12.5 - 8.0 * cos)
+            };
+            linea(&(0..=24).map(punto).collect::<Vec<_>>());
+        }
         Icono::Alerta => {
             linea(&[(12.0, 4.0), (3.0, 20.0), (21.0, 20.0), (12.0, 4.0)]);
             linea(&[(12.0, 10.0), (12.0, 14.0)]);
@@ -515,6 +558,14 @@ pub fn icono(ui: &Ui, que: Icono, centro: Pos2, lado: f32, color: Color32) {
             linea(&[(3.0, 8.0), (17.0, 8.0)]);
             linea(&[(17.0, 12.0), (21.0, 16.0), (17.0, 20.0)]);
             linea(&[(21.0, 16.0), (7.0, 16.0)]);
+        }
+        Icono::Usb => {
+            linea(&[(12.0, 21.0), (12.0, 4.0)]);
+            linea(&[(9.0, 7.0), (12.0, 3.0), (15.0, 7.0)]);
+            linea(&[(12.0, 17.0), (7.0, 14.0), (7.0, 11.0)]);
+            linea(&[(12.0, 14.0), (17.0, 11.0), (17.0, 8.0)]);
+            pintor.circle_stroke(p(7.0, 10.0), 1.2 * e, trazo);
+            caja(16.0, 6.0, 2.0, 2.0, 0.0);
         }
         Icono::Volver => linea(&[(14.0, 6.0), (8.0, 12.0), (14.0, 18.0)]),
         Icono::Seguir => linea(&[(10.0, 6.0), (16.0, 12.0), (10.0, 18.0)]),

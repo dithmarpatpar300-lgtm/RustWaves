@@ -4,7 +4,77 @@
 
 What changed in each version of [RustWaves](README.md), what was measured and what is still untested. Newest first.
 
-The first five versions came out on the same day, 2026-12-24, and 0.5.0 one day later. None of them had weeks of use before the next one. Times are UTC−5.
+The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later and 0.6.0 two days later. None of them had weeks of use before the next one. Times are UTC−5.
+
+## 0.6.0 · 2026-12-26
+
+The phone also controls what is playing on the PC, and connecting by USB cable now has its own page.
+
+**New**
+
+- **Control the PC's music from the phone:** pause, change tracks and move the volume, for the whole PC or for a single program. You see the title, the cover and how far along it is. Windows only, and only with programs that tell Windows what is playing.
+- **The PC decides.** Nobody controls anything until you turn on **Can control this PC** for that phone, and you can take it back at any time.
+- **A disc with what is playing** next to the drawing of your PC. Its edge follows the music. Tap it to see the controls; hold it to pause or resume.
+- **Move through the song** with your finger, if the program on the PC allows it. Some don't, or don't say how long the song is.
+- **PC music in the system bar,** off by default. Android and each brand decide where it shows. With it on, the title can be seen while the phone is locked, unless you hide the content of your notifications there.
+- **Connect by USB cable:** a page takes you through it step by step. Note: while you share over USB, the PC uses the phone's internet, even if it has its own.
+
+**Fixed**
+
+- The phone remembered a single address for the PC, so it did not come back by itself when you went from the cable to Wi-Fi. It now remembers up to four.
+
+**Not yet**
+
+- Tried by hand on one Windows 11 PC and one Galaxy S26 Ultra: the disc, the song bar, the system bar, and connecting by cable and going back to Wi-Fi.
+- Moving through the song depends on each program. On that PC, Chrome allows it; foobar2000, while paused, neither allowed it nor said how long the song was.
+- **Untested:** headset buttons, two phones at once, one hour in a row, the screen reader, battery use, and this version on other phones.
+- On Linux the phone does not control the music.
+
+**When you update**
+
+- To control the music, update **both the PC and the phone**. With an older version on one side, the disc says so and the rest should work as before; that mix was only checked with automated tests.
+- Coming from 0.5.0 you also get what is in 0.5.1, 0.5.2 and 0.5.3, which were not released separately.
+
+## 0.5.3 · came with 0.6.0
+
+RustWaves works together with Radixdot, the island for Windows by the same author, which is not published yet. If you don't use it, nothing changes.
+
+- The island says they can hear you when your microphone is on, and its waves follow your voice. You can mute yourself from it. **It can never turn the microphone on.**
+- The two programs talk inside Windows, without using the network and without passing sound.
+
+## 0.5.2 · came with 0.6.0
+
+**New**
+
+- **A shortcut to mute yourself** from any program, Ctrl + Alt + M. You can change it or turn it off in the settings.
+- **Why won't it connect?** A page checks the network, the firewall and the virtual cable, and says what is missing. What it can, it fixes with one button.
+- **An Android quick button** to turn the microphone on without looking for the app.
+
+## 0.5.1 · came with 0.6.0
+
+The **X** no longer stops RustWaves on Windows: it hides it next to the clock and the sound goes on. On the phone, only the version number changes.
+
+**New**
+
+- **The X hides the window** and RustWaves keeps working. The first time, a notice says where it went.
+- **An icon next to the clock.** One click opens the window. A right-click opens a menu to mute the microphone, hear the PC on the phone, stop the phone's music, open the settings and update.
+- **To close it completely:** right-click the icon and choose **Quit RustWaves**.
+- **Start with Windows** now opens it hidden.
+- Opening it again shows the one that was already open, instead of an error.
+
+**Measured**
+
+On a single PC, with no phone connected: hidden, it barely uses the processor (16 ms in 10 s) and takes about 83 MB of memory, the same as with the window in view.
+
+**Not yet**
+
+- Tried on a single Windows 11 PC: by hand with the phone connected, and installing over 0.5.0 with `setup-rustwaves.exe`.
+- **Untested:** starting hidden after restarting the PC, the `.msi` while the window is hidden, running it as administrator, and several monitors with different scaling.
+- There is no icon on Linux: closing the window still stops RustWaves.
+
+**If you go back to 0.5.0**
+
+- Turn off **Start with Windows** first. 0.5.0 does not understand starting hidden and shows an error when you sign in. If that already happened, turn it off and on again in its settings.
 
 ## 0.5.0 · 2026-12-25
 

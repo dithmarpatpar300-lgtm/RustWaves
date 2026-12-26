@@ -4,6 +4,7 @@ use std::path::Path;
 
 use super::senal::Reaccion;
 use super::textos::Idioma;
+use crate::atajo::Teclas;
 
 const ARCHIVO: &str = "ajustes.txt";
 
@@ -14,12 +15,29 @@ pub struct Ajustes {
     pub reaccion: Reaccion,
     /// Si los bordes de los recuadros bailan con la voz.
     pub bordes: bool,
+    /// Ya se le contó que la X la deja junto al reloj.
+    pub avisado: bool,
+    /// El atajo para silenciarse, sus teclas y cómo avisa.
+    pub atajo: bool,
+    pub teclas: Teclas,
+    pub cartel: bool,
+    pub tono: bool,
 }
 
 impl Ajustes {
     /// Como viene: en el idioma que tenga Windows.
     pub fn de_fabrica(sistema: Idioma) -> Ajustes {
-        Ajustes { idioma: sistema, luz: true, reaccion: Reaccion::Normal, bordes: true }
+        Ajustes {
+            idioma: sistema,
+            luz: true,
+            reaccion: Reaccion::Normal,
+            bordes: true,
+            avisado: false,
+            atajo: false,
+            teclas: Teclas::DE_FABRICA,
+            cartel: true,
+            tono: false,
+        }
     }
 
     /// Lo que no se entiende se queda como viene de fábrica.
@@ -31,9 +49,17 @@ impl Ajustes {
                 "idioma=en" => a.idioma = Idioma::En,
                 "luz=0" => a.luz = false,
                 "bordes=0" => a.bordes = false,
+                "avisado=1" => a.avisado = true,
                 "reaccion=suave" => a.reaccion = Reaccion::Suave,
                 "reaccion=viva" => a.reaccion = Reaccion::Viva,
-                _ => {}
+                "atajo=1" => a.atajo = true,
+                "cartel=0" => a.cartel = false,
+                "tono=1" => a.tono = true,
+                otra => {
+                    if let Some(teclas) = otra.strip_prefix("teclas=").and_then(Teclas::de_texto) {
+                        a.teclas = teclas;
+                    }
+                }
             }
         }
         a
@@ -53,7 +79,11 @@ impl Ajustes {
             Reaccion::Viva => "viva",
         };
         let (luz, bordes) = (u8::from(self.luz), u8::from(self.bordes));
-        format!("{idioma}luz={luz}\nreaccion={reaccion}\nbordes={bordes}\n")
+        let avisado = if self.avisado { "avisado=1\n" } else { "" };
+        let (atajo, cartel, tono) = (u8::from(self.atajo), u8::from(self.cartel), u8::from(self.tono));
+        let teclas = self.teclas.a_texto();
+        let atajo = format!("atajo={atajo}\nteclas={teclas}\ncartel={cartel}\ntono={tono}\n");
+        format!("{idioma}luz={luz}\nreaccion={reaccion}\nbordes={bordes}\n{avisado}{atajo}")
     }
 
     pub fn cargar(carpeta: &Path) -> Ajustes {
@@ -74,7 +104,17 @@ mod pruebas {
     #[test]
     fn lo_guardado_vuelve_igual_y_lo_raro_no_estorba() {
         for sistema in [Idioma::Es, Idioma::En] {
-            let a = Ajustes { idioma: Idioma::En, luz: false, reaccion: Reaccion::Viva, bordes: false };
+            let a = Ajustes {
+                idioma: Idioma::En,
+                luz: false,
+                reaccion: Reaccion::Viva,
+                bordes: false,
+                avisado: true,
+                atajo: true,
+                teclas: Teclas { shift: true, tecla: 0x2E, ..Teclas::DE_FABRICA },
+                cartel: false,
+                tono: true,
+            };
             assert_eq!(Ajustes::de_texto(&a.a_texto(sistema), sistema), a);
             let fabrica = Ajustes::de_fabrica(sistema);
             assert_eq!(Ajustes::de_texto("idioma=xx\n???\n", sistema), fabrica);

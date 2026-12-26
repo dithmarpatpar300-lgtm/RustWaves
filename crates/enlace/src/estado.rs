@@ -9,10 +9,11 @@ use std::time::Duration;
 
 use novedad::Version;
 
+use crate::control::Control;
 use crate::voz::{Campos, TODOS, Voz};
 
 /// El primer byte lo distingue del sonido, que empieza por 1.
-const MARCA: u8 = 2;
+pub(crate) const MARCA: u8 = 2;
 const DEL_CELULAR: u8 = 0;
 const DE_LA_PC: u8 = 1;
 const DEL_MICROFONO: u8 = 2;
@@ -36,6 +37,9 @@ pub const CAP_POR_APP: u32 = 2;
 pub const CAP_MUSICA_A_PC: u32 = 4;
 /// La PC: el celular puede cambiar el volumen de lo que manda.
 pub const CAP_VOLUMEN: u32 = 8;
+/// La PC: el celular puede controlar su música y sus volúmenes, si ella le da
+/// permiso ([`Control`]).
+pub const CAP_CONTROL: u32 = 16;
 /// Bytes de un nombre (del celular o de su micrófono), como mucho.
 pub const MAX_NOMBRE: usize = 40;
 
@@ -143,6 +147,8 @@ pub enum Mensaje {
     /// manda (vacío, todo) y si una app no se deja copiar (vacío, no se sabe
     /// cuál).
     Envio { enviando: bool, parado: u16, fuente: String, negada: Option<String> },
+    /// Controlar la PC desde el celular.
+    Control(Control),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,23 +183,27 @@ fn leer_apps(cuantas: u8, mut resto: &[u8]) -> Option<Vec<App>> {
         if nombre.len() > MAX_NOMBRE {
             return None;
         }
-        let nombre = limpiar(std::str::from_utf8(nombre).ok()?);
+        let nombre = de_nombre(std::str::from_utf8(nombre).ok()?);
         apps.push(App { id: u16::from_be_bytes([*i0, *i1]), elegida: *elegida == 1, nombre });
         resto = sigue;
     }
     resto.is_empty().then_some(apps)
 }
 
-/// Deja solo lo que se puede enseñar, sin pasar de `MAX_NOMBRE` bytes.
-fn limpiar(nombre: &str) -> String {
+/// Deja solo lo que se puede enseñar, sin pasar de `tope` bytes.
+pub(crate) fn limpiar(texto: &str, tope: usize) -> String {
     let mut limpio = String::new();
-    for c in nombre.chars().filter(|c| !c.is_control()) {
-        if limpio.len() + c.len_utf8() > MAX_NOMBRE {
+    for c in texto.chars().filter(|c| !c.is_control()) {
+        if limpio.len() + c.len_utf8() > tope {
             break;
         }
         limpio.push(c);
     }
     limpio
+}
+
+fn de_nombre(texto: &str) -> String {
+    limpiar(texto, MAX_NOMBRE)
 }
 
 impl Mensaje {
@@ -203,11 +213,11 @@ impl Mensaje {
                 let (n, campos, voz) = pedido.map_or((0, 0, Voz::default()), |p| (p.n, p.campos, p.voz));
                 let ([n0, n1], [c0, c1]) = (n.to_be_bytes(), campos.to_be_bytes());
                 let cabeza = [MARCA, DEL_CELULAR, *mic as u8, n0, n1, c0, c1];
-                [&cabeza[..], &voz.empacar().to_be_bytes(), limpiar(nombre).as_bytes()].concat()
+                [&cabeza[..], &voz.empacar().to_be_bytes(), de_nombre(nombre).as_bytes()].concat()
             }
             Mensaje::Microfono { clase, respaldo, nombre } => {
                 let cabeza = [MARCA, DEL_MICROFONO, *clase as u8, u8::from(*respaldo)];
-                [&cabeza[..], limpiar(nombre).as_bytes()].concat()
+                [&cabeza[..], de_nombre(nombre).as_bytes()].concat()
             }
             Mensaje::Pc { modo, senal, escucha, visto, voz } => {
                 let [n0, n1] = visto.to_be_bytes();
@@ -237,7 +247,7 @@ impl Mensaje {
                 let cuantas = apps.len().min(MAX_APPS);
                 let mut bytes = vec![MARCA, DE_LAS_APPS, n0, n1, u8::from(*por_app), cuantas as u8];
                 for app in &apps[..cuantas] {
-                    let nombre = limpiar(&app.nombre);
+                    let nombre = de_nombre(&app.nombre);
                     bytes.extend(app.id.to_be_bytes());
                     bytes.extend([u8::from(app.elegida), nombre.len() as u8]);
                     bytes.extend(nombre.as_bytes());
@@ -270,12 +280,13 @@ impl Mensaje {
             }
             Mensaje::Envio { enviando, parado, fuente, negada } => {
                 let [n0, n1] = parado.to_be_bytes();
-                let fuente = limpiar(fuente);
+                let fuente = de_nombre(fuente);
                 let cabeza = [MARCA, DEL_ENVIO, u8::from(*enviando), n0, n1];
                 let medio = [u8::from(negada.is_some()), fuente.len() as u8];
-                let negada = negada.as_deref().map(limpiar).unwrap_or_default();
+                let negada = negada.as_deref().map(de_nombre).unwrap_or_default();
                 [&cabeza[..], &medio, fuente.as_bytes(), negada.as_bytes()].concat()
             }
+            Mensaje::Control(control) => control.codificar(),
         }
     }
 
@@ -299,7 +310,7 @@ impl Mensaje {
                     }
                     _ => return None,
                 };
-                Some(Mensaje::Celular { mic, pedido, nombre: limpiar(std::str::from_utf8(nombre).ok()?) })
+                Some(Mensaje::Celular { mic, pedido, nombre: de_nombre(std::str::from_utf8(nombre).ok()?) })
             }
             [MARCA, DEL_MICROFONO, clase, respaldo @ 0..=1, nombre @ ..] if nombre.len() <= MAX_NOMBRE => {
                 let clase = match clase {
@@ -308,7 +319,7 @@ impl Mensaje {
                     2 => Clase::Bluetooth,
                     _ => return None,
                 };
-                let nombre = limpiar(std::str::from_utf8(nombre).ok()?);
+                let nombre = de_nombre(std::str::from_utf8(nombre).ok()?);
                 Some(Mensaje::Microfono { clase, respaldo: *respaldo == 1, nombre })
             }
             // Los de largo fijo ignoran lo que sobre: es de un programa más nuevo.
@@ -377,7 +388,7 @@ impl Mensaje {
                 if fuente.len() > MAX_NOMBRE || negada.len() > MAX_NOMBRE || (*hay == 0 && !negada.is_empty()) {
                     return None;
                 }
-                let texto = |t| Some(limpiar(std::str::from_utf8(t).ok()?));
+                let texto = |t| Some(de_nombre(std::str::from_utf8(t).ok()?));
                 Some(Mensaje::Envio {
                     enviando: *enviando == 1,
                     parado: u16::from_be_bytes([*n0, *n1]),
@@ -385,7 +396,7 @@ impl Mensaje {
                     negada: if *hay == 1 { Some(texto(negada)?) } else { None },
                 })
             }
-            _ => None,
+            _ => Control::leer(bytes).map(Mensaje::Control),
         }
     }
 }

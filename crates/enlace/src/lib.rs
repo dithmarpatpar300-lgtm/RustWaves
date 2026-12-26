@@ -1,6 +1,7 @@
 //! Enlace cifrado y emparejado entre el celular y la PC.
 
 pub mod confianza;
+pub mod control;
 pub mod estado;
 pub mod identidad;
 pub mod invitacion;

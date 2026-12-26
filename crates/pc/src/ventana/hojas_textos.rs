@@ -6,7 +6,23 @@ use super::textos::aqui;
 
 pub struct TextosHojas {
     pub ajustes: &'static str,
-    nombres: [&'static str; 6],
+    nombres: [&'static str; 7],
+    /// «Atajo de teclado». `choca`, `escribe` («{}» es el carácter) y `sola`
+    /// dicen por qué no se puede.
+    pub callarte: &'static str,
+    pub silenciar: Paso,
+    pub elige_teclas: &'static str,
+    pub choca: &'static str,
+    pub escribe: &'static str,
+    pub sola: &'static str,
+    pub esperando: &'static str,
+    pub cancelar: &'static str,
+    pub cambiar: &'static str,
+    pub en_pantalla: Paso,
+    pub con_tono: Paso,
+    pub apagado: &'static str,
+    /// El cartelito: en silencio, ya te oyen y el micrófono apagado.
+    pub cartel: [&'static str; 3],
     pub si_no_conecta: &'static str,
     /// La banda de arriba.
     pub rayas: &'static str,
@@ -79,14 +95,36 @@ impl TextosHojas {
             Hoja::Efectos => self.nombres[3],
             Hoja::Conexion => self.nombres[4],
             Hoja::Ventana => self.nombres[5],
+            Hoja::Atajo => self.nombres[6],
         }
     }
 }
 
 pub const ES: TextosHojas = TextosHojas {
     ajustes: "Ajustes",
-    nombres: ["Cómo suena tu voz", "Ruido y pitidos", "Ajuste fino", "Efectos de voz", "Conexión", "Idioma y ventana"],
-    si_no_conecta: "Si no conecta",
+    nombres: [
+        "Cómo suena tu voz",
+        "Ruido y pitidos",
+        "Ajuste fino",
+        "Efectos de voz",
+        "Conexión",
+        "Idioma y ventana",
+        "Atajo de teclado",
+    ],
+    callarte: "Callarte sin buscar la ventana",
+    silenciar: ("Silenciar y volver a hablar", "Funciona en cualquier programa."),
+    elige_teclas: "Pulsa las teclas que quieras. Esc cancela.",
+    choca: "Otro programa usa esas teclas. Elige otras.",
+    escribe: "Con esas teclas escribes «{}». Elige otras.",
+    sola: "Agrega Ctrl, Alt o Win.",
+    esperando: "Esperando…",
+    cancelar: "Cancelar",
+    cambiar: "Cambiar",
+    en_pantalla: ("Avisarme en pantalla", "Un cartelito corto, abajo al centro."),
+    con_tono: ("Avisarme con un tono", "Solo lo oyes tú."),
+    apagado: "Apagado",
+    cartel: ["Micrófono en silencio", "Ya te oyen", "Enciéndelo en tu celular"],
+    si_no_conecta: "Ayuda › ¿No conecta?",
     rayas: "Las rayas son el límite: lo que suena más bajo, se quita.",
     te_oyes: "Te oyes en esta PC.",
     sin_cable: aqui(
@@ -176,8 +214,22 @@ pub const EN: TextosHojas = TextosHojas {
         "Voice effects",
         "Connection",
         "Language and window",
+        "Keyboard shortcut",
     ],
-    si_no_conecta: "If it won't connect",
+    callarte: "Mute yourself without finding the window",
+    silenciar: ("Mute and talk again", "Works in any program."),
+    elige_teclas: "Press the keys you want. Esc cancels.",
+    choca: "Another program uses those keys. Choose others.",
+    escribe: "With those keys you type “{}”. Choose others.",
+    sola: "Add Ctrl, Alt or Win.",
+    esperando: "Waiting…",
+    cancelar: "Cancel",
+    cambiar: "Change",
+    en_pantalla: ("Tell me on screen", "A short notice, bottom center."),
+    con_tono: ("Tell me with a tone", "Only you hear it."),
+    apagado: "Off",
+    cartel: ["Microphone muted", "They hear you", "Turn on your phone's mic"],
+    si_no_conecta: "Help › Not connecting?",
     rayas: "The dashes are the limit: anything quieter is removed.",
     te_oyes: "You hear yourself on this PC.",
     sin_cable: aqui(

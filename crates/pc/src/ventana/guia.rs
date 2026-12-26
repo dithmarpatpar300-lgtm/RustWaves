@@ -69,7 +69,7 @@ fn paso(ui: &Ui, x: f32, y: f32, ancho: f32, n: usize, que: (&str, &str), estado
     y + (19.0 + alto).max(26.0)
 }
 
-fn codigo(ui: &Ui, caja: Rect, contenido: &str) {
+pub(super) fn codigo(ui: &Ui, caja: Rect, contenido: &str) {
     ui.painter().rect_filled(caja, CornerRadius::same(10), Color32::WHITE);
     let Ok(qr) = QrCode::new(contenido) else { return };
     let lado = qr.width();
@@ -87,7 +87,7 @@ fn codigo(ui: &Ui, caja: Rect, contenido: &str) {
 }
 
 /// El hueco punteado que ocupa el sitio del código, con el porqué.
-fn sin_codigo(ui: &Ui, caja: Rect, que: &str) {
+pub(super) fn sin_codigo(ui: &Ui, caja: Rect, que: &str) {
     let esquinas = [caja.left_top(), caja.right_top(), caja.right_bottom(), caja.left_bottom(), caja.left_top()];
     ui.painter().extend(Shape::dashed_line(&esquinas, Stroke::new(1.0, velo(0.25)), 5.0, 4.0));
     let mut trabajo = LayoutJob::simple(que.to_string(), letra(13.0), MEDIA, 176.0);

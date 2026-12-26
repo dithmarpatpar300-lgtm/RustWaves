@@ -7,14 +7,19 @@ use std::sync::{Arc, LazyLock, Mutex};
 use audio::MUESTRAS_MUSICA;
 use audio::bandas::Bandas;
 use enlace::Error;
-use enlace::estado::{CAP_PARLANTE, Clase, Escucha, Mic, Modo};
+use enlace::control::{Mira, Orden};
+use enlace::estado::{CAP_CONTROL, CAP_PARLANTE, Clase, Escucha, Mic, Modo};
 use enlace::identidad::Identidad;
 use enlace::voz::Voz;
+use novedad::Version;
 
 use crate::cliente::{Cliente, Estado, PcGuardada};
 
 /// Lo que responde `estado` para un número que no existe.
 pub const SIN_CLIENTE: i32 = -1;
+
+/// La primera versión de la PC que sabe de control.
+const CON_CONTROL: Version = Version { mayor: 0, menor: 6, parche: 0 };
 
 static CLIENTES: LazyLock<Mutex<HashMap<i64, Arc<Cliente>>>> = LazyLock::new(Default::default);
 static SIGUIENTE: AtomicI64 = AtomicI64::new(1);
@@ -38,10 +43,17 @@ pub fn identidad_nueva() -> Result<Vec<u8>, Error> {
     Ok(Identidad::nueva()?.a_bytes())
 }
 
-/// Devuelve el número del cliente y la PC para guardar.
-pub fn emparejar(identidad: &[u8], qr: &str) -> Result<(i64, String), Error> {
-    let (cliente, pc) = Cliente::emparejar(Identidad::de_bytes(identidad)?, qr)?;
+/// Devuelve el número del cliente y la PC para guardar. `anterior`: lo que ya
+/// estaba guardado, o vacío.
+pub fn emparejar(identidad: &[u8], qr: &str, anterior: &str) -> Result<(i64, String), Error> {
+    let anterior = PcGuardada::de_texto(anterior).ok();
+    let (cliente, pc) = Cliente::emparejar(Identidad::de_bytes(identidad)?, qr, anterior)?;
     Ok((guardar(cliente), pc.a_texto()))
+}
+
+/// Lo que hay que guardar ahora de su PC; vacío si el número no existe.
+pub fn pc_guardada(id: i64) -> String {
+    cliente(id).map(|c| c.guardada().a_texto()).unwrap_or_default()
 }
 
 pub fn reconectar(identidad: &[u8], pc: &str) -> Result<i64, Error> {
@@ -252,6 +264,115 @@ fn empacar(bandas: &Mutex<Bandas>, muestras: impl Iterator<Item = f32>) -> i64 {
     let [grave, medio, agudo] = bandas.ritmos().map(|r| r * 6.0);
     let bytes = [graves, medios, agudos, grave, medio, agudo, 0.0, 0.0];
     i64::from_le_bytes(bytes.map(|v| v.round() as u8))
+}
+
+/// `que`: 0 nada, 1 la barra, 2 la hoja. `programa`: -1, el que ya estaba; 0, el
+/// que diga la PC; desde 1, ese. Lo imposible se ignora, aquí y en los dos
+/// siguientes.
+pub fn control_mirar(id: i64, que: i32, baile: bool, programa: i32) {
+    let que = match que {
+        0 => Mira::Nada,
+        1 => Mira::Barra,
+        2 => Mira::Hoja,
+        _ => return,
+    };
+    // -1: el que ya estaba elegido.
+    let Ok(programa) = (programa != -1).then(|| u16::try_from(programa)).transpose() else {
+        return;
+    };
+    if let Some(cliente) = cliente(id) {
+        cliente.mirar(que, baile, programa);
+    }
+}
+
+/// `orden`: 0 pausar, 1 seguir, 2 anterior, 3 siguiente.
+pub fn control_mandar(id: i64, programa: i32, orden: i32) {
+    let orden = match orden {
+        0 => Orden::Pausar,
+        1 => Orden::Seguir,
+        2 => Orden::Anterior,
+        3 => Orden::Siguiente,
+        _ => return,
+    };
+    if let (Some(cliente), Ok(programa)) = (cliente(id), u16::try_from(programa)) {
+        cliente.mandar(programa, orden);
+    }
+}
+
+/// Lleva la canción de ese programa a `ms`.
+pub fn control_saltar(id: i64, programa: i32, ms: i64) {
+    if let (Some(cliente), Ok(programa), Ok(ms)) = (cliente(id), u16::try_from(programa), u32::try_from(ms)) {
+        cliente.mandar(programa, Orden::IrA(ms));
+    }
+}
+
+/// `programa`: 0, toda la PC. `valor`: de 0 a 100.
+pub fn control_mover(id: i64, programa: i32, valor: i32) {
+    if let (Some(cliente), Ok(programa), Ok(valor)) = (cliente(id), u16::try_from(programa), u8::try_from(valor)) {
+        cliente.mover(programa, valor);
+    }
+}
+
+/// Todo lo que la pantalla enseña del control, una línea por cosa y los campos
+/// separados por tabuladores. El formato está en `Nativo.kt`. Vacío sin conexión.
+pub fn control(id: i64) -> String {
+    let Some(cliente) = cliente(id) else {
+        return String::new();
+    };
+    let Some(visto) = cliente.control() else {
+        return String::new();
+    };
+    let equipo = cliente.equipo();
+    let sabe = equipo.map_or(-1, |e| i32::from(e.capacidades & CAP_CONTROL != 0));
+    // La versión delata a una PC anterior; el sistema no viaja, así que de una
+    // nueva que no sabe (Linux, por ejemplo) no se sabe el porqué.
+    let anterior = equipo.is_some_and(|e| e.capacidades & CAP_CONTROL == 0 && e.version < CON_CONTROL);
+    let motivo = if anterior { 1 } else { -1 };
+    let puede = visto.puede.map_or(-1, i32::from);
+    let (orden, n) = visto.orden;
+    let mut texto = format!("{sabe}\t{motivo}\t{puede}\t{}\t{n}", orden as u8);
+    let si = u8::from;
+    if let Some(m) = visto.medio {
+        texto.push_str(&format!(
+            "\nmedio\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            m.id,
+            si(m.suena),
+            si(m.pausa),
+            si(m.anterior),
+            si(m.siguiente),
+            si(m.salta),
+            m.caratula,
+            m.va,
+            m.dura,
+            m.programa,
+            m.titulo,
+            m.artista,
+        ));
+    }
+    for f in visto.medios {
+        texto.push_str(&format!("\nfuente\t{}\t{}\t{}\t{}", f.id, si(f.suena), f.programa, f.titulo));
+    }
+    if let Some(v) = visto.pc {
+        texto.push_str(&format!("\npc\t{}\t{}\t{}", v.valor, si(v.mudo), si(visto.solo_celular)));
+    }
+    for p in visto.programas {
+        let (v, en_celular) = (p.volumen, si(p.en_celular));
+        texto.push_str(&format!("\nprograma\t{}\t{}\t{}\t{en_celular}\t{}", p.id, v.valor, si(v.mudo), p.nombre));
+    }
+    texto
+}
+
+/// La carátula de número `numero`, si es la que ha llegado.
+pub fn control_caratula(id: i64, numero: i32) -> Option<Vec<u8>> {
+    cliente(id)?.control_caratula(u16::try_from(numero).ok()?)
+}
+
+/// Las bandas de la PC, empaquetadas como en [`onda_pc`]; 0 si no llegan.
+pub fn control_baile(id: i64) -> i64 {
+    let Some([a, b, c, d, e, f]) = cliente(id).and_then(|c| c.control_baile()) else {
+        return 0;
+    };
+    i64::from_le_bytes([a, b, c, d, e, f, 0, 0])
 }
 
 pub fn cerrar(id: i64) {

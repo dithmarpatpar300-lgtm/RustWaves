@@ -7,9 +7,12 @@
 //! Siempre empieza hablando y a los 2 s pasa al estado pedido, así se ve
 //! también el apagado de la onda. `emparejar` y `emparejarsinred` son la
 //! primera vez; `ayuda`, `ayudapar` y `ayudados`, «Cómo configurarlo» (con
-//! `cable` se abre sola), y `conecta`, «Si no conecta». Los estados `celulares`,
+//! `cable` se abre sola), y `conecta`, `conectabien` y `conectado`, «¿No
+//! conecta?» (con un problema; con todo bien, que a los 10 s dice qué mirar; y
+//! ya conectado). `porcable`, `porcablecodigo`, `porcablepublica` y
+//! `porcablelisto`, «Conectar por cable». Los estados `celulares`,
 //! `preguntar`, `noguardo` y `ninguno` abren la lista de celulares; `portada`,
-//! `comosuena`, `ruido`, `fino`, `efectos`, `conexion` y `ventana`, los ajustes
+//! `comosuena`, `ruido`, `fino`, `efectos`, `conexion`, `ventana` y `atajo`, los ajustes
 //! (`portadanueva`, con una versión nueva). Con
 //! `cruda`, el celular captura «Sin tratar». `cablemic`, `bluetooth` y
 //! `respaldo` cambian el micrófono que dice usar. `acerca`, `nueva`, `aldia`,
@@ -20,24 +23,62 @@
 //! `llegaapps`, `llegavieja`, `negada`, `negadauna`, `cortado`,
 //! `llegasinsalida` y `llegamuchas`, con siete salidas. Lo que no cabe en «Por
 //! app», con `porappmas`.
+//!
+//! El menú de junto al reloj (solo en Windows), abierto en medio de la pantalla
+//! y sin poner el icono: `menu`, `menumudo`, `menuoye`, `menumusica`,
+//! `menunueva` y `menunadie`.
 
 use std::f32::consts::TAU;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use audio::bandas::Bandas;
+use eframe::egui::ViewportId;
 use novedad::{Archivo, Aviso, Novedad, Version};
 use pc::actualizar::{Busqueda, Cambio, Copia, Vista as Busquedas, ahora};
 use enlace::estado::{App, CAP_MUSICA_A_PC, Clase, Equipo, Mic, Modo};
 use enlace::identidad::Identidad;
 use enlace::voz::{CAPTURA, Captura, Voz};
+use pc::conecta::{Categoria, Cortafuegos, PRIVADO, Red, Regla, Sistema, UDP};
 use pc::fichas::{self, Fecha, Ficha};
 use pc::motor::{Conexion, FalloCodigo, Llegada, Orden, VIGENCIA_QR, Vista};
 use pc::ventana::{Fuente, Hoja, Pestana, Ventana, como_abrir};
 use pc::{Aparato, Mezcla, cerrojo};
 #[cfg(windows)]
 use pc::{instalar, ventana::Idioma};
+
+/// Una PC de mentira para «¿No conecta?»: con la regla o sin ella, y la red
+/// privada o pública.
+struct Sana {
+    regla: bool,
+    publica: bool,
+}
+
+impl Sistema for Sana {
+    fn programa(&self) -> String {
+        "rustwaves".into()
+    }
+
+    fn red(&self, _: Option<IpAddr>) -> Option<Red> {
+        let categoria = if self.publica { Categoria::Publica } else { Categoria::Privada };
+        Some(Red { nombre: "Casa".into(), categoria })
+    }
+
+    fn cortafuegos(&self) -> Option<Cortafuegos> {
+        let programa = self.programa();
+        let regla = Regla { programa, activa: true, entrada: true, permite: true, protocolo: UDP, perfiles: PRIVADO };
+        let reglas = if self.regla { vec![regla] } else { Vec::new() };
+        Some(Cortafuegos { encendido: PRIVADO, cierra_todo: 0, reglas })
+    }
+
+    fn permitir(&self) -> bool {
+        false
+    }
+
+    fn cerrar(&self, _: u32) {}
+}
 
 /// Lo que se sabría de versiones nuevas en cada estado.
 struct Buscada(Busquedas);
@@ -66,7 +107,7 @@ fn buscada(estado: &str) -> Busquedas {
         "aldia" => v.aviso = Some(Aviso::AlDia),
         "buscando" => v.buscando = true,
         "sincomprobar" => v.aviso = Some(Aviso::NoValida),
-        "nueva" | "portadanueva" | "bajando" | "instalando" | "hecho" | "volvio" => {
+        "nueva" | "portadanueva" | "menunueva" | "bajando" | "instalando" | "hecho" | "volvio" => {
             let version = Version { menor: Version::ESTA.menor + 1, parche: 0, ..Version::ESTA };
             v.memoria.vista = version;
             let novedad = Novedad {
@@ -132,6 +173,9 @@ impl Fuente for Mentira {
                 ficha.voz =
                     if de_la_mezcla { self.mezcla.ajustar(pedida, campos) } else { ficha.voz.aplicar(pedida, campos) };
             }
+            Orden::Controla(huella, si) => {
+                cerrojo(&self.vista).fichas.entry(huella).or_default().controla = si;
+            }
             Orden::Renombrar(huella, nombre) => {
                 cerrojo(&self.vista).fichas.entry(huella).or_default().apodo = fichas::apodo(&nombre);
             }
@@ -189,7 +233,7 @@ fn invitacion() -> (String, Instant) {
 
 fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
     match estado {
-        "mudo" => mezcla.fijar_modo(Modo::Silenciado),
+        "mudo" | "menumudo" => mezcla.fijar_modo(Modo::Silenciado),
         "prueba" => mezcla.fijar_modo(Modo::Prueba),
         "apagado" => v.mic = Mic::Apagado,
         "cablemic" => v.usado = Some((Clase::Cable, false, String::new())),
@@ -211,9 +255,22 @@ fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
         "noguardo" => v.sin_olvidar = v.conocidos.clone(),
         "noolvido" => v.no_se_olvido = true,
         "sinescucha" => (v.sin_escucha, v.conexion) = (true, Conexion::Esperando),
-        "ninguno" => (v.conocidos, v.huella, v.conexion) = (Vec::new(), None, Conexion::Esperando),
+        "conecta" => (v.conexion, v.cable) = (Conexion::Esperando, false),
+        "conectabien" => v.conexion = Conexion::Esperando,
+        // «Conectar por cable»: sin cable, con él y sin celular, y conectado.
+        "porcable" => (v.conexion, v.mic) = (Conexion::Esperando, Mic::Apagado),
+        "porcablecodigo" => {
+            (v.conexion, v.mic, v.direccion) = (Conexion::Esperando, Mic::Apagado, "10.0.0.2:47800".parse().ok());
+            v.invitacion = Some(invitacion());
+        }
+        "porcablepublica" => {
+            (v.conexion, v.mic, v.direccion) = (Conexion::Esperando, Mic::Apagado, "10.0.0.2:47800".parse().ok());
+        }
+        "porcablelisto" => v.direccion = "10.0.0.2:47800".parse().ok(),
+        "ninguno" | "menunadie" => (v.conocidos, v.huella, v.conexion) = (Vec::new(), None, Conexion::Esperando),
         // El parlante: sonando, o pedido sin que el celular lo confirme.
         "suena" => (v.parlante, v.oido) = (true, true),
+        "menuoye" => (v.parlante, v.oido, v.mic) = (true, true, Mic::Apagado),
         "abre" => (v.parlante, v.mic) = (true, Mic::Apagado),
         // «Por app»: con una elegida, sin elegir y sin nada sonando.
         "porapp" | "porappsin" | "porappnada" | "porappmas" => {
@@ -230,7 +287,7 @@ fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
         }
         // Lo que llega del celular.
         "llegaespera" | "llega" | "llegaapps" | "llegavieja" | "negada" | "negadauna" | "cortado" | "llegasinsalida"
-        | "llegamuchas" => {
+        | "llegamuchas" | "menumusica" => {
             v.mic = Mic::Apagado;
             v.llegada = match estado {
                 "llegaespera" | "llegavieja" => Llegada::Espera,
@@ -369,6 +426,7 @@ fn main() -> Result<(), eframe::Error> {
         "efectos" => Some(Hoja::Efectos),
         "conexion" => Some(Hoja::Conexion),
         "ventana" => Some(Hoja::Ventana),
+        "atajo" => Some(Hoja::Atajo),
         _ => None,
     };
     let novedad = buscada(&estado);
@@ -393,14 +451,21 @@ fn main() -> Result<(), eframe::Error> {
             thread::spawn(move || {
                 thread::sleep(Duration::from_secs(2));
                 pasar_a(&estado, &mut cerrojo(&vista), &mezcla);
-                ctx.request_repaint();
+                ctx.request_repaint_of(ViewportId::ROOT);
             });
             let mut ventana = Ventana::nueva(cc, fuente, carpeta, pestana).con_busqueda(Box::new(Buscada(novedad)));
             if en_acerca {
                 ventana = ventana.en_acerca();
             }
-            if estado_inicial == "conecta" {
-                ventana = ventana.en_conecta();
+            if ["conecta", "conectabien", "conectado"].contains(&estado_inicial.as_str()) {
+                let sistema = Sana { regla: estado_inicial != "conecta", publica: false };
+                ventana = ventana.en_conecta().con_sistema(Arc::new(sistema));
+            }
+            if estado_inicial.starts_with("porcable") {
+                let es_usb: fn(IpAddr) -> bool =
+                    if estado_inicial == "porcable" { |_| false } else { |_| true };
+                let sistema = Sana { regla: true, publica: estado_inicial == "porcablepublica" };
+                ventana = ventana.en_cable(es_usb).con_sistema(Arc::new(sistema));
             }
             // Si llega algo, cambia sola; en estos hay que ponerla.
             if ["llegaespera", "llegavieja", "cortado"].contains(&estado_inicial.as_str()) {
@@ -408,6 +473,10 @@ fn main() -> Result<(), eframe::Error> {
             }
             if estado_inicial.starts_with("ayuda") {
                 ventana = ventana.en_ayuda();
+            }
+            #[cfg(windows)]
+            if estado_inicial.starts_with("menu") {
+                ventana = ventana.con_el_menu(pc::bandeja::lugar((1000, 800)));
             }
             Ok(Box::new(match (hoja, lista) {
                 (Some(hoja), _) => ventana.en_ajustes(hoja),

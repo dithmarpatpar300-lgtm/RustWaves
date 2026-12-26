@@ -22,20 +22,113 @@ pub extern "system" fn Java_pe_rustwaves_Nativo_identidadNueva<'a>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// Devuelve «número huella dirección».
+/// Devuelve «número huella dirección», y las demás direcciones en otra línea.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_pe_rustwaves_Nativo_emparejar<'a>(
     mut env: EnvUnowned<'a>,
     _: JObject<'a>,
     identidad: JByteArray<'a>,
     qr: JString<'a>,
+    anterior: JString<'a>,
 ) -> JString<'a> {
     env.with_env(|env| -> Result<_, Error> {
         let identidad = env.convert_byte_array(&identidad)?;
-        let (id, pc) = puerta::emparejar(&identidad, &qr.try_to_string(env)?).map_err(fallo)?;
+        let anterior = anterior.try_to_string(env)?;
+        let (id, pc) = puerta::emparejar(&identidad, &qr.try_to_string(env)?, &anterior).map_err(fallo)?;
         JString::from_str(env, format!("{id} {pc}"))
     })
     .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_pcGuardada<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+) -> JString<'a> {
+    env.with_env(|env| -> Result<_, Error> { JString::from_str(env, puerta::pc_guardada(id)) })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_controlMirar<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    que: jint,
+    baile: jboolean,
+    programa: jint,
+) {
+    puerta::control_mirar(id, que, baile, programa);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_controlMandar<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    programa: jint,
+    orden: jint,
+) {
+    puerta::control_mandar(id, programa, orden);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_controlSaltar<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    programa: jint,
+    ms: jlong,
+) {
+    puerta::control_saltar(id, programa, ms);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_controlMover<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    programa: jint,
+    valor: jint,
+) {
+    puerta::control_mover(id, programa, valor);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_control<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+) -> JString<'a> {
+    env.with_env(|env| -> Result<_, Error> { JString::from_str(env, puerta::control(id)) })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// `null` si esa carátula no está.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_controlCaratula<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    numero: jint,
+) -> JByteArray<'a> {
+    env.with_env(|env| -> Result<_, Error> {
+        match puerta::control_caratula(id, numero) {
+            Some(imagen) => env.byte_array_from_slice(&imagen),
+            None => Ok(JByteArray::default()),
+        }
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_controlBaile<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+) -> jlong {
+    puerta::control_baile(id)
 }
 
 #[unsafe(no_mangle)]

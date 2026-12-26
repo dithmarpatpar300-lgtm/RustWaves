@@ -1,26 +1,30 @@
 //! El celular, sin celular: su cliente contra la PC de verdad en 127.0.0.1.
 
-use std::net::SocketAddr;
+use std::collections::HashMap;
+use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
-use std::thread::sleep;
+use std::thread::{sleep, spawn};
 use std::time::{Duration, Instant};
 
 use audio::codec::{CodificadorMusica, DecodificadorMusica};
 use audio::trama::{CABECERA, Trama};
 use audio::{MAX_CARGA, MUESTRAS_MUSICA};
 use enlace::confianza::Confianza;
+use enlace::control::{Caso, Control, Fuente, Medio, Mira, Orden, Programa, Volumen};
 use enlace::estado::{
-    App, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo, Escucha, Mensaje, Mic, Modo,
+    App, CAP_CONTROL, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo, Escucha, Mensaje, Mic,
+    Modo,
 };
 use novedad::Version;
-use enlace::identidad::Identidad;
+use enlace::identidad::{Huella, Identidad};
 use enlace::sesion::{Servidor, Sesion};
 use enlace::voz::{RUIDO, VOLUMEN, Voz};
 use pc::recepcion::Aviso;
 use pc::{Destino, Mezcla, Salida, abrir};
-use rustwaves::{Cliente, Estado, PcGuardada};
+use rustwaves::{Cliente, EnControl, Estado, PcGuardada, Resultado, puerta};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
@@ -158,7 +162,7 @@ fn esperar(cliente: &Cliente, estado: Estado, plazo: u64) {
 }
 
 fn emparejar(pc: &Pc) -> (Cliente, PcGuardada) {
-    let (cliente, guardada) = Cliente::emparejar(Identidad::nueva().unwrap(), &pc.qr()).unwrap();
+    let (cliente, guardada) = Cliente::emparejar(Identidad::nueva().unwrap(), &pc.qr(), None).unwrap();
     esperar(&cliente, Estado::Conectado, 5);
     (cliente, guardada)
 }
@@ -434,8 +438,9 @@ fn unos_ajustes_que_no_se_entienden_no_borran_los_que_habia() {
 fn el_celular_y_la_pc_se_dicen_que_son() {
     let pc = Pc::abrir("equipo");
     let (cliente, _) = emparejar(&pc);
-    // Esta PC no captura, así que no ofrece el parlante; tocar lo del celular, sí.
-    let suyo = Equipo { version: Version::ESTA, capacidades: CAP_MUSICA_A_PC | CAP_VOLUMEN };
+    // Esta PC no captura, así que no ofrece el parlante; tocar lo del celular, sí. Que la controlen, solo en Windows.
+    let control = if cfg!(windows) { CAP_CONTROL } else { 0 };
+    let suyo = Equipo { version: Version::ESTA, capacidades: CAP_MUSICA_A_PC | CAP_VOLUMEN | control };
     hasta("el celular sabe qué PC es", || cliente.equipo() == Some(suyo));
     let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC;
     let del_celular = Equipo { version: Version::ESTA, capacidades };
@@ -763,9 +768,645 @@ fn reemplazado_no_insiste() {
 
 #[test]
 fn sin_pc_lo_dice_y_sigue_intentando() {
-    let pc = PcGuardada { huella: Identidad::nueva().unwrap().huella(), direccion: "127.0.0.1:9".parse().unwrap() };
+    let pc = PcGuardada::nueva(Identidad::nueva().unwrap().huella(), "127.0.0.1:9".parse().unwrap());
     let cliente = Cliente::reconectar(Identidad::nueva().unwrap(), pc).unwrap();
     assert_eq!(cliente.estado(), Estado::Conectando);
     cliente.enviar(&[0; 480]);
     esperar(&cliente, Estado::SinPc, 25);
+}
+
+// --- Varias direcciones de la misma PC. ---
+
+fn direccion(n: u16) -> SocketAddr {
+    format!("127.0.0.1:{n}").parse().unwrap()
+}
+
+/// Lo guardado con estas direcciones, la primera delante.
+fn guardada_con(huella: Huella, direcciones: &[SocketAddr]) -> PcGuardada {
+    let otras: String = direcciones[1..].iter().map(|d| format!(" {d}")).collect();
+    PcGuardada::de_texto(&format!("{huella} {}\n{huella}{otras}", direcciones[0])).unwrap()
+}
+
+#[test]
+fn lo_guardado_por_la_0_5_se_lee_igual() {
+    let huella = Identidad::nueva().unwrap().huella();
+    let antes = format!("{huella} 127.0.0.1:1");
+    let pc = PcGuardada::de_texto(&antes).unwrap();
+    assert_eq!(pc.direcciones(), [direccion(1)]);
+    assert_eq!(pc.a_texto(), antes);
+    // Las demás van en su línea; la primera, como siempre.
+    let pc = guardada_con(huella, &[direccion(1), direccion(2)]);
+    assert_eq!(pc.a_texto(), format!("{antes}\n{huella} 127.0.0.1:2"));
+    assert_eq!(PcGuardada::de_texto(&pc.a_texto()).unwrap(), pc);
+    // Lo que no se entiende, se repite o sobra no se lleva la buena.
+    let muchas = format!("{antes}\n{huella} nada 127.0.0.1:1 127.0.0.1:2 127.0.0.1:3 127.0.0.1:4 127.0.0.1:5");
+    assert_eq!(PcGuardada::de_texto(&muchas).unwrap().direcciones(), [1, 2, 3, 4].map(direccion));
+    for rara in ["", "basura", "basura 127.0.0.1:2"] {
+        assert_eq!(PcGuardada::de_texto(&format!("{antes}\n{rara}")).unwrap().direcciones(), [direccion(1)]);
+    }
+    // Las de otra PC, que quedaron ahí al emparejar con un programa anterior, no.
+    let otra = Identidad::nueva().unwrap().huella();
+    let mezcla = format!("{antes}\n{otra} 127.0.0.1:2");
+    assert_eq!(PcGuardada::de_texto(&mezcla).unwrap().direcciones(), [direccion(1)]);
+}
+
+#[test]
+fn un_codigo_de_la_misma_pc_suma_su_direccion_y_el_de_otra_empieza_de_cero() {
+    let pc = Pc::abrir("suma");
+    let suya = pc.servidor().direccion();
+    let (cliente, sola) = emparejar(&pc);
+    drop(cliente);
+    let empareja = |antes: PcGuardada| {
+        let (cliente, guardada) = Cliente::emparejar(Identidad::nueva().unwrap(), &pc.qr(), Some(antes)).unwrap();
+        assert_eq!(cliente.guardada(), guardada);
+        guardada
+    };
+    let llena = guardada_con(sola.huella, &[1, 2, 3, 4].map(direccion));
+    assert_eq!(empareja(llena).direcciones(), [suya, direccion(1), direccion(2), direccion(3)]);
+    let ya_estaba = guardada_con(sola.huella, &[direccion(1), suya]);
+    assert_eq!(empareja(ya_estaba).direcciones(), [suya, direccion(1)]);
+    let otra = guardada_con(Identidad::nueva().unwrap().huella(), &[direccion(1), direccion(2)]);
+    assert_eq!(empareja(otra).direcciones(), [suya]);
+}
+
+/// Un celular ya emparejado, cerrado, con la identidad a mano para volver.
+fn conocido(pc: &Pc) -> (Vec<u8>, PcGuardada) {
+    let identidad = Identidad::nueva().unwrap().a_bytes();
+    let (cliente, guardada) = Cliente::emparejar(Identidad::de_bytes(&identidad).unwrap(), &pc.qr(), None).unwrap();
+    drop(cliente);
+    (identidad, guardada)
+}
+
+fn volver(identidad: &[u8], guardada: PcGuardada) -> Cliente {
+    Cliente::reconectar(Identidad::de_bytes(identidad).unwrap(), guardada).unwrap()
+}
+
+#[test]
+fn vuelve_por_la_segunda_direccion_si_la_primera_no_contesta() {
+    let pc = Pc::abrir("segunda");
+    let (identidad, guardada) = conocido(&pc);
+    let suya = pc.servidor().direccion();
+    // Recibe y no contesta nunca, como la del cable ya desenchufado.
+    let enchufe = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let muerta = enchufe.local_addr().unwrap();
+    let cliente = volver(&identidad, guardada_con(guardada.huella, &[muerta, suya]));
+    // Sin acortar el plazo de la primera serían 10 s.
+    esperar(&cliente, Estado::Conectado, 5);
+    // La que sirvió pasa delante.
+    assert_eq!(cliente.guardada().direcciones(), [suya, muerta]);
+}
+
+#[test]
+fn otro_equipo_en_una_direccion_no_cuenta() {
+    let pc = Pc::abrir("la-mia");
+    let otra = Pc::abrir("la-ajena");
+    let (identidad, guardada) = conocido(&pc);
+    let (ajena, suya) = (otra.servidor().direccion(), pc.servidor().direccion());
+    let cliente = volver(&identidad, guardada_con(guardada.huella, &[ajena, suya]));
+    esperar(&cliente, Estado::Conectado, 5);
+    assert_eq!(cliente.guardada().direcciones(), [suya, ajena]);
+    assert_eq!(otra.conexiones.load(Ordering::Relaxed), 0);
+    // Solo su PC puede decir que ya no lo conoce.
+    let extrano = Identidad::nueva().unwrap().a_bytes();
+    let rechazado = volver(&extrano, guardada_con(guardada.huella, &[ajena, suya]));
+    esperar(&rechazado, Estado::Olvidado, 5);
+}
+
+/// Una red lenta delante de la PC: cada paquete tarda `tarda` en cada sentido.
+/// Con `cerrada` puesta no entra nadie nuevo, pero lo abierto sigue, y se anota
+/// cuándo llama cada uno.
+fn red_lenta(pc: SocketAddr, tarda: Duration) -> (SocketAddr, Arc<AtomicBool>, Receiver<Instant>) {
+    let frente = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
+    let direccion = frente.local_addr().unwrap();
+    let cerrada = Arc::new(AtomicBool::new(false));
+    let (anota, llamadas) = channel();
+    // Todo espera lo mismo, así que una sola cola guarda el orden.
+    let (cola, por_salir) = channel::<(Instant, Vec<u8>, Arc<UdpSocket>, SocketAddr)>();
+    spawn(move || {
+        for (cuando, datos, por, a) in por_salir {
+            sleep(cuando.saturating_duration_since(Instant::now()));
+            let _ = por.send_to(&datos, a);
+        }
+    });
+    let sin_sitio = cerrada.clone();
+    spawn(move || {
+        let mut hacia = HashMap::<SocketAddr, Arc<UdpSocket>>::new();
+        let mut datos = [0; 65536];
+        loop {
+            // En Windows, mandar a uno que ya cerró deja un error en la siguiente.
+            let Ok((n, celular)) = frente.recv_from(&mut datos) else { continue };
+            let por = match hacia.get(&celular) {
+                Some(por) => por.clone(),
+                None if sin_sitio.load(Ordering::Relaxed) => {
+                    let _ = anota.send(Instant::now());
+                    continue;
+                }
+                None => {
+                    let por = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
+                    hacia.insert(celular, por.clone());
+                    let (vuelve, cola, frente) = (por.clone(), cola.clone(), frente.clone());
+                    spawn(move || {
+                        let mut datos = [0; 65536];
+                        loop {
+                            let Ok((n, _)) = vuelve.recv_from(&mut datos) else { continue };
+                            let _ = cola.send((Instant::now() + tarda, datos[..n].to_vec(), frente.clone(), celular));
+                        }
+                    });
+                    por
+                }
+            };
+            let _ = cola.send((Instant::now() + tarda, datos[..n].to_vec(), por, pc));
+        }
+    });
+    (direccion, cerrada, llamadas)
+}
+
+/// El plazo corto es para la primera vuelta: si la red tarda más, las siguientes
+/// dan más. Al conectar vuelve a ser corto.
+#[test]
+fn con_varias_direcciones_una_red_lenta_acaba_entrando() {
+    let mut pc = Pc::abrir("lenta");
+    let (identidad, guardada) = conocido(&pc);
+    let sesiones = pc_que_corta(&mut pc);
+    let enchufe = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let muerta = enchufe.local_addr().unwrap();
+    // Ida y vuelta de 0,7 s: conectar pide unas tres, más de 1,5 s y menos de 3.
+    let (lenta, cerrada, llamadas) = red_lenta(pc.servidor().direccion(), Duration::from_millis(350));
+    let cliente = volver(&identidad, guardada_con(guardada.huella, &[lenta, muerta]));
+    esperar(&cliente, Estado::Conectado, 12);
+    // Se corta y ya no entra: la segunda se prueba 1,5 s después de la primera.
+    let mut oido = [0; 2048];
+    enchufe.set_nonblocking(true).unwrap();
+    while enchufe.recv(&mut oido).is_ok() {}
+    enchufe.set_nonblocking(false).unwrap();
+    enchufe.set_read_timeout(Some(Duration::from_secs(12))).unwrap();
+    cerrada.store(true, Ordering::Relaxed);
+    let abiertas: Vec<Sesion> = sesiones.try_iter().collect();
+    abiertas.iter().for_each(Sesion::cerrar);
+    let primera = llamadas.recv_timeout(Duration::from_secs(5)).unwrap();
+    enchufe.recv(&mut oido).unwrap();
+    let plazo = primera.elapsed();
+    assert!((1_000..2_300).contains(&plazo.as_millis()), "{plazo:?}");
+}
+
+// --- Controlar la PC. ---
+
+fn lo_que_suena(suena: bool, va: u32, dura: u32, caratula: u16) -> Medio {
+    let (programa, titulo, artista) = ("Spotify".into(), "Marea\talta".into(), "Los Faros".into());
+    Medio { id: 3, suena, pausa: true, siguiente: true, salta: true, caratula, va, dura, programa, titulo, artista, ..Medio::default() }
+}
+
+/// Sin esto, a los 2,5 s la señal se da por perdida.
+fn viva(sesion: &Sesion) {
+    decir(sesion, Mensaje::Pc { modo: Modo::Vivo, senal: 3, escucha: Escucha::Apps, visto: 0, voz: None });
+}
+
+fn contar(sesion: &Sesion, control: Control) {
+    viva(sesion);
+    decir(sesion, Mensaje::Control(control));
+}
+
+/// Una PC de mentira que sabe de control y da permiso.
+fn pc_que_deja(nombre: &str) -> (Pc, Cliente, Sesion) {
+    let (pc, cliente, sesion) = pc_de_mentira(nombre);
+    decir_que_recibe(&sesion, CAP_CONTROL);
+    contar(&sesion, Control::Permiso { puede: true, visto: 0, caso: Caso::Espera });
+    hasta("el celular sabe que puede", || cliente.control().is_some_and(|c| c.puede == Some(true)));
+    (pc, cliente, sesion)
+}
+
+fn del_control<T>(pc: &Pc, sesion: &Sesion, que: &str, sirve: impl Fn(Control) -> Option<T>) -> T {
+    del_celular(pc, sesion, que, |d| match Mensaje::leer(d) {
+        Some(Mensaje::Control(c)) => sirve(c),
+        _ => None,
+    })
+}
+
+/// La PC que sigue: acepta a quien llame, para poder cortarle la sesión.
+fn pc_que_corta(pc: &mut Pc) -> std::sync::mpsc::Receiver<Sesion> {
+    pc.tarea.abort();
+    let _ = pc.entorno.block_on(&mut pc.tarea);
+    let servidor = pc.servidor.clone().unwrap();
+    let (entrega, sesiones) = std::sync::mpsc::channel();
+    pc.entorno.spawn(async move {
+        for _ in 0..8 {
+            if let Ok(sesion) = servidor.aceptar().await {
+                let _ = entrega.send(sesion);
+            }
+        }
+    });
+    sesiones
+}
+
+/// Que en `rato` no llegue nada de control que sea `malo`.
+fn sin_control(pc: &Pc, sesion: &Sesion, rato: u64, malo: impl Fn(&Control) -> bool) {
+    pc.entorno.block_on(async {
+        let oir = async {
+            loop {
+                let datos = sesion.recibir().await.unwrap();
+                assert!(!matches!(Mensaje::leer(&datos), Some(Mensaje::Control(c)) if malo(&c)), "{datos:?}");
+            }
+        };
+        assert!(tokio::time::timeout(Duration::from_millis(rato), oir).await.is_err());
+    });
+}
+
+/// Tira lo que ya salió y aún no se había leído.
+fn vaciar(pc: &Pc, sesion: &Sesion) {
+    pc.entorno.block_on(async {
+        let hasta = tokio::time::Instant::now() + Duration::from_millis(100);
+        while tokio::time::timeout_at(hasta, sesion.recibir()).await.is_ok_and(|r| r.is_ok()) {}
+    });
+}
+
+fn caratula(pc: &Pc, sesion: &Sesion, numero: u16) {
+    pc.entorno.block_on(sesion.enviar_caratula(numero, &[numero as u8; 500])).unwrap();
+}
+
+fn es_orden(c: &Control) -> bool {
+    matches!(c, Control::Mandar { .. } | Control::Mover { .. })
+}
+
+#[test]
+fn una_pc_sin_control_no_recibe_nada_de_esto() {
+    let (pc, cliente, sesion) = pc_de_mentira("sin-control");
+    cliente.mirar(Mira::Hoja, true, Some(0));
+    decir_que_recibe(&sesion, CAP_MUSICA_A_PC | CAP_VOLUMEN);
+    contar(&sesion, Control::Permiso { puede: true, visto: 0, caso: Caso::Espera });
+    hasta("llega lo de la PC", || cliente.control().is_some_and(|c| c.puede == Some(true)));
+    cliente.mandar(3, Orden::Siguiente);
+    cliente.mover(0, 40);
+    caratula(&pc, &sesion, 7);
+    sin_control(&pc, &sesion, 1_500, |_| true);
+    viva(&sesion);
+    assert_eq!(cliente.control_caratula(7), None);
+    assert_eq!(cliente.control().unwrap().orden, (Resultado::Ninguna, 0));
+}
+
+#[test]
+fn lo_que_se_mira_se_repite_y_se_vuelve_a_decir_al_reconectar() {
+    let (pc, cliente, sesion) = pc_de_mentira("mirar");
+    cliente.mirar(Mira::Hoja, true, Some(3));
+    decir_que_recibe(&sesion, CAP_CONTROL);
+    let dicho = Control::Mirar { que: Mira::Hoja, baile: true, programa: 3 };
+    let es = |c: Control| (c == dicho).then_some(());
+    del_control(&pc, &sesion, "qué mira", es);
+    del_control(&pc, &sesion, "qué mira, otra vez", es);
+    let servidor = pc.servidor.clone().unwrap();
+    sesion.cerrar();
+    let otra = pc.entorno.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), servidor.aceptar()).await.unwrap().unwrap()
+    });
+    decir_que_recibe(&otra, CAP_CONTROL);
+    // La PC numera de nuevo en cada conexión: el programa elegido ya no vale.
+    let dicho = Control::Mirar { que: Mira::Hoja, baile: true, programa: 0 };
+    del_control(&pc, &otra, "qué mira, al volver", |c| (c == dicho).then_some(()));
+    // Dejar de mirar se dice una vez y ya no se repite.
+    cliente.mirar(Mira::Nada, false, None);
+    del_control(&pc, &otra, "nada", |c| matches!(c, Control::Mirar { que: Mira::Nada, .. }).then_some(()));
+    sin_control(&pc, &otra, 1_500, |_| true);
+    // Si la PC sigue contando, es que no le llegó.
+    contar(&otra, Control::Medio(None));
+    del_control(&pc, &otra, "nada, otra vez", |c| {
+        matches!(c, Control::Mirar { que: Mira::Nada, .. }).then_some(())
+    });
+}
+
+#[test]
+fn la_orden_se_repite_hasta_que_la_pc_la_confirma() {
+    let (pc, cliente, sesion) = pc_que_deja("orden");
+    cliente.mandar(3, Orden::Pausar);
+    let numero = |c| match c {
+        Control::Mandar { n, programa: 3, orden: Orden::Pausar } => Some(n),
+        _ => None,
+    };
+    let n = del_control(&pc, &sesion, "la orden", numero);
+    assert_ne!(n, 0);
+    // Mientras va una, no sale otra.
+    cliente.mandar(3, Orden::Siguiente);
+    assert_eq!(del_control(&pc, &sesion, "se repite", numero), n);
+    assert_eq!(cliente.control().unwrap().orden, (Resultado::Esperando, n));
+    contar(&sesion, Control::Permiso { puede: true, visto: n, caso: Caso::Hecho });
+    hasta("está hecha", || cliente.control().is_some_and(|c| c.orden == (Resultado::Hecha, n)));
+    vaciar(&pc, &sesion);
+    sin_control(&pc, &sesion, 600, es_orden);
+}
+
+#[test]
+fn al_segundo_sin_confirmar_la_orden_se_olvida() {
+    let (pc, cliente, sesion) = pc_que_deja("orden-muda");
+    cliente.mandar(3, Orden::Seguir);
+    let n = del_control(&pc, &sesion, "la orden", |c| match c {
+        Control::Mandar { n, .. } => Some(n),
+        _ => None,
+    });
+    sleep(Duration::from_millis(1_100));
+    viva(&sesion);
+    hasta("sin respuesta", || cliente.control().is_some_and(|c| c.orden == (Resultado::SinRespuesta, n)));
+    vaciar(&pc, &sesion);
+    sin_control(&pc, &sesion, 600, es_orden);
+    // Lo que llegue tarde ya no cuenta.
+    contar(&sesion, Control::Permiso { puede: true, visto: n, caso: Caso::Hecho });
+    sleep(Duration::from_millis(200));
+    assert_eq!(cliente.control().unwrap().orden, (Resultado::SinRespuesta, n));
+}
+
+#[test]
+fn un_salto_se_ve_ya_y_no_rebota() {
+    let (pc, cliente, sesion) = pc_que_deja("salto");
+    let va = || cliente.control().unwrap().medio.unwrap().va;
+    let cuenta = |va| contar(&sesion, Control::Medio(Some(lo_que_suena(false, va, 200_000, 0))));
+    let salto = |ms| {
+        del_control(&pc, &sesion, "el salto", |c| match c {
+            Control::Mandar { n, programa: 3, orden: Orden::IrA(a) } if a == ms => Some(n),
+            _ => None,
+        })
+    };
+    let contesta = |n, caso| {
+        contar(&sesion, Control::Permiso { puede: true, visto: n, caso });
+        let queda = if caso == Caso::Hecho { Resultado::Hecha } else { Resultado::SinRespuesta };
+        hasta("contestó", || cliente.control().is_some_and(|c| c.orden == (queda, n)));
+    };
+    cuenta(10_000);
+    hasta("lo que suena", || cliente.control().is_some_and(|c| c.medio.is_some()));
+    cliente.mandar(3, Orden::IrA(90_000));
+    assert_eq!(va(), 90_000);
+    salto(90_000);
+    // El último reemplaza al que iba en camino; otra orden, no.
+    cliente.mandar(3, Orden::IrA(120_000));
+    cliente.mandar(3, Orden::Siguiente);
+    let n = salto(120_000);
+    // La PC aún cuenta el sitio de antes, también ya hecho.
+    cuenta(10_000);
+    contesta(n, Caso::Hecho);
+    cuenta(10_000);
+    sleep(Duration::from_millis(100));
+    assert_eq!(va(), 120_000);
+    // En cuanto cuenta el nuevo, manda ella.
+    cuenta(120_400);
+    hasta("el de la PC", || va() == 120_400);
+    cuenta(30_000);
+    hasta("lo movieron en la PC", || va() == 30_000);
+    // Si el programa no hizo caso, vuelve.
+    cliente.mandar(3, Orden::IrA(60_000));
+    contesta(salto(60_000), Caso::SinRespuesta);
+    assert_eq!(va(), 30_000);
+    // Hecho, pero la PC sigue contando otra cosa: a los 2 s se le cree a ella.
+    cliente.mandar(3, Orden::IrA(60_000));
+    contesta(salto(60_000), Caso::Hecho);
+    for _ in 0..11 {
+        sleep(Duration::from_millis(200));
+        cuenta(30_000);
+    }
+    hasta("se le cree a la PC", || va() == 30_000);
+}
+
+#[test]
+fn un_salto_no_pasa_a_otra_cancion_ni_a_quien_no_deja() {
+    let (pc, cliente, sesion) = pc_que_deja("salto-otra");
+    let ensena = |medio: Medio| {
+        contar(&sesion, Control::Medio(Some(medio.clone())));
+        hasta("lo que suena", || cliente.control().is_some_and(|c| c.medio.as_ref() == Some(&medio)));
+    };
+    let una = Medio { titulo: "Una".into(), ..lo_que_suena(false, 10_000, 200_000, 0) };
+    ensena(una.clone());
+    cliente.mandar(3, Orden::IrA(90_000));
+    ensena(Medio { titulo: "Otra".into(), va: 0, ..una.clone() });
+    assert_eq!(cliente.control().unwrap().orden.0, Resultado::Ninguna);
+    vaciar(&pc, &sesion);
+    sin_control(&pc, &sesion, 500, es_orden);
+    ensena(Medio { salta: false, ..una });
+    cliente.mandar(3, Orden::IrA(90_000));
+    cliente.mandar(4, Orden::IrA(90_000));
+    sin_control(&pc, &sesion, 500, es_orden);
+}
+
+#[test]
+fn sin_senal_no_se_guarda_nada_para_despues() {
+    let (pc, cliente, sesion) = pc_que_deja("sin-senal");
+    esperar(&cliente, Estado::Perdida, 5);
+    assert_eq!(cliente.control(), None);
+    cliente.mandar(3, Orden::Siguiente);
+    cliente.mover(0, 40);
+    // Tampoco un programa: lo que se mira sí se recuerda.
+    cliente.mirar(Mira::Hoja, false, Some(3));
+    viva(&sesion);
+    esperar(&cliente, Estado::Conectado, 2);
+    sin_control(&pc, &sesion, 800, |c| es_orden(c) || matches!(c, Control::Mirar { programa, .. } if *programa != 0));
+    viva(&sesion);
+    assert_eq!(cliente.control().unwrap().orden, (Resultado::Ninguna, 0));
+}
+
+fn volumenes(visto: u16, pc: u8, programa: u8) -> Control {
+    let volumen = |valor| Volumen { valor, mudo: false };
+    let suyo = Programa { id: 9, volumen: volumen(programa), en_celular: false, nombre: "Juego".into() };
+    Control::Volumenes { visto, pc: Some(volumen(pc)), solo_celular: false, programas: vec![suyo] }
+}
+
+#[test]
+fn la_barra_ensena_lo_del_dedo_hasta_que_la_pc_confirma() {
+    let (pc, cliente, sesion) = pc_que_deja("barra");
+    contar(&sesion, volumenes(0, 35, 50));
+    hasta("llegan los volúmenes", || cliente.control().is_some_and(|c| c.pc.is_some()));
+    // El dedo arrastra: a la PC le llegan como mucho 20 por segundo.
+    let antes = Instant::now();
+    for valor in 0..=60 {
+        cliente.mover(0, valor);
+        sleep(Duration::from_millis(5));
+    }
+    viva(&sesion);
+    assert_eq!(cliente.control().unwrap().pc.unwrap().valor, 60);
+    let cabian = antes.elapsed().as_millis() / 50 + 3;
+    let mut llegados = 0;
+    let n = loop {
+        llegados += 1;
+        let (n, valor) = del_control(&pc, &sesion, "la barra", |c| match c {
+            Control::Mover { n, programa: 0, valor } => Some((n, valor)),
+            _ => None,
+        });
+        if valor == 60 {
+            break n;
+        }
+    };
+    assert!(llegados <= cabian, "{llegados} de {cabian}");
+    contar(&sesion, volumenes(n, 58, 50));
+    hasta("manda la PC", || cliente.control().is_some_and(|c| c.pc.unwrap().valor == 58));
+    vaciar(&pc, &sesion);
+    sin_control(&pc, &sesion, 600, es_orden);
+    // La de un programa, igual.
+    viva(&sesion);
+    cliente.mover(9, 80);
+    let visto = cliente.control().unwrap();
+    assert_eq!((visto.programas[0].volumen.valor, visto.pc.unwrap().valor), (80, 58));
+}
+
+#[test]
+fn quitar_el_permiso_borra_todo_en_el_momento() {
+    let (pc, cliente, sesion) = pc_que_deja("permiso");
+    cliente.mirar(Mira::Hoja, true, Some(0));
+    let todo = || {
+        contar(&sesion, Control::Medio(Some(lo_que_suena(true, 0, 0, 7))));
+        let fuente = Fuente { id: 3, suena: true, programa: "Chrome".into(), titulo: "x".into() };
+        contar(&sesion, Control::Medios(vec![fuente]));
+        contar(&sesion, volumenes(0, 35, 50));
+        contar(&sesion, Control::Baile([1, 2, 3, 4, 5, 6]));
+    };
+    todo();
+    caratula(&pc, &sesion, 7);
+    hasta("llega todo", || {
+        let lleno = |c: EnControl| c.medio.is_some() && !c.medios.is_empty() && !c.programas.is_empty();
+        cliente.control().is_some_and(lleno) && cliente.control_caratula(7).is_some()
+    });
+    todo();
+    hasta("baila", || cliente.control_baile() == Some([1, 2, 3, 4, 5, 6]));
+    let nada = |c: &EnControl| c.medio.is_none() && c.medios.is_empty() && c.pc.is_none() && c.programas.is_empty();
+    contar(&sesion, Control::Permiso { puede: false, visto: 0, caso: Caso::Espera });
+    hasta("se borra", || cliente.control().is_some_and(|c| c.puede == Some(false) && nada(&c)));
+    assert_eq!((cliente.control_caratula(7), cliente.control_baile()), (None, None));
+    // Lo que venía de camino tampoco se guarda.
+    todo();
+    caratula(&pc, &sesion, 8);
+    sleep(Duration::from_millis(400));
+    viva(&sesion);
+    assert!(nada(&cliente.control().unwrap()));
+    assert_eq!((cliente.control_caratula(8), cliente.control_baile()), (None, None));
+}
+
+#[test]
+fn una_caratula_vieja_que_llega_tarde_no_pasa_por_la_de_ahora() {
+    let (pc, cliente, sesion) = pc_que_deja("caratula");
+    contar(&sesion, Control::Medio(Some(lo_que_suena(true, 0, 0, 8))));
+    caratula(&pc, &sesion, 7);
+    hasta("llega la vieja", || cliente.control_caratula(7).is_some());
+    assert_eq!(cliente.control_caratula(8), None);
+    viva(&sesion);
+    caratula(&pc, &sesion, 8);
+    hasta("llega la de ahora", || cliente.control_caratula(8) == Some(vec![8; 500]));
+    assert_eq!(cliente.control_caratula(7), None);
+}
+
+#[test]
+fn el_avance_corre_solo_si_suena_y_no_pasa_del_final() {
+    let (_pc, cliente, sesion) = pc_que_deja("avance");
+    let va = || cliente.control().and_then(|c| c.medio).map_or(0, |m| m.va);
+    contar(&sesion, Control::Medio(Some(lo_que_suena(true, 1_000, 1_500, 0))));
+    hasta("llega", || va() >= 1_000);
+    sleep(Duration::from_millis(250));
+    assert!((1_200..1_500).contains(&va()), "{}", va());
+    sleep(Duration::from_millis(500));
+    assert_eq!(va(), 1_500);
+    contar(&sesion, Control::Medio(Some(lo_que_suena(false, 700, 1_500, 0))));
+    hasta("en pausa", || va() == 700);
+    sleep(Duration::from_millis(200));
+    assert_eq!(va(), 700);
+}
+
+/// El programa elegido lo recuerda solo el cliente: la pantalla repite sin
+/// número, y un corte o una lista que ya no lo trae se lo devuelven a la PC, que
+/// numera de nuevo en cada conexión.
+#[test]
+fn el_programa_elegido_vale_mientras_la_pc_lo_siga_contando() {
+    let mut pc = Pc::abrir("elegido");
+    let sesiones = pc_que_corta(&mut pc);
+    let (id, _) = puerta::emparejar(&puerta::identidad_nueva().unwrap(), &pc.qr(), "").unwrap();
+    let lista = |sesion: &Sesion, id: u16| {
+        let fuente = Fuente { id, suena: true, programa: "Chrome".into(), titulo: "Uno".into() };
+        contar(sesion, Control::Medios(vec![fuente]));
+    };
+    let abre = |sesion: &Sesion| {
+        viva(sesion);
+        decir_que_recibe(sesion, CAP_CONTROL);
+        contar(sesion, Control::Permiso { puede: true, visto: 0, caso: Caso::Espera });
+        lista(sesion, 3);
+    };
+    let ensena = |fuente: u16| hasta("llega la lista", || puerta::control(id).contains(&format!("\nfuente\t{fuente}\t")));
+    let mirado = |c| match c {
+        Control::Mirar { que: Mira::Hoja, programa, .. } => Some(programa),
+        _ => None,
+    };
+    let sigue = |sesion: &Sesion, programa: u16| {
+        puerta::control_mirar(id, 2, false, -1);
+        vaciar(&pc, sesion);
+        viva(sesion);
+        assert_eq!(del_control(&pc, sesion, "qué mira", mirado), programa);
+    };
+    let sesion = sesiones.recv_timeout(Duration::from_secs(2)).unwrap();
+    abre(&sesion);
+    ensena(3);
+    puerta::control_mirar(id, 2, false, 3);
+    del_control(&pc, &sesion, "el elegido", |c| mirado(c).filter(|p| *p == 3));
+    sigue(&sesion, 3);
+    // Tras un corte, el 3 puede ser otro.
+    sesion.cerrar();
+    let otra = sesiones.recv_timeout(Duration::from_secs(5)).unwrap();
+    hasta("vuelve", || puerta::estado(id) == Estado::Conectado as i32);
+    decir_que_recibe(&otra, CAP_CONTROL);
+    assert_eq!(del_control(&pc, &otra, "qué mira, al volver", mirado), 0);
+    abre(&otra);
+    ensena(3);
+    sigue(&otra, 0);
+    // Se elige otra vez, y su programa se cierra: aunque vuelva, ya no está elegido.
+    puerta::control_mirar(id, 2, false, 3);
+    del_control(&pc, &otra, "el elegido de ahora", |c| mirado(c).filter(|p| *p == 3));
+    lista(&otra, 5);
+    ensena(5);
+    sigue(&otra, 0);
+    lista(&otra, 3);
+    ensena(3);
+    sigue(&otra, 0);
+    puerta::cerrar(id);
+}
+
+/// Lo que ve Kotlin, línea por línea.
+#[test]
+fn la_puerta_cuenta_el_control_en_lineas() {
+    let mut pc = Pc::abrir("lineas");
+    pc.tarea.abort();
+    let _ = pc.entorno.block_on(&mut pc.tarea);
+    let servidor = pc.servidor.clone().unwrap();
+    let (entrega, sesiones) = std::sync::mpsc::channel();
+    pc.entorno.spawn(async move { entrega.send(servidor.aceptar().await.unwrap()) });
+    let (id, guardada) = puerta::emparejar(&puerta::identidad_nueva().unwrap(), &pc.qr(), "").unwrap();
+    let sesion = sesiones.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(puerta::pc_guardada(id), guardada);
+    assert_eq!(puerta::control(id), "-1\t-1\t-1\t0\t0");
+    let soy = |menor, capacidades| {
+        viva(&sesion);
+        decir(&sesion, Mensaje::Equipo(Equipo { version: Version { mayor: 0, menor, parche: 0 }, capacidades }));
+    };
+    soy(5, CAP_PARLANTE);
+    hasta("una PC de antes", || puerta::control(id) == "0\t1\t-1\t0\t0");
+    soy(6, CAP_PARLANTE);
+    hasta("una sin control, no se sabe por qué", || puerta::control(id) == "0\t-1\t-1\t0\t0");
+    soy(6, CAP_CONTROL);
+    contar(&sesion, Control::Permiso { puede: true, visto: 0, caso: Caso::Espera });
+    contar(&sesion, Control::Medio(Some(lo_que_suena(false, 700, 1_500, 4))));
+    let fuente = Fuente { id: 3, suena: true, programa: "Chrome".into(), titulo: "Uno".into() };
+    contar(&sesion, Control::Medios(vec![fuente]));
+    contar(&sesion, volumenes(0, 35, 50));
+    let lineas = "1\t-1\t1\t0\t0\n\
+                  medio\t3\t0\t1\t0\t1\t1\t4\t700\t1500\tSpotify\tMareaalta\tLos Faros\n\
+                  fuente\t3\t1\tChrome\tUno\n\
+                  pc\t35\t0\t0\n\
+                  programa\t9\t50\t0\t0\tJuego";
+    hasta("todo en líneas", || puerta::control(id) == lineas);
+    // Lo imposible se ignora, sin caerse.
+    puerta::control_mirar(id, 3, false, 0);
+    puerta::control_mirar(id, 1, false, -2);
+    puerta::control_mirar(id, 1, false, 65_536);
+    puerta::control_mandar(id, 3, 4);
+    puerta::control_mandar(id, 70_000, 0);
+    puerta::control_saltar(id, 3, -1);
+    puerta::control_saltar(id, 3, 1 << 32);
+    puerta::control_saltar(id, 4, 900);
+    puerta::control_mover(id, 0, 101);
+    puerta::control_mover(id, -1, 5);
+    assert_eq!(puerta::control_caratula(id, -1), None);
+    viva(&sesion);
+    assert_eq!(puerta::control(id), lineas);
+    puerta::control_mandar(id, 3, 3);
+    assert!(puerta::control(id).starts_with("1\t-1\t1\t1\t1\n"));
+    puerta::cerrar(id);
+    assert_eq!((puerta::control(id), puerta::pc_guardada(id)), (String::new(), String::new()));
+    assert_eq!((puerta::control_baile(id), puerta::control_caratula(id, 4)), (0, None));
 }

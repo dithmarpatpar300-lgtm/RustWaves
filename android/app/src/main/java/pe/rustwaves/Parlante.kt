@@ -73,7 +73,7 @@ class Parlante : Service() {
 
     /** Quitar la app de la lista de recientes apaga el sonido. */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        stopSelf()
+        if (!Toque.esSuya(rootIntent)) stopSelf()
     }
 
     override fun onDestroy() {

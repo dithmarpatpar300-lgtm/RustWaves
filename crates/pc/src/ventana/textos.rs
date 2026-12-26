@@ -1,6 +1,6 @@
 //! Lo que se lee, en español y en inglés.
 
-use super::{actualizar_textos, guia_textos, hojas_textos};
+use super::{actualizar_textos, cable_textos, conecta_textos, guia_textos, hojas_textos, menu};
 
 /// El texto de cada sistema: en Linux no se habla de lo que es de Windows.
 pub(super) const fn aqui<T: Copy>(windows: T, linux: T) -> T {
@@ -15,8 +15,11 @@ pub enum Idioma {
 
 pub struct Textos {
     pub guia: &'static guia_textos::TextosGuia,
+    pub conecta: &'static conecta_textos::TextosConecta,
+    pub cable: &'static cable_textos::TextosCable,
     pub hojas: &'static hojas_textos::TextosHojas,
     pub novedad: &'static actualizar_textos::TextosActualizar,
+    pub menu: &'static menu::TextosMenu,
     pub parlante: &'static str,
     pub t_par_no: &'static str,
     pub t_par_suena: &'static str,
@@ -146,6 +149,9 @@ pub struct Textos {
     pub no_se_olvido: &'static str,
     pub t_sin_escucha: &'static str,
     pub pista_sin_escucha: &'static str,
+    /// En vez de esa, si se sabe quién ocupa el puerto.
+    pub pista_otra_copia: &'static str,
+    pub pista_otro_programa: &'static str,
     pub celular: &'static str,
     pub microfono: &'static str,
     pub con_cable: &'static str,
@@ -162,6 +168,8 @@ pub struct Textos {
     pub cambiar_nombre: &'static str,
     pub guardar: &'static str,
     pub solo_estos: &'static str,
+    pub controla: &'static str,
+    pub controla_que: &'static str,
     pub hoy: &'static str,
     pub ayer: &'static str,
     pub meses: [&'static str; 12],
@@ -197,8 +205,11 @@ impl Idioma {
 
 const ES: Textos = Textos {
     guia: &guia_textos::ES,
+    conecta: &conecta_textos::ES,
+    cable: &cable_textos::ES,
     hojas: &hojas_textos::ES,
     novedad: &actualizar_textos::ES,
+    menu: &menu::ES,
     parlante: "Parlante",
     t_par_no: "El celular no está escuchando",
     t_par_suena: "Tu PC suena en el celular",
@@ -320,6 +331,8 @@ const ES: Textos = Textos {
     no_se_olvido: "No se pudo olvidar. Deja abierto un solo RustWaves e inténtalo otra vez.",
     t_sin_escucha: "El celular no puede entrar",
     pista_sin_escucha: "Cierra RustWaves y ábrelo otra vez, una sola vez.",
+    pista_otra_copia: "Hay otro RustWaves abierto. Ciérralo desde su icono junto al reloj.",
+    pista_otro_programa: "Otro programa, o un RustWaves anterior, ocupa su sitio. Ciérralo.",
     celular: "Celular",
     microfono: "Micrófono",
     con_cable: "Micrófono con cable",
@@ -336,6 +349,8 @@ const ES: Textos = Textos {
     cambiar_nombre: "Cambiar nombre",
     guardar: "Guardar",
     solo_estos: "Solo estos celulares pueden entrar.",
+    controla: "Puede controlar esta PC",
+    controla_que: "Música y volumen. Nada más.",
     hoy: "Hoy",
     ayer: "Ayer",
     meses: ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"],
@@ -356,8 +371,11 @@ const ES: Textos = Textos {
 
 const EN: Textos = Textos {
     guia: &guia_textos::EN,
+    conecta: &conecta_textos::EN,
+    cable: &cable_textos::EN,
     hojas: &hojas_textos::EN,
     novedad: &actualizar_textos::EN,
+    menu: &menu::EN,
     parlante: "Speaker",
     t_par_no: "The phone isn't listening",
     t_par_suena: "Your PC plays on the phone",
@@ -479,6 +497,8 @@ const EN: Textos = Textos {
     no_se_olvido: "Couldn't forget it. Keep only one RustWaves open and try again.",
     t_sin_escucha: "Your phone can't get in",
     pista_sin_escucha: "Close RustWaves and open it again, only once.",
+    pista_otra_copia: "Another RustWaves is open. Close it from its icon next to the clock.",
+    pista_otro_programa: "Another program, or an older RustWaves, is in its place. Close it.",
     celular: "Phone",
     microfono: "Microphone",
     con_cable: "Wired mic",
@@ -495,6 +515,8 @@ const EN: Textos = Textos {
     cambiar_nombre: "Rename",
     guardar: "Save",
     solo_estos: "Only these phones can get in.",
+    controla: "Can control this PC",
+    controla_que: "Music and volume only.",
     hoy: "Today",
     ayer: "Yesterday",
     meses: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],

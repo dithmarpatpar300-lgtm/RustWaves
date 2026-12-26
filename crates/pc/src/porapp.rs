@@ -13,7 +13,7 @@ use crate::captura::Toma;
 #[cfg(windows)]
 mod wasapi;
 #[cfg(windows)]
-pub use self::wasapi::Sesiones;
+pub use self::wasapi::{Sesiones, copiado};
 
 /// En Linux todavía no se sabe.
 #[cfg(not(windows))]
@@ -33,15 +33,17 @@ impl Mezclador for Sesiones {
     fn poner_volumen(&self, _id: &str, _volumen: f32) -> bool {
         false
     }
+
+    fn quitar_silencio(&self, _id: &str) {}
 }
 
 /// A cuánto se deja la app mandada: -100 dB, que no se oye pero se captura.
 pub const BAJO: f32 = 0.00001;
 /// Por debajo de esto, el volumen lo puso RustWaves.
-const BAJADO: f32 = BAJO * 10.0;
+pub const BAJADO: f32 = BAJO * 10.0;
 /// Cuánto sigue en la lista una app que dejó de sonar: entre canción y canción
 /// no debe desaparecer.
-const RECIENTE: Duration = Duration::from_secs(10);
+pub const RECIENTE: Duration = Duration::from_secs(10);
 
 /// Una sesión del mezclador de Windows. Una app puede tener varias.
 #[derive(Debug, Clone)]
@@ -61,10 +63,13 @@ pub struct Sesion {
     pub nivel: f32,
 }
 
-/// Lo justo del mezclador de Windows.
+/// Lo justo del mezclador de Windows. Todo lo que lleva `id` es de una sesión de
+/// la última lista: no se vuelve a buscar.
 pub trait Mezclador {
+    /// Recorre las salidas y los programas: es lo único que tarda.
     fn sesiones(&self) -> Vec<Sesion>;
     fn poner_volumen(&self, id: &str, volumen: f32) -> bool;
+    fn quitar_silencio(&self, id: &str);
     /// El pico de esa sesión ahora. Barato: se pide muchas veces por segundo.
     fn nivel(&self, id: &str) -> f32;
 }
@@ -322,6 +327,10 @@ mod pruebas {
         fn poner_volumen(&self, id: &str, volumen: f32) -> bool {
             self.cambiar(id, |s| s.volumen = volumen);
             true
+        }
+
+        fn quitar_silencio(&self, id: &str) {
+            self.cambiar(id, |s| s.mudo = false);
         }
 
         fn nivel(&self, id: &str) -> f32 {

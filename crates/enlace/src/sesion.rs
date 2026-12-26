@@ -23,6 +23,10 @@ use crate::red::es_local;
 use crate::tls::{CualquierEquipo, SoloEstaPc, proveedor};
 use crate::ventana::Ventanas;
 
+mod caratula;
+
+pub use caratula::MAX_CARATULA;
+
 const ALPN: &[u8] = b"rustwaves/1";
 const NOMBRE: &str = "rustwaves";
 /// Plazos para el apretón de manos y, después, para el saludo.
@@ -58,10 +62,13 @@ fn fallo(e: impl std::fmt::Display) -> Error {
     Error::Conexion(e.to_string())
 }
 
-fn transporte() -> Arc<TransportConfig> {
+/// `caratulas`: cuántas puede mandarnos a la vez la otra parte.
+fn transporte(caratulas: u32) -> Arc<TransportConfig> {
     let mut t = TransportConfig::default();
     t.max_concurrent_bidi_streams(VarInt::from_u32(1));
-    t.max_concurrent_uni_streams(VarInt::from_u32(0));
+    t.max_concurrent_uni_streams(VarInt::from_u32(caratulas));
+    // Por un canal no viaja nada más grande que una carátula.
+    t.stream_receive_window(VarInt::from_u32((caratula::CABEZA + MAX_CARATULA) as u32));
     t.datagram_receive_buffer_size(Some(64 * 1024));
     // Con la red atascada se tira lo más viejo: el sonido atrasado no sirve, y
     // con el megabyte de fábrica la música quedaría un minuto por detrás.
@@ -84,7 +91,7 @@ fn config_servidor(identidad: &Identidad) -> Result<ServerConfig, Error> {
         .map_err(fallo)?;
     tls.alpn_protocols = vec![ALPN.to_vec()];
     let mut config = ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls).map_err(fallo)?));
-    config.transport_config(transporte());
+    config.transport_config(transporte(0));
     // La dirección se revisó al entrar: una sesión no puede mudarse después.
     config.migration(false);
     config.max_incoming(16);
@@ -106,7 +113,7 @@ pub fn configuracion_cliente(identidad: &Identidad, huella_pc: Huella) -> Result
         .map_err(fallo)?;
     tls.alpn_protocols = vec![ALPN.to_vec()];
     let mut config = ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls).map_err(fallo)?));
-    config.transport_config(transporte());
+    config.transport_config(transporte(1));
     Ok(config)
 }
 

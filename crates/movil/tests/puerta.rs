@@ -65,7 +65,7 @@ fn lo_mal_formado_se_rechaza() {
     let identidad = puerta::identidad_nueva().unwrap();
     assert!(puerta::reconectar(b"basura", "nada").is_err());
     assert!(puerta::reconectar(&identidad, "nada").is_err());
-    assert!(puerta::emparejar(&identidad, "https://ejemplo.invalid").is_err());
+    assert!(puerta::emparejar(&identidad, "https://ejemplo.invalid", "").is_err());
 
     let pc = format!("{} 127.0.0.1:9", enlace::identidad::Identidad::nueva().unwrap().huella());
     let id = puerta::reconectar(&identidad, &pc).unwrap();

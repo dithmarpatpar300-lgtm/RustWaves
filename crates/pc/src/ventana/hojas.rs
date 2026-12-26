@@ -192,7 +192,7 @@ impl Ventana {
         ui.multiply_opacity(self.transito.pagina(ui.ctx()));
         let mesa = Mesa { ui: &ui, cuerpo, t, v, voz, elegido, en_linea };
         // Sin celular no hay de quién guardar ajustes de voz.
-        let de_voz = !matches!(hoja, Hoja::Portada | Hoja::Ventana);
+        let de_voz = !matches!(hoja, Hoja::Portada | Hoja::Ventana | Hoja::Atajo);
         if de_voz && elegido.is_none() {
             let caja = mesa.tarjeta(0.0, 168.0, ANCHO, 264.0);
             texto(&ui, caja.center(), Align2::CENTER_CENTER, t.sin_cel, letra(13.0), SUAVE);
@@ -210,6 +210,10 @@ impl Ventana {
             Hoja::Conexion => mesa.conexion(),
             Hoja::Ventana => {
                 self.hoja_ventana(&mesa);
+                None
+            }
+            Hoja::Atajo => {
+                self.hoja_atajo(&mesa);
                 None
             }
         };
@@ -246,14 +250,34 @@ impl Ventana {
         }
 
         m.rotulo_de_pc(328.0, "RustWaves");
-        let caja = m.en(0.0, 356.0, MITAD, 76.0);
-        let como = format!("{} · {}", h.lengua, h.se_abre[usize::from(!self.inicio)]);
+        // En Windows son tres: en medio va el atajo, y las demás se estrechan.
+        let atajo = cfg!(windows);
+        let ancho = if atajo { (ANCHO - 16.0) / 3.0 } else { MITAD };
+        let caja = m.en(0.0, 356.0, ancho, 76.0);
+        let como = if atajo {
+            h.lengua.to_string()
+        } else {
+            format!("{} · {}", h.lengua, h.se_abre[usize::from(!self.inicio)])
+        };
         let vuelve = self.transito.vuelve(m.ui.ctx(), Hoja::Ventana);
         if ficha(m.ui, caja, Icono::Idioma, h.nombre(Hoja::Ventana), (&como, false), vuelve) {
             abrir = Some(Pagina::Ajustes(Hoja::Ventana));
         }
         self.transito.anotar_ficha(Hoja::Ventana, caja);
-        let caja = m.en(MITAD + 8.0, 356.0, MITAD, 76.0);
+        if atajo {
+            let caja = m.en(ancho + 8.0, 356.0, ancho, 76.0);
+            let como = if self.ajustes.atajo && !self.atajo_ocupado {
+                self.ajustes.teclas.nombres().join(" + ")
+            } else {
+                h.apagado.into()
+            };
+            let vuelve = self.transito.vuelve(m.ui.ctx(), Hoja::Atajo);
+            if ficha(m.ui, caja, Icono::Teclado, h.nombre(Hoja::Atajo), (&como, false), vuelve) {
+                abrir = Some(Pagina::Ajustes(Hoja::Atajo));
+            }
+            self.transito.anotar_ficha(Hoja::Atajo, caja);
+        }
+        let caja = m.en(ANCHO - ancho, 356.0, ancho, 76.0);
         let nueva = self.version_nueva();
         let como = match nueva {
             Some(version) => format!("{} {version}", t.novedad.hay),

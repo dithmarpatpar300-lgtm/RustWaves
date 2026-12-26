@@ -218,7 +218,9 @@ class Envio : Service() {
     }
 
     /** Quitar la app de la lista de recientes apaga el envío. */
-    override fun onTaskRemoved(rootIntent: Intent?) = parar()
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!Toque.esSuya(rootIntent)) parar()
+    }
 
     override fun onDestroy() {
         terminar()

@@ -25,6 +25,15 @@ fn main() {
             pc::instalar::abrir_relevo().unwrap_or_else(|_| std::process::exit(1));
             Ok(())
         }
+        // Con permiso de administrador: solo la regla del cortafuegos para este
+        // programa, sin ventana. No admite nada más.
+        #[cfg(windows)]
+        Some("--permitir") => {
+            if args.count() > 1 || pc::instalar::permitir().is_err() {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         _ => opciones(args)
             .ok_or_else(|| {
                 let (uso, nombre, ip) =

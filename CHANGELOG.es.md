@@ -4,7 +4,77 @@
 
 Qué cambió en cada versión de [RustWaves](README.es.md), qué se midió y qué sigue sin probar. La más nueva va primero.
 
-Las cinco primeras versiones salieron el mismo día, el 2026-12-24, y la 0.5.0 un día después. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después y la 0.6.0 dos días después. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+
+## 0.6.0 · 2026-12-26
+
+El celular también controla lo que suena en la PC, y conectar por cable USB ya tiene su propia página.
+
+**Nuevo**
+
+- **Controla la música de la PC desde el celular:** pausar, cambiar de canción y mover el volumen, el de toda la PC o el de un solo programa. Se ven el título, la carátula y por dónde va. Solo en Windows, y solo con los programas que le cuentan a Windows qué suena.
+- **La PC decide.** Nadie controla nada hasta que enciendes **Puede controlar esta PC** en ese celular, y se quita cuando quieras.
+- **Un disco con lo que suena** junto al dibujo de tu PC. Su borde sigue la música. Tócalo para ver los controles; mantenlo apretado para pausar o seguir.
+- **Muévete por la canción** con el dedo, si el programa de la PC lo permite. Algunos no lo permiten o no dicen cuánto dura.
+- **Música de la PC en la barra del sistema,** apagada de fábrica. Android y cada marca deciden dónde sale. Con ella encendida, el título se ve con el celular bloqueado, salvo que ahí ocultes el contenido de tus avisos.
+- **Conectar por cable USB:** una página te lleva paso a paso. Ojo: mientras compartes por USB, la PC usa el internet del celular, aunque tenga el suyo.
+
+**Arreglado**
+
+- El celular recordaba una sola dirección de la PC: al pasar del cable al wifi no volvía solo. Ahora recuerda hasta cuatro.
+
+**Todavía no**
+
+- Probado a mano en una PC con Windows 11 y un Galaxy S26 Ultra: el disco, la barra de la canción, la barra del sistema, y conectar por cable y volver al wifi.
+- Moverse por la canción depende de cada programa. En esa PC, Chrome lo permite; foobar2000, en pausa, ni lo permitía ni decía cuánto dura.
+- **Sin probar:** los botones de los audífonos, dos celulares a la vez, una hora seguida, el lector de pantalla, el gasto de batería y esta versión en otros celulares.
+- En Linux el celular no controla la música.
+
+**Al actualizar**
+
+- Para controlar la música, actualiza **la PC y el celular**. Con una versión anterior en un lado, el disco lo dice y lo demás debería seguir igual; esa mezcla solo se probó con pruebas automáticas.
+- Desde la 0.5.0 recibes también lo de la 0.5.1, la 0.5.2 y la 0.5.3, que no se publicaron aparte.
+
+## 0.5.3 · llegó con la 0.6.0
+
+RustWaves se entiende con Radixdot, la isla para Windows del mismo autor, que todavía no está publicada. Si no la usas, no cambia nada.
+
+- La isla dice **Te oyen** cuando tu micrófono está encendido y sus ondas siguen tu voz. Desde ella puedes silenciarte. **Nunca puede encender el micrófono.**
+- Los dos programas se hablan dentro de Windows, sin usar la red y sin pasarse sonido.
+
+## 0.5.2 · llegó con la 0.6.0
+
+**Nuevo**
+
+- **Un atajo para silenciarte** desde cualquier programa, Ctrl + Alt + M. Se cambia o se apaga en los ajustes.
+- **¿Por qué no conecta?** Una página revisa la red, el firewall y el cable virtual, y dice qué falta. Lo que puede, lo arregla con un botón.
+- **Botón rápido de Android** para encender el micrófono sin buscar la app.
+
+## 0.5.1 · llegó con la 0.6.0
+
+La **X** ya no apaga RustWaves en Windows: lo esconde junto al reloj y el sonido sigue. En el celular solo cambia el número de versión.
+
+**Nuevo**
+
+- **La X esconde la ventana** y RustWaves sigue funcionando. La primera vez, un aviso dice dónde quedó.
+- **Un icono junto al reloj.** Un clic abre la ventana. El clic derecho abre un menú para silenciar el micrófono, oír la PC en el celular, parar la música del celular, ir a los ajustes y actualizar.
+- **Para cerrarlo del todo:** clic derecho en el icono y **Cerrar RustWaves**.
+- **Iniciar con Windows** ahora lo abre escondido.
+- Abrirlo otra vez muestra el que ya estaba abierto, en vez de un error.
+
+**Medido**
+
+En una sola PC, sin celular conectado: escondido casi no usa el procesador (16 ms en 10 s) y ocupa unos 83 MB de memoria, lo mismo que con la ventana a la vista.
+
+**Todavía no**
+
+- Probado en una sola PC con Windows 11: a mano con el celular conectado, y al instalar sobre la 0.5.0 con `setup-rustwaves.exe`.
+- **Sin probar:** el arranque escondido al reiniciar la PC, el `.msi` con la ventana escondida, abrirlo como administrador y varios monitores con distinta escala.
+- En Linux no hay icono: cerrar la ventana sigue apagando RustWaves.
+
+**Si vuelves a la 0.5.0**
+
+- Apaga antes **Iniciar con Windows**. La 0.5.0 no entiende el arranque escondido y muestra un error al entrar. Si ya te pasó, apágalo y enciéndelo de nuevo en sus ajustes.
 
 ## 0.5.0 · 2026-12-25
 

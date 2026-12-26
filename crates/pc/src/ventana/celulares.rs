@@ -19,6 +19,10 @@ use crate::fichas::Fecha;
 use crate::motor::{Conexion, Orden, Vista};
 
 const FILA: f32 = 60.0;
+/// Si esta PC se puede controlar desde un celular: en Linux todavía no.
+const MANDO: bool = cfg!(windows);
+/// El alto de la fila de ese permiso en la tarjeta.
+const PERMISO: f32 = 52.0;
 /// Un doble clic en «Olvidar» no debe confirmar sin haber leído la pregunta.
 const PARA_LEER: Duration = Duration::from_millis(500);
 /// Lo que tarda en limpiarse la onda de un celular que se olvida.
@@ -108,7 +112,8 @@ impl Ventana {
         self.enlace_de(ui, escena, t, v, momento, elegido);
 
         let otro = Rect::from_min_max(pos2(lado.min.x, lado.max.y - 36.0), lado.max);
-        let ficha = Rect::from_min_max(pos2(lado.min.x, otro.min.y - 138.0), pos2(lado.max.x, otro.min.y - 8.0));
+        let alto = 130.0 + if MANDO { PERMISO + 2.0 } else { 0.0 };
+        let ficha = Rect::from_min_max(pos2(lado.min.x, otro.min.y - 8.0 - alto), pos2(lado.max.x, otro.min.y - 8.0));
         let lista = Rect::from_min_max(lado.min, pos2(lado.max.x, ficha.min.y - 8.0));
         self.lista(ui, lista, t, v, elegido);
         self.tarjeta(ui, ficha, t, v, elegido);
@@ -231,7 +236,12 @@ impl Ventana {
                     let tono = if conectado { TEXTO } else { Color32::from_rgb(0x8a, 0x8a, 0x8a) };
                     piezas::icono(ui, Icono::Celular, avatar.center(), 18.0, tono);
                     let x = avatar.max.x + 12.0;
-                    let pintor = ui.painter().with_clip_rect(fila.shrink2(vec2(8.0, 0.0)).intersect(ui.clip_rect()));
+                    let mut hueco = fila.shrink2(vec2(8.0, 0.0));
+                    if MANDO && v.fichas.get(huella).is_some_and(|f| f.controla) {
+                        hueco.max.x = fila.max.x - 36.0;
+                        piezas::icono(ui, Icono::Mando, pos2(fila.max.x - 21.0, y), 18.0, SUAVE);
+                    }
+                    let pintor = ui.painter().with_clip_rect(hueco.intersect(ui.clip_rect()));
                     pintor.text(pos2(x, y - 9.0), Align2::LEFT_CENTER, v.nombre_de(huella), negrita(14.0), TEXTO);
                     let linea = if conectado {
                         t.conectado.to_string()
@@ -274,6 +284,18 @@ impl Ventana {
                     }
                     texto(ui, pos2(dentro.min.x, y), Align2::LEFT_CENTER, nombre, letra(12.0), SUAVE);
                     texto(ui, pos2(dentro.max.x, y), Align2::RIGHT_CENTER, valor, negrita(12.5), TEXTO);
+                }
+                if MANDO {
+                    let en = pos2(dentro.min.x, dentro.min.y + 24.0 * datos.len() as f32);
+                    let fila = Rect::from_min_size(en, vec2(dentro.width(), PERMISO));
+                    raya(ui, fila.min.x..=fila.max.x, fila.min.y);
+                    let y = fila.center().y;
+                    texto(ui, pos2(fila.min.x, y - 9.0), Align2::LEFT_CENTER, t.controla, letra(14.0), TEXTO);
+                    texto(ui, pos2(fila.min.x, y + 9.0), Align2::LEFT_CENTER, t.controla_que, letra(12.0), SUAVE);
+                    let puede = ficha.is_some_and(|f| f.controla);
+                    if piezas::interruptor(ui, &format!("controla-{elegido}"), fila, puede) {
+                        self.fuente.ordenar(Orden::Controla(elegido, !puede));
+                    }
                 }
                 if boton(ui, "renombrar", no, t.cambiar_nombre, Estilo::Suave, 8) {
                     self.tarjeta = Tarjeta::Nombre(v.nombre_de(&elegido).to_string());

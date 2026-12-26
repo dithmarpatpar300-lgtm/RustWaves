@@ -7,6 +7,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
@@ -31,6 +32,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -138,6 +140,13 @@ class Pantalla : Activity(), Hoja.Acciones {
     private lateinit var detalle: TextView
     private lateinit var quien: TextView
     private lateinit var nodo: ImageView
+
+    /** Lo que suena en la PC, a su lado: abre «Tu PC». */
+    private lateinit var disco: DiscoPc
+    private val baile = Baile()
+
+    /** La carátula que va del disco a la hoja, o vuelve. */
+    private var viaje: Viaje? = null
     private lateinit var mic: ImageView
     private lateinit var pildora: TextView
     private lateinit var pista: TextView
@@ -202,10 +211,16 @@ class Pantalla : Activity(), Hoja.Acciones {
                 vinculo.invalidate()
                 pintarNodo()
             }
+            // Si solo suena la PC, se dibuja el disco, o la barra de la canción, y nada más.
+            val bailando = baile.moviendo && seVeBailar()
+            if (bailando && baile.avanzar()) (encima as? HojaPc)?.bailar() ?: disco.invalidate()
             ultimoCuadro = ahora
-            reloj.postDelayed(this, if (moviendo) CUADRO else LENTO)
+            reloj.postDelayed(this, if (moviendo || bailando) CUADRO else LENTO)
         }
     }
+
+    /** Si está a la vista lo que baila: el disco o, en su hoja, la barra de la canción. */
+    private fun seVeBailar() = encima == null || (encima as? HojaPc)?.baila() == true
 
     /** La voz ya llegó arriba: lo más viejo de la onda suena. */
     private fun llega() = pulso.vivo && (0 until 5).sumOf { pulso.pico(it).toDouble() } > 0.3
@@ -231,6 +246,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         if (Enlace.aviso in PERMISOS) Enlace.aviso = null
         // Mientras tanto se pudo quitar o poner una app.
         appsDe = null
+        Mando.abierta()
         Enlace.pc = Boveda(this).leer()?.pc
         if (Enlace.pc != null) conRed { Enlace.conectar(this) }
         pantallaEncendida()
@@ -245,6 +261,11 @@ class Pantalla : Activity(), Hoja.Acciones {
             Enlace.visible = false
             if (!Enlace.hablando) Enlace.cerrar()
         }
+        // En la barra del sistema se sigue viendo, pero nada baila.
+        if (Enlace.controlando) Enlace.mirarControl(Mira.BARRA) else Mando.olvidarTodo()
+        viaje?.acabar()
+        baile.soltar()
+        disco.soltar()
         super.onStop()
     }
 
@@ -320,12 +341,20 @@ class Pantalla : Activity(), Hoja.Acciones {
         )
         // Buscar versiones solo con la app a la vista.
         if (Enlace.visible) Actualizar.mirar(this)
+        // El baile solo se pide si se va a ver y el celular no está oyendo ya la PC.
+        Enlace.mirarControl(if (encima is HojaPc) Mira.HOJA else Mira.BARRA, baile.baila && seVeBailar() && !Enlace.oyendo)
+        val medio = Sonando.mirar(Enlace.control, nueva.enlazado, ahora)
+        Caratula.mirar(medio)
+        baile.mirar(medio?.suena == true)
+        if (encima == null) disco.mirar(medio, nueva.enlazado)
+        Mando.encender(this)
         (encima as? HojaPaginas)?.mirar()
         (encima as? ListaMic)?.mirar()
         (encima as? ListaOir)?.mirar()
         (encima as? Elegir)?.mirar()
         if (nueva == foto) return
         foto = nueva
+        BotonRapido.reflejar()
         pintar(nueva)
     }
 
@@ -872,6 +901,49 @@ class Pantalla : Activity(), Hoja.Acciones {
 
     private fun abrirHoja() = poner(Hoja(this, this))
 
+    /** Abre también sin permiso: dentro dice cómo darlo. Se avisa ya a la PC, para que cuente los volúmenes. */
+    private fun abrirPc() {
+        if (encima != null) return
+        val hoja = HojaPc(this, baile, ::cerrarHoja)
+        poner(hoja)
+        refrescar()
+        // Hasta que la hoja no tenga su tamaño no se sabe a dónde va la carátula.
+        hoja.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                hoja.viewTreeObserver.removeOnPreDrawListener(this)
+                val llega = hoja.tapa
+                if (llega == null || encima !== hoja) return true
+                // Donde va a quedar, sin contar lo que la hoja aún está bajada.
+                val quieta = Rect(0, 0, llega.width, llega.height)
+                raiz.offsetDescendantRectToMyCoords(llega, quieta)
+                viajar(disco.tapa to sitioDe(disco.tapa), llega to quieta, abre = true)
+                return true
+            }
+        })
+    }
+
+    /** Al cerrar, la carátula vuelve al disco, si se estaba viendo entera. */
+    private fun volverAlDisco(hoja: HojaPc) {
+        val sale = hoja.tapa?.takeIf { it.isShown } ?: return
+        val visible = Rect()
+        if (!sale.getGlobalVisibleRect(visible) || visible.height() < sale.height) return
+        viajar(sale to sitioDe(sale), disco.tapa to sitioDe(disco.tapa), abre = false)
+    }
+
+    /** Dónde se ve ahora, dentro de la pantalla. */
+    private fun sitioDe(cual: View): Rect {
+        val propio = IntArray(2)
+        val suyo = IntArray(2)
+        raiz.getLocationInWindow(propio)
+        cual.getLocationInWindow(suyo)
+        return Rect(0, 0, cual.width, cual.height).apply { offset(suyo[0] - propio[0], suyo[1] - propio[1]) }
+    }
+
+    private fun viajar(de: Pair<View, Rect>, a: Pair<View, Rect>, abre: Boolean) {
+        val imagen = Caratula.imagen ?: return
+        if (ValueAnimator.areAnimatorsEnabled()) viaje = Viaje(raiz, imagen, de, a, abre) { viaje = null }
+    }
+
     private fun abrirAyuda() = poner(ComoSeUsa(this, ::cerrarHoja, ::senalar))
 
     /** «Ver dónde»: cierra la ayuda y pone un aro en lo que falta tocar, hasta el toque siguiente. */
@@ -954,6 +1026,7 @@ class Pantalla : Activity(), Hoja.Acciones {
     private fun poner(nueva: HojaMovil) {
         if (encima != null) return
         saliendo?.acabarDeIrse()
+        viaje?.acabar()
         quitarAros()
         nueva.setPadding(columna.paddingLeft, columna.paddingTop, columna.paddingRight, columna.paddingBottom)
         nueva.alTapar = ::desenfocar
@@ -970,6 +1043,8 @@ class Pantalla : Activity(), Hoja.Acciones {
         val abierta = encima ?: return
         encima = null
         saliendo = abierta
+        viaje?.acabar()
+        (abierta as? HojaPc)?.let(::volverAlDisco)
         abierta.irse {
             saliendo = null
             raiz.removeView(abierta)
@@ -1004,6 +1079,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         Parlante.callar(this)
         Envio.apagar(this)
         Microfono.silenciar(this)
+        Mando.apagar(this)
         Enlace.olvidar(this)
         Enlace.aviso = null
         cerrarHoja()
@@ -1092,6 +1168,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         }
         nodo = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER }
         nodo.setImageResource(R.drawable.ic_pc)
+        disco = DiscoPc(this, baile, ::abrirPc).apply { translationX = -dp(DiscoPc.LADO.toFloat()) }
         fun redondo(recurso: Int, alTocar: () -> Unit) = ImageView(this).apply {
             setImageResource(recurso)
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -1196,10 +1273,16 @@ class Pantalla : Activity(), Hoja.Acciones {
         for (vista in listOf(escuchar, pistaOir, sonido, sentido, donde)) vista.translationX = izquierda
         for (vista in listOf(mic, pista, pastilla, volver, conQueHablas, tono)) vista.translationX = derecha
 
-        enlace = FrameLayout(this).apply {
+        enlace = object : FrameLayout(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                colocarPc(View.MeasureSpec.getSize(heightMeasureSpec))
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }.apply {
             addView(vinculo, MATCH_PARENT, MATCH_PARENT)
             addView(quien, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
             addView(nodo, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(24) })
+            addView(disco, FrameLayout.LayoutParams(dp(DiscoPc.ANCHO), dp(DiscoPc.ALTO), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
             // De abajo arriba, en cada lado: cómo, el botón y qué.
             addView(donde, abajo(dp(156), dp(40), 0))
             addView(tono, abajo(dp(156), dp(40), 0))
@@ -1301,6 +1384,16 @@ class Pantalla : Activity(), Hoja.Acciones {
             margenes
         }
         setContentView(raiz)
+    }
+
+    /** La PC y el disco, a la misma altura, según el alto del enlace. */
+    private fun colocarPc(alto: Int) {
+        // Con menos sitio, el dibujo cede unos puntos para que quepan el nombre del disco y «Volver a…».
+        val (medio, bajada) = if (alto >= dp(424)) 36 to 60 else if (alto >= dp(408)) 32 to 52 else 24 to 44
+        vinculo.medio = medio
+        vinculo.bajada = bajada
+        (nodo.layoutParams as FrameLayout.LayoutParams).topMargin = dp(vinculo.bajada - 36)
+        (disco.layoutParams as FrameLayout.LayoutParams).topMargin = dp(vinculo.bajada - DiscoPc.CENTRO)
     }
 
     private fun circulo(color: Int) = GradientDrawable().apply {

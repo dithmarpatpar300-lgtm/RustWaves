@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Align, Align2, Color32, CornerRadius, Id, Rect, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
+    Align2, Color32, CornerRadius, Id, Rect, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
 
 use super::guia::{Estado, abrir_web, numero_de};
@@ -224,53 +224,6 @@ impl Ventana {
         piezas::aro(ui, "acerca", pie.shrink(3.0), 6);
         if tocado {
             self.abrir_pagina(Pagina::Acerca);
-        }
-    }
-
-    /// «Si no conecta»: lo mismo que al emparejar, y si ya llegó.
-    pub(super) fn si_no_conecta(&mut self, ui: &Ui, cuerpo: Rect, t: &Textos, v: &Vista) {
-        let (g, p) = (t.guia, t.guia.pasos);
-        let izq = izquierda(ui, cuerpo);
-        texto(ui, pos2(izq.center().x, izq.min.y + 34.0), Align2::CENTER_CENTER, g.revisa, negrita(20.0), TEXTO);
-        let x = izq.min.x + 24.0;
-        for (i, (nombre, dice)) in g.revisiones.into_iter().enumerate() {
-            let arriba = izq.min.y + 72.0 + 112.0 * i as f32;
-            if i > 0 {
-                piezas::raya(ui, x..=izq.max.x - 24.0, arriba);
-            }
-            let galera = ui.painter().layout(dice.into(), letra(12.5), SUAVE, 374.0);
-            let renglones = galera.rows.len() as f32;
-            let medio = arriba + 52.0;
-            let alto = 22.0 + 18.0 * renglones;
-            numero_de(ui, pos2(x + 13.0, medio), i + 1, Estado::Pendiente, false);
-            let y = medio - alto / 2.0;
-            texto(ui, pos2(x + 42.0, y + 10.0), Align2::LEFT_CENTER, nombre, negrita(14.0), TEXTO);
-            piezas::lineas(ui, pos2(x + 42.0, y + 22.0), 374.0, dice, (letra(12.5), 18.0), SUAVE, Align::Min);
-        }
-
-        let der = derecha(cuerpo);
-        piezas::tarjeta(ui, der);
-        let c = der.center().x;
-        let conectado = v.conexion == crate::motor::Conexion::Conectado;
-        let color = if conectado { piezas::BUENA } else { Color32::from_rgb(0x8a, 0x8a, 0x8a) };
-        let sello = Rect::from_min_size(pos2(c - 36.0, der.min.y + 112.0), vec2(72.0, 72.0));
-        let fondo = Color32::from_rgb(0x0e, 0x0e, 0x0e);
-        ui.painter().rect(sello, CornerRadius::same(20), fondo, Stroke::new(1.0, color), StrokeKind::Inside);
-        piezas::icono(ui, Icono::Celular, sello.center(), 34.0, color);
-        let (titulo, dice) =
-            if conectado { (p.esta_conectado, super::lado::nombre(v, t)) } else { (p.buscando.0, p.buscando.1) };
-        texto(ui, pos2(c, sello.max.y + 27.0), Align2::CENTER_CENTER, titulo, negrita(16.0), TEXTO);
-        let galera = piezas::recortado(ui, dice, letra(13.0), SUAVE, der.width() - 24.0);
-        ui.painter().galley(pos2(c, sello.max.y + 51.0) - galera.size() / 2.0, galera, SUAVE);
-        if conectado {
-            let ancho = ancho_de(ui, p.seguir, negrita(13.0)) + 32.0;
-            let zona = Rect::from_center_size(pos2(c, sello.max.y + 98.0), vec2(ancho, 36.0));
-            if boton_chico(ui, "seguir-guia", zona, p.seguir, true, None, 6) {
-                self.subir();
-            }
-        }
-        if piezas::enlace(ui, "recorrido-guia", pos2(c, der.max.y - 29.0), Align2::CENTER_CENTER, g.recorrido) {
-            abrir_web(super::guia::RECORRIDO);
         }
     }
 }

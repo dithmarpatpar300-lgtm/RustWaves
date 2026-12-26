@@ -2,7 +2,7 @@
 #   .\scripts\limpiar.ps1 -Simular   dice que borraria y cuanto pesa
 #   .\scripts\limpiar.ps1            compilaciones y temporales (se rearma compilando)
 #   .\scripts\limpiar.ps1 -Todo      ademas las herramientas bajadas (se rearma bajandolas)
-#   -Cortafuegos                     ademas las reglas del cortafuegos de target\ (pide administrador)
+#   -Cortafuegos                     ademas las reglas del cortafuegos de esta carpeta (pide administrador)
 # Nunca toca: el codigo, git, dist\ (los instaladores) ni .entorno\android
 # (la llave con que se firma la app: sin ella no se puede actualizar la del celular).
 param([switch]$Simular, [switch]$Todo, [switch]$Cortafuegos)
@@ -57,9 +57,11 @@ foreach ($ruta in $rutas) {
 '{0}: {1:N1} GB' -f $(if ($Simular) { 'Liberaria' } else { 'Liberado' }), ($total / 1GB)
 
 if ($Cortafuegos) {
-    $sobran = @(Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like "$raiz\target\*" } | Get-NetFirewallRule)
-    if (-not $sobran) { 'Cortafuegos: no hay reglas de target\' }
-    foreach ($r in $sobran) { "Regla: $($r.DisplayName) ($($r.Direction), $($r.Profile))" }
+    # Las de target\ y dist\ salen de probar; la del programa instalado es de Archivos de programa y no se toca.
+    $filtros = @(Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like "$raiz\*" })
+    $sobran = @($filtros | Get-NetFirewallRule)
+    if (-not $sobran) { 'Cortafuegos: no hay reglas de esta carpeta' }
+    foreach ($f in $filtros) { "Regla: $($f.Program)" }
     if ($sobran -and -not $Simular) {
         $sobran | Remove-NetFirewallRule
         "Reglas quitadas: $($sobran.Count)"
