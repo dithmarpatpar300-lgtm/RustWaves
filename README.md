@@ -29,6 +29,7 @@ Free and open source. No accounts, no ads and no cloud.</p>
   <a href="#your-pcs-sound-on-the-phone">Speaker</a> ·
   <a href="#your-phones-sound-on-the-pc">Send</a> ·
   <a href="#control-your-pcs-music">Control</a> ·
+  <a href="#if-the-connection-drops">Reconnect</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#security-and-privacy">Security</a> ·
   <a href="#faq">FAQ</a> ·
@@ -123,8 +124,19 @@ Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm
 - **A disc next to your PC** shows what is playing, and its edge follows the music. Tap it to open the controls; hold it to pause or resume.
 - **Pause, change songs and move through them** with your finger. You can also change the volume of the whole PC or of a single program.
 - **The PC decides:** nobody controls anything until you turn on **Can control this PC** for that phone. Take it back at any time.
-- **In Android's system bar,** if you turn it on in the settings: see and run the music without opening the app. The title may show while the phone is locked.
+- **In Android's system bar,** if you turn it on in the settings: see and run the music without opening the app. The title, artist and cover show while the phone is locked.
 - Windows only, and only with programs that tell Windows what is playing. Some don't let you move through the song or don't say how long it is.
+
+## If the connection drops
+
+<p align="center">
+  <img src="docs/imagenes/find.png" width="52%" alt="The phone with no signal and the Find my PC button and, once back, the card that says what happened">
+</p>
+
+- **It comes back on its own.** If the router gave your PC another address, the phone looks for it by name on your network, without scanning the code again. **Find my PC** looks right away.
+- **It tells you what happened:** the PC was asleep, it was off, it changed address, or how long the drop lasted. With no Wi-Fi, or on another network, it says so too.
+- **Searching never turns the microphone on.** After more than 30 s out, tap it again.
+- Both need 0.6.4 or later, and to have connected once with it. Some networks, such as guest or work ones, do not let the question through.
 
 ## No Wi-Fi: by USB cable
 
@@ -165,7 +177,8 @@ The island can never turn the microphone on. The two apps talk inside your PC, w
 | 〰️ **Live waves** | Bass, mids and treble drawn from what is really sounding, on both screens |
 | 🎧 **Choose the microphone** | The phone's, a wired one or, from Android 12, your Bluetooth headset |
 | 📷 **Pairing** | One QR code, once |
-| 🔁 **Reconnection** | The link comes back on its own; after more than 30 s out, tap the microphone again |
+| 🔁 **Reconnection** | The link comes back on its own, even if the PC changes address, and says why it dropped; after more than 30 s out, tap the microphone again |
+| 🔋 **Batteries** | The phone's, its headphones' and its watch's show on the PC. On Windows it warns if the phone or the headphones are low while you use them. A laptop's shows on the phone |
 | 🌙 **Screen off** | Keeps sending, with a persistent notification to mute |
 | 🕒 **Next to the clock** | On Windows, the X hides it and the sound goes on; its icon has a menu |
 | ⌨️ **Shortcut** | Ctrl + Alt + M mutes you from any Windows program; change it or turn it off |
@@ -218,6 +231,15 @@ Your voice, the PC's sound, the phone's sound and the music control travel over 
   </picture>
 </p>
 
+**Finding your PC after a drop**
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/imagenes/busca-en-movil.svg">
+    <img src="docs/imagenes/busca-en.svg" width="720" alt="Finding the PC: the phone tries the addresses it remembers and asks for the PC's name on the local network; it only keeps the one with the paired fingerprint, and then says what happened">
+  </picture>
+</p>
+
 **Pairing**
 
 <p align="center">
@@ -229,11 +251,13 @@ Your voice, the PC's sound, the phone's sound and the music control travel over 
 
 ## Security and privacy
 
-- **Everything encrypted** (TLS 1.3) and only paired devices get in.
+- **The sound, the controls and everything the two devices tell each other are encrypted** (TLS 1.3), and only paired devices get in.
 - **The microphone only turns on with a tap on the phone.** The PC cannot turn it on.
 - **The PC's sound only goes to your paired phone** and starts off on every connection.
 - **The phone's sound is only sent when you tap Send,** and only to your paired PC. The PC cannot turn it on or choose what is sent; it can only stop it.
 - **The phone only controls the PC's music if you allow it on the PC.** The permission covers music and volume, nothing else. Without it, the PC does not even send the titles.
+- **To find your PC, the phone asks for its name on whatever Wi-Fi it is on,** away from home too. That question is not encrypted: anyone on that Wi-Fi can see your PC's name. Only the paired PC gets in: its fingerprint is checked.
+- **They tell each other only what is needed, encrypted:** the PC, its name, its addresses on your network, how long it has been on and when it slept; and each one, its battery. The phone also tells the name and battery of the devices connected to it, never their address: from Android 12 on, only if you give permission; on Android 10 and 11, without asking. It never leaves your network.
 - **No audio is recorded** and the PC does not listen outside the local network.
 - **On its own, RustWaves only uses the internet to look for new versions:** once a day, one small file is read from GitHub. GitHub sees your IP address, as when you open this page; nothing of yours is sent. Turn it off under **Settings → Look → Updates**.
 - Keys are stored encrypted: by Windows on the PC and with Android's Keystore on the phone. On Linux the key is only protected by file permissions.
@@ -346,7 +370,7 @@ cargo build --release --locked -p pc
 
 - It does not send the phone's calls, notifications or alarms to the PC.
 - On Linux it does not stay in the system tray: closing the window stops the microphone. On Windows, the X hides it, and you quit by right-clicking its icon.
-- If the PC gets an address the phone does not know, you have to scan the code again. The phone remembers the last four.
+- If the PC changes address on a network that does not let the phone look for it by name, you have to scan the code again. The phone remembers the last four.
 - It does not control the music of a Linux PC.
 - On Linux there is no speaker, and it is untested on a real PC.
 - Tested only on Windows 11 and on [these phones](#tested-phones).

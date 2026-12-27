@@ -54,6 +54,13 @@ fun Context.nota(dicho: CharSequence, color: Int = SUAVE, tamano: Float = 12f) =
 
 fun Context.columna() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
+/** El nombre de lo que va debajo, a `arriba` dp de lo anterior. */
+fun Context.rotulo(dicho: String, arriba: Int) = texto(14f, grueso = true).renglon(20f / 14).apply {
+    text = dicho
+    isAccessibilityHeading = true
+    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(8), dp(arriba), dp(8), dp(8)) }
+}
+
 /** Pone las piezas una debajo de otra, con una raya entre ellas. */
 fun LinearLayout.apilar(piezas: List<View>, rayaArriba: Boolean = false) {
     for ((i, pieza) in piezas.withIndex()) {

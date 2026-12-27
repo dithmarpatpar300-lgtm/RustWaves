@@ -35,7 +35,7 @@ fn el_icono_cuenta_lo_mismo_que_la_ventana() {
     let musica = Vista { llegada: Llegada::Suena, ..apagado };
     assert_eq!(es(&musica, Modo::Vivo, 3), (Estado::Bien, "Suena la música del celular"));
 
-    for conexion in [Conexion::Esperando, Conexion::Fuera, Conexion::Perdida] {
+    for conexion in [Conexion::Esperando, Conexion::Fuera, Conexion::Perdida, Conexion::Mudada] {
         let v = Vista { conexion, ..Vista::default() };
         assert_eq!(es(&v, Modo::Vivo, 3), (Estado::Nadie, "Abre RustWaves en tu celular"));
         assert_eq!(cabecera(&v, Momento::de(&v, Modo::Vivo, false), 3, Idioma::Es.textos()).quien, "Sin celular");

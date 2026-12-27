@@ -74,20 +74,78 @@ object Nativo {
     external fun identidadNueva(): ByteArray
 
     /**
-     * Devuelve «número huella dirección» y, si recuerda más, una segunda línea
-     * con las demás. Espera a la PC. `anterior`: lo guardado, o vacío; si es la
+     * Devuelve «número huella dirección» y, si recuerda más, otras líneas con
+     * las demás y el nombre. Espera a la PC. `anterior`: lo guardado, o vacío; si es la
      * misma PC, sus direcciones se conservan.
      */
     external fun emparejar(identidad: ByteArray, qr: String, anterior: String): String
 
     external fun reconectar(identidad: ByteArray, pc: String): Long
 
-    /** Lo que hay que guardar ahora de la PC: la dirección que sirvió va primero. */
+    /**
+     * Lo que hay que guardar ahora de la PC: la dirección que sirvió va primero y
+     * su nombre, si se sabe, al final.
+     */
     external fun pcGuardada(id: Long): String
 
     external fun enviar(id: Long, pcm: ShortArray): Boolean
 
     external fun estado(id: Long): Int
+
+    /**
+     * Busca la PC ya: pregunta por su nombre y vuelve a probar sus direcciones.
+     * Con la conexión sana no hace nada. Nunca enciende el micrófono.
+     */
+    external fun buscar(id: Long)
+
+    /** Termina la búsqueda; los reintentos de siempre siguen. */
+    external fun pararBusqueda(id: Long)
+
+    /**
+     * 0, nada que contar; 1, buscando por un toque; 2, el toque terminó sin
+     * encontrarla, hasta que conecte o se busque otra vez. La búsqueda que
+     * empieza sola no se cuenta.
+     */
+    external fun busqueda(id: Long): Int
+
+    /** El nombre de la PC en la red; vacío si no se sabe. */
+    external fun nombrePc(id: Long): String
+
+    /**
+     * Volvió la red: otra búsqueda como la que empieza sola, sin que cuente en
+     * [busqueda]. Con la sesión abierta, sin nombre o con la de un toque en marcha
+     * no hace nada.
+     */
+    external fun volvioLaRed(id: Long)
+
+    /** Cuántos milisegundos hace que no se oye a la PC: al ver [PERDIDA] ya van unos segundos. */
+    external fun callada(id: Long): Long
+
+    /**
+     * Lo que dijo la PC en esta conexión, en segundos: «encendida duró hace», cuánto
+     * duró su última suspensión y hace cuánto despertó (`-1 -1`, no hubo). Vacío si
+     * aún no lo dijo.
+     */
+    external fun dePc(id: Long): String
+
+    /**
+     * Por qué se había ido la PC. `antes` y `ahora`, como los da [pcGuardada];
+     * `dePc`, lo de [dePc]; `corteMs`, hace cuánto empezó el corte (-1, no hubo);
+     * `medido`, había conexión y se vio volver; `debil`, el wifi llegaba débil al
+     * empezar; `volvioMs`, hace cuánto volvió. Bits 0 a 7: 0 nada, 1 preguntar otra
+     * vez, 2 cambió de dirección, 3 dormía, 4 se reinició, 5 un corte, 6 un corte y
+     * sigue en la misma dirección, 7 un corte con el wifi débil; 8 a 15, la unidad
+     * del tiempo (0 segundos, 1 minutos, 2 horas); desde el 16, cuántos.
+     */
+    external fun motivo(
+        antes: String,
+        ahora: String,
+        dePc: String,
+        corteMs: Long,
+        medido: Boolean,
+        debil: Boolean,
+        volvioMs: Long,
+    ): Long
 
     /** Qué Android corre este celular, para el informe de la PC. */
     external fun android(version: Int)
@@ -97,6 +155,37 @@ object Nativo {
 
     /** Con qué micrófono se escucha; `nombre`, el del Bluetooth. */
     external fun avisarMicrofono(id: Long, clase: Int, respaldo: Boolean, nombre: String)
+
+    /**
+     * Las baterías para la PC, todas cada vez: la de este celular, que va siempre
+     * la primera, y las de sus aparatos; caben 5. Por cada una, un nombre (el de este
+     * celular no se usa) y ocho números: clase (0 este celular, 1 audífonos, 2 mouse,
+     * 3 teclado, 4 mando, 5 lápiz, 6 reloj; otra, sin decir qué es), carga (-1 sin
+     * dato), cargando (0 o 1), minutos que faltan (0 sin dato), si son una estimación
+     * (0 o 1), carga del estuche (-1 sin dato), si está cargando (0 o 1) y hace cuántos
+     * minutos se supo. Lo imposible es que no hay dato; si los largos no
+     * cuadran, no hay ninguna.
+     */
+    external fun avisarBaterias(id: Long, numeros: IntArray, nombres: Array<String>)
+
+    /**
+     * Los minutos que le faltan al reloj para llenarse, de 5 en 5; 0, no se sabe. Las
+     * lecturas, desde que se vio cargando (la primera es esa): cuándo, en
+     * milisegundos y con el mismo reloj que `ahora`, y la carga.
+     */
+    external fun faltaDeCarga(tiempos: LongArray, cargas: IntArray, ahora: Long): Int
+
+    /**
+     * El estuche, en el aviso de Samsung: -1, no lo trae y todo sigue igual; -2, ya no
+     * se sabe; si no, la carga en los bits 0 a 7 y, en el 8, si está cargando.
+     */
+    external fun estucheDeSamsung(datos: ByteArray): Int
+
+    /**
+     * La batería de la PC: -1 sin dato o sin conexión buena; si no, la carga en
+     * los bits 0 a 7 y, en el 8, si está cargando.
+     */
+    external fun bateriaPc(id: Long): Int
 
     /**
      * El modo de la PC (bits 0 a 3), la señal (4 a 7, de 0 a 3), [PC_APPS],

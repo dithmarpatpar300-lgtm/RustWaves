@@ -7,13 +7,14 @@ use std::sync::{Arc, LazyLock, Mutex};
 use audio::MUESTRAS_MUSICA;
 use audio::bandas::Bandas;
 use enlace::Error;
+use enlace::aparatos::{Aparato, Bateria, Estuche, Falta, MAX_FALTA};
 use enlace::control::{Mira, Orden};
 use enlace::estado::{CAP_CONTROL, CAP_PARLANTE, Clase, Escucha, Mic, Modo};
 use enlace::identidad::Identidad;
 use enlace::voz::Voz;
 use novedad::Version;
 
-use crate::cliente::{Cliente, Estado, PcGuardada};
+use crate::cliente::{Busqueda, Cliente, Estado, PcGuardada};
 
 /// Lo que responde `estado` para un número que no existe.
 pub const SIN_CLIENTE: i32 = -1;
@@ -128,6 +129,56 @@ pub fn estado(id: i64) -> i32 {
     }
 }
 
+/// Busca la PC ya. Con la conexión sana no hace nada.
+pub fn buscar(id: i64) {
+    if let Some(cliente) = cliente(id) {
+        cliente.buscar();
+    }
+}
+
+pub fn parar_busqueda(id: i64) {
+    if let Some(cliente) = cliente(id) {
+        cliente.parar_busqueda();
+    }
+}
+
+/// 0, nada que contar; 1, buscando por un toque; 2, el toque terminó sin
+/// encontrarla.
+pub fn busqueda(id: i64) -> i32 {
+    match cliente(id).map(|c| c.busqueda()) {
+        None | Some(Busqueda::Nada) => 0,
+        Some(Busqueda::Buscando) => 1,
+        Some(Busqueda::SinExito) => 2,
+    }
+}
+
+/// Otra búsqueda sola, si no hay sesión y se sabe el nombre.
+pub fn volvio_la_red(id: i64) {
+    if let Some(cliente) = cliente(id) {
+        cliente.volvio_la_red();
+    }
+}
+
+/// Cuántos milisegundos hace que no se oye a la PC.
+pub fn callada(id: i64) -> i64 {
+    cliente(id).map_or(0, |c| c.callada().as_millis() as i64)
+}
+
+/// «encendida duró hace», en segundos (`-1 -1` si no durmió); vacío si la PC de
+/// esta conexión aún no lo dijo.
+pub fn de_pc(id: i64) -> String {
+    match cliente(id).and_then(|c| c.de_pc()) {
+        None => String::new(),
+        Some((encendida, None)) => format!("{encendida} -1 -1"),
+        Some((encendida, Some((duro, hace)))) => format!("{encendida} {duro} {hace}"),
+    }
+}
+
+/// El nombre de la PC en la red; vacío si no se sabe.
+pub fn nombre_pc(id: i64) -> String {
+    cliente(id).map(|c| c.guardada().nombre().to_string()).unwrap_or_default()
+}
+
 /// `mic`: 0 apagado, 1 encendido, 2 en llamada.
 pub fn avisar(id: i64, mic: i32, nombre: &str) {
     let mic = match mic {
@@ -150,6 +201,46 @@ pub fn avisar_microfono(id: i64, clase: i32, respaldo: bool, nombre: &str) {
     if let Some(cliente) = cliente(id) {
         cliente.avisar_microfono(clase, respaldo, nombre);
     }
+}
+
+/// Cuántos números lleva cada batería en [`avisar_baterias`].
+const NUMEROS_BATERIA: usize = 8;
+
+/// Las baterías de este celular y de sus aparatos. Por cada una, su nombre y
+/// ocho números: clase ([`Aparato`]), carga, si está cargando, los minutos que
+/// faltan y si son una estimación, la carga del estuche y si está cargando, y
+/// hace cuántos minutos se supo. Lo que no puede ser es que no hay dato; si los
+/// largos no cuadran, no hay ninguna.
+pub fn avisar_baterias(id: i64, numeros: &[i32], nombres: &[String]) {
+    let Some(cliente) = cliente(id) else {
+        return;
+    };
+    let (cada, sobra) = numeros.as_chunks::<NUMEROS_BATERIA>();
+    let cuadran = sobra.is_empty() && cada.len() == nombres.len();
+    let baterias = cada.iter().zip(nombres).filter(|_| cuadran).map(|(n, nombre)| de_numeros(n, nombre));
+    // La propia sin carga no dice nada.
+    cliente.avisar_baterias(baterias.filter(|b| b.aparato != Aparato::Equipo || b.carga.is_some()).collect());
+}
+
+fn de_numeros(numeros: &[i32; NUMEROS_BATERIA], nombre: &str) -> Bateria {
+    let [clase, carga, cargando, minutos, estimado, estuche, estuche_cargando, hace] = *numeros;
+    let sabida = |carga: i32| u8::try_from(carga).ok().filter(|c| *c <= 100);
+    let minutos = u16::try_from(minutos).ok().filter(|m| (1..=MAX_FALTA).contains(m));
+    Bateria {
+        aparato: u8::try_from(clase).map_or(Aparato::Otro, Aparato::de),
+        carga: sabida(carga),
+        cargando: cargando == 1,
+        falta: minutos.filter(|_| cargando == 1).map(|minutos| Falta { minutos, estimado: estimado == 1 }),
+        estuche: sabida(estuche).map(|carga| Estuche { carga, cargando: estuche_cargando == 1 }),
+        hace: hace.clamp(0, i32::from(u16::MAX)) as u16,
+        nombre: nombre.into(),
+    }
+}
+
+/// La batería de la PC: -1 sin dato; si no, la carga en los bits 0-7 y, en el
+/// 8, si está cargando.
+pub fn bateria_pc(id: i64) -> i32 {
+    cliente(id).and_then(|c| c.bateria_pc()).map_or(-1, |(carga, cargando)| i32::from(carga) | i32::from(cargando) << 8)
 }
 
 /// Lo que dice la PC, en un número: bits 0-3, el modo (0 en vivo, 1

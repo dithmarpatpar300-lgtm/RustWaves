@@ -32,7 +32,8 @@ impl Ventana {
         self.ruta(ui, pos2(x, rect.min.y + 68.0), momento);
 
         let onda = Rect::from_center_size(pos2(x, rect.min.y + 214.0), vec2(rect.width() - 2.0, 170.0));
-        let cortada = matches!(momento, Momento::Perdida | Momento::SinRed | Momento::SinEscucha);
+        let cortada =
+            matches!(momento, Momento::Perdida | Momento::Mudada | Momento::SinRed | Momento::SinEscucha);
         hilos(ui, onda, &self.voz, momento.desde(), cortada);
 
         let zona = Rect::from_center_size(pos2(x, rect.max.y - 62.0), vec2(336.0, 40.0));
@@ -46,7 +47,13 @@ impl Ventana {
         if let Some(n) = piezas::selector(ui, "modo", zona, &opciones, Some(elegida), momento.manda()) {
             self.fuente.ordenar(Orden::Modo(modos[n]));
         }
-        texto(ui, pos2(x, rect.max.y - 25.0), Align2::CENTER_CENTER, pista, letra(13.0), SUAVE);
+        // Con una letra muy ancha, en dos renglones bajo los modos.
+        let ancho = rect.width() - 16.0;
+        if piezas::galera(ui, pista, letra(13.0), SUAVE).size().x > ancho {
+            piezas::equilibrado(ui, pos2(x, rect.max.y - 40.0), ancho, pista, (letra(13.0), 17.0), SUAVE);
+        } else {
+            texto(ui, pos2(x, rect.max.y - 25.0), Align2::CENTER_CENTER, pista, letra(13.0), SUAVE);
+        }
     }
 
     /// Celular, PC y aplicaciones, con los puntos que corren cuando llega voz.

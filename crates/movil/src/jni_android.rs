@@ -4,10 +4,10 @@
 use audio::MUESTRAS_MUSICA;
 use jni::EnvUnowned;
 use jni::errors::{Error, ThrowRuntimeExAndDefault};
-use jni::objects::{JByteArray, JObject, JShortArray, JString};
+use jni::objects::{JByteArray, JIntArray, JLongArray, JObject, JObjectArray, JShortArray, JString};
 use jni::sys::{jboolean, jint, jlong};
 
-use crate::{envio, letra, llamada, microfono, novedades, puerta};
+use crate::{carga, envio, letra, llamada, microfono, motivo, novedades, puerta};
 
 fn fallo(e: enlace::Error) -> Error {
     Error::ParseFailed(e.to_string())
@@ -299,6 +299,71 @@ pub extern "system" fn Java_pe_rustwaves_Nativo_estado<'a>(_: EnvUnowned<'a>, _:
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_buscar<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) {
+    puerta::buscar(id);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_pararBusqueda<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) {
+    puerta::parar_busqueda(id);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_busqueda<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) -> jint {
+    puerta::busqueda(id)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_volvioLaRed<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) {
+    puerta::volvio_la_red(id);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_callada<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) -> jlong {
+    puerta::callada(id)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_dePc<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+) -> JString<'a> {
+    env.with_env(|env| -> Result<_, Error> { JString::from_str(env, puerta::de_pc(id)) })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_motivo<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    antes: JString<'a>,
+    ahora: JString<'a>,
+    de_pc: JString<'a>,
+    corte_ms: jlong,
+    medido: jboolean,
+    debil: jboolean,
+    volvio_ms: jlong,
+) -> jlong {
+    env.with_env(|env| -> Result<_, Error> {
+        let (antes, ahora) = (antes.try_to_string(env)?, ahora.try_to_string(env)?);
+        let de_pc = de_pc.try_to_string(env)?;
+        Ok(motivo::en_numeros(&antes, &ahora, &de_pc, corte_ms, medido, debil, volvio_ms))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_nombrePc<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+) -> JString<'a> {
+    env.with_env(|env| -> Result<_, Error> { JString::from_str(env, puerta::nombre_pc(id)) })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_pe_rustwaves_Nativo_avisar<'a>(
     mut env: EnvUnowned<'a>,
     _: JObject<'a>,
@@ -327,6 +392,59 @@ pub extern "system" fn Java_pe_rustwaves_Nativo_avisarMicrofono<'a>(
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_avisarBaterias<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    numeros: JIntArray<'a>,
+    nombres: JObjectArray<'a, JString<'a>>,
+) {
+    env.with_env(|env| -> Result<_, Error> {
+        let mut cuentas = vec![0; numeros.len(env)?];
+        numeros.get_region(env, 0, &mut cuentas)?;
+        let mut textos = Vec::new();
+        for i in 0..nombres.len(env)? {
+            textos.push(nombres.get_element(env, i)?.try_to_string(env)?);
+        }
+        puerta::avisar_baterias(id, &cuentas, &textos);
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_faltaDeCarga<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    tiempos: JLongArray<'a>,
+    cargas: JIntArray<'a>,
+    ahora: jlong,
+) -> jint {
+    env.with_env(|env| -> Result<_, Error> {
+        let (mut cuando, mut cuanto) = (vec![0; tiempos.len(env)?], vec![0; cargas.len(env)?]);
+        tiempos.get_region(env, 0, &mut cuando)?;
+        cargas.get_region(env, 0, &mut cuanto)?;
+        Ok(carga::falta_de_carga(&cuando, &cuanto, ahora))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_estucheDeSamsung<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    datos: JByteArray<'a>,
+) -> jint {
+    env.with_env(|env| -> Result<_, Error> { Ok(carga::estuche_de_samsung(&env.convert_byte_array(&datos)?)) })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_bateriaPc<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) -> jint {
+    puerta::bateria_pc(id)
 }
 
 #[unsafe(no_mangle)]

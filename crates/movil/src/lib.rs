@@ -1,5 +1,7 @@
 //! La parte en Rust de la app del celular.
 
+mod buscar;
+pub mod carga;
 mod cliente;
 pub mod envio;
 #[cfg(target_os = "android")]
@@ -8,9 +10,10 @@ pub mod letra;
 pub mod llamada;
 mod mando;
 pub mod microfono;
+pub mod motivo;
 mod musica;
 pub mod novedades;
 pub mod puerta;
 
-pub use crate::cliente::{Cliente, EnPc, Estado, PcGuardada};
-pub use crate::mando::{EnControl, Resultado};
+pub use crate::cliente::{Busqueda, Cliente, EnPc, Estado, PcGuardada};
+pub use enlace::manejo::{EnControl, Resultado};

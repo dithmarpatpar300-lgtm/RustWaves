@@ -91,7 +91,7 @@ impl Ventana {
             self.del_celular = true;
         }
         let vuelve = seguia && v.conexion == Conexion::Conectado && v.llegada == Llegada::Espera;
-        let perdido = seguia && matches!(v.conexion, Conexion::Perdida | Conexion::Esperando);
+        let perdido = seguia && matches!(v.conexion, Conexion::Perdida | Conexion::Mudada | Conexion::Esperando);
         self.reconectado = vuelve.then(|| self.reconectado.unwrap_or_else(Instant::now));
         self.encendidos = (v.huella.filter(|_| v.llega() || vuelve || perdido), manda);
     }
@@ -326,6 +326,7 @@ mod pruebas {
             (Conexion::Esperando, "Esperando tu celular"),
             (Conexion::Fuera, "El celular se desconectó"),
             (Conexion::Perdida, "Se perdió la señal"),
+            (Conexion::Mudada, "Esta PC cambió de dirección"),
         ] {
             let v = Vista { conexion, ..vista(Llegada::Suena) };
             assert!(!llega(&v));

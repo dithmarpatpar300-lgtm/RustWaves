@@ -11,9 +11,10 @@ use audio::codec::CodificadorMusica;
 use audio::colchon::Colchon;
 use audio::trama::Trama;
 use enlace::Error;
+use enlace::aparatos::Bateria;
 use enlace::estado::{
-    App, CAP_CONTROL, CAP_MEJORAS, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo, Mensaje, Mic,
-    SILENCIO, es_posterior,
+    App, CAP_BATERIAS, CAP_CONTROL, CAP_MEJORAS, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo,
+    Mensaje, Mic, SILENCIO, es_posterior,
 };
 use enlace::identidad::Huella;
 use enlace::sesion::{Corte, Servidor, Sesion};
@@ -25,6 +26,8 @@ use crate::captura::{Capturar, Entrega, Fuente, Guardia};
 use crate::mando::{Mando, Salida};
 use crate::{Mezcla, cerrojo};
 
+/// Cada cuánto se repite lo que la PC cuenta de sí: un aviso se puede perder.
+const PROPIA: Duration = Duration::from_secs(10);
 const ENTRE_SESIONES: Duration = Duration::from_millis(500);
 /// Cada cuánto se mira si hay algo nuevo que contarle al celular.
 const REVISION: Duration = Duration::from_millis(100);
@@ -50,6 +53,8 @@ pub enum Aviso {
     /// Si se le está mandando al celular el sonido de la PC y si él ha dicho
     /// que lo oye (con la app en segundo plano Android no le deja empezar).
     Parlante(bool, bool),
+    /// Las baterías del celular y de sus aparatos; la suya puede faltar.
+    Baterias(Vec<Bateria>),
     /// Lo que el celular dice de su música: si la manda, de qué (vacío, de
     /// todo) y qué app no se deja copiar (vacío, no se sabe cuál).
     Envio { enviando: bool, fuente: String, negada: Option<String> },
@@ -88,7 +93,8 @@ pub async fn atender(
         }
         ultimo = Some(Instant::now());
         if let Some((vieja, anterior)) = actual.take() {
-            vieja.reemplazar();
+            // Una suya que llega tarde no lo deja fuera: es un corte del que vuelve solo.
+            if vieja.par() == sesion.par() { vieja.cerrar() } else { vieja.reemplazar() }
             anterior.abort();
             // Que no meta nada en el colchón nuevo ni avise después.
             let _ = anterior.await;
@@ -245,6 +251,19 @@ impl Parlante {
     }
 }
 
+/// El aviso con lo que se leyó de la batería de esta PC. Sin ella no se manda
+/// nada, salvo que ya se le hubiera dicho: entonces, una vez, que no hay.
+fn de_mi_bateria(leida: Option<(u8, bool)>, dicha: &mut bool) -> Option<Mensaje> {
+    let antes = std::mem::replace(dicha, leida.is_some());
+    let propia = leida.map(|(carga, cargando)| Bateria::propia(carga, cargando));
+    (propia.is_some() || antes).then(|| Mensaje::Baterias(propia.into_iter().collect()))
+}
+
+/// Si ese celular sabe leer las baterías que se le manden.
+fn lee_baterias(equipo: Option<Option<Equipo>>) -> bool {
+    equipo.flatten().is_some_and(|e| e.capacidades & CAP_BATERIAS != 0)
+}
+
 /// Lo que el celular tiene que saber de «Por app».
 fn apps(mezcla: &Mezcla) -> (bool, Vec<App>) {
     (mezcla.por_app(), mezcla.lista_de_apps().into_iter().map(|(app, _)| app).collect())
@@ -290,6 +309,7 @@ async fn conversar(
     let capacidades = CAP_MUSICA_A_PC
         | CAP_VOLUMEN
         | CAP_MEJORAS
+        | CAP_BATERIAS
         | if capturar.is_some() { CAP_PARLANTE | CAP_POR_APP } else { 0 }
         | if cfg!(windows) { CAP_CONTROL } else { 0 };
     let soy = Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades, android: 0 }).codificar();
@@ -310,8 +330,14 @@ async fn conversar(
         dicho
     };
     let mut dicho = contar(visto, volumen_visto, su_equipo);
+    // El primero sale enseguida. Un celular de antes no lo conoce y lo ignora.
+    let mut propia = tokio::time::interval(PROPIA);
     let mut oido = Instant::now();
     let mut revision = tokio::time::interval(REVISION);
+    // La batería de esta PC se lee fuera del hilo que recibe la voz.
+    let leer = mezcla.lector_de_bateria();
+    let mut leyendo: Option<JoinHandle<Option<(u8, bool)>>> = None;
+    let mut bateria_dicha = false;
     loop {
         tokio::select! {
             datos = sesion.recibir() => {
@@ -356,7 +382,13 @@ async fn conversar(
                     if su_equipo != Some(Some(equipo)) {
                         su_equipo = Some(Some(equipo));
                         avisar(Aviso::Equipo(Some(equipo)));
+                        // La primera sale sin esperar a la siguiente vuelta.
+                        if lee_baterias(su_equipo) {
+                            leyendo.get_or_insert_with(|| tokio::task::spawn_blocking(leer));
+                        }
                     }
+                } else if let Some(Mensaje::Baterias(baterias)) = Mensaje::leer(&datos) {
+                    avisar(Aviso::Baterias(baterias));
                 } else if let Some(Mensaje::Callar { n, quiere }) = Mensaje::leer(&datos) {
                     if es_posterior(n, parlante.callar_visto) {
                         parlante.callar_visto = n;
@@ -395,6 +427,18 @@ async fn conversar(
                     mando.recibir(control, Instant::now());
                 }
             }
+            _ = propia.tick() => {
+                let _ = sesion.enviar(Mensaje::DeEstaPc(mezcla.de_esta_pc()).codificar().into());
+                if lee_baterias(su_equipo) {
+                    leyendo.get_or_insert_with(|| tokio::task::spawn_blocking(leer));
+                }
+            }
+            leida = async { leyendo.as_mut().expect("solo si se está leyendo").await }, if leyendo.is_some() => {
+                leyendo = None;
+                if let Some(aviso) = de_mi_bateria(leida.ok().flatten(), &mut bateria_dicha) {
+                    let _ = sesion.enviar(aviso.codificar().into());
+                }
+            }
             // Le dieron o le quitaron el permiso, o Windows contó algo.
             () = mezcla.permiso.notified() => mando.revisar(Instant::now()),
             () = novedades.notified() => mando.revisar(Instant::now()),
@@ -422,4 +466,21 @@ async fn conversar(
     }
     mezcla.fijar_llega_musica(false);
     avisar(Aviso::Desconectado(par, sesion.corte().unwrap_or(Corte::Otro)));
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn sin_bateria_solo_se_dice_si_antes_la_hubo() {
+        let mut dicha = false;
+        assert_eq!(de_mi_bateria(None, &mut dicha), None);
+        let con = Some(Mensaje::Baterias(vec![Bateria::propia(62, true)]));
+        assert_eq!(de_mi_bateria(Some((62, true)), &mut dicha), con);
+        // Se repite cada vez que se lee.
+        assert_eq!(de_mi_bateria(Some((62, true)), &mut dicha), con);
+        assert_eq!(de_mi_bateria(None, &mut dicha), Some(Mensaje::Baterias(Vec::new())));
+        assert_eq!(de_mi_bateria(None, &mut dicha), None);
+    }
 }

@@ -1,6 +1,5 @@
 package pe.rustwaves
 
-import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,7 +19,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.provider.Settings
 import kotlin.math.abs
 
 /**
@@ -47,8 +45,8 @@ class Mando : Service() {
     private var iba = 0L
     private var cuando = 0L
 
-    /** Sin `medio`, o se `busca` la PC o en ella no suena nada. `callado`: los botones sí, qué suena no. */
-    private data class Dicho(val medio: MedioPc?, val busca: Boolean, val tapa: Bitmap?, val callado: Boolean, val ingles: Boolean)
+    /** Sin `medio`, o se `busca` la PC o en ella no suena nada. */
+    private data class Dicho(val medio: MedioPc?, val busca: Boolean, val tapa: Bitmap?, val ingles: Boolean)
 
     private val latido = object : Runnable {
         override fun run() {
@@ -154,9 +152,8 @@ class Mando : Service() {
 
     /** Se lo dice a Android solo si cambió, o si la canción saltó de sitio. */
     private fun contar(medio: MedioPc?) {
-        val callado = medio != null && oculto()
-        val tapa = Caratula.imagen.takeIf { medio != null && !callado }
-        val nuevo = Dicho(medio?.copy(va = 0), perdida != 0L, tapa, callado, Ajustes.ingles)
+        val tapa = Caratula.imagen.takeIf { medio != null }
+        val nuevo = Dicho(medio?.copy(va = 0), perdida != 0L, tapa, Ajustes.ingles)
         val ahora = SystemClock.elapsedRealtime()
         val va = medio?.va ?: 0L
         val deberia = if (medio?.suena == true) iba + ahora - cuando else iba
@@ -194,22 +191,10 @@ class Mando : Service() {
         build()
     }
 
-    /**
-     * Bloqueado, y la persona eligió que ahí no se vean los avisos o lo que dicen,
-     * en todos o en los de la música. En la tarjeta Android no lo tapa solo: lo hace esto.
-     */
-    private fun oculto(): Boolean {
-        if (!getSystemService(KeyguardManager::class.java).isDeviceLocked) return false
-        val suyos = getSystemService(NotificationManager::class.java).getNotificationChannel(CANAL)?.lockscreenVisibility
-        return suyos == Notification.VISIBILITY_SECRET || suyos == Notification.VISIBILITY_PRIVATE || EN_BLOQUEO.any {
-            runCatching { Settings.Secure.getInt(contentResolver, it, 1) }.getOrDefault(1) == 0
-        }
-    }
-
     private fun titulo(dicho: Dicho): String {
         val medio = dicho.medio
         return when {
-            medio != null -> if (dicho.callado) nombreCanal() else medio.titulo.ifEmpty { medio.programa }
+            medio != null -> medio.titulo.ifEmpty { medio.programa }
             dicho.busca -> tx("Buscando la PC", "Looking for the PC")
             else -> tx("No suena nada", "Nothing is playing")
         }
@@ -219,7 +204,7 @@ class Mando : Service() {
     private fun detalle(dicho: Dicho): String {
         val medio = dicho.medio
         return when {
-            dicho.busca || dicho.callado -> "RustWaves"
+            dicho.busca -> "RustWaves"
             medio == null || medio.artista.isEmpty() -> tx("En tu PC", "On your PC")
             else -> medio.artista + tx(" · en tu PC", " · on your PC")
         }
@@ -241,12 +226,6 @@ class Mando : Service() {
         val puesto = requireNotNull(dicho)
         val medio = puesto.medio
         val estilo = Notification.MediaStyle().setMediaSession(sesion.sessionToken)
-        // Con el contenido oculto en el bloqueo no se dice qué suena.
-        val sinDecir = Notification.Builder(this, CANAL)
-            .setSmallIcon(R.drawable.ic_nota)
-            .setContentTitle("RustWaves")
-            .setContentText(nombreCanal())
-            .build()
         val nueva = Notification.Builder(this, CANAL)
             .setSmallIcon(if (puesto.busca) R.drawable.ic_pc else R.drawable.ic_nota)
             .setContentTitle(titulo(puesto))
@@ -255,8 +234,8 @@ class Mando : Service() {
             .setContentIntent(abrir())
             .setDeleteIntent(suyo(QUITAR))
             .setCategory(Notification.CATEGORY_TRANSPORT)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(sinDecir)
+            // También con el celular bloqueado se dice qué suena.
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setShowWhen(false)
             .setOngoing(true)
         // Desde Android 13 los botones salen de [estado]; antes, de aquí.
@@ -287,9 +266,6 @@ class Mando : Service() {
         private const val CANAL = "mando"
         private const val AVISO = 4
         private const val PASO = 500L
-
-        /** Lo que Android guarda de los avisos con la pantalla bloqueada: si se ven y si dicen algo. */
-        private val EN_BLOQUEO = listOf("lock_screen_show_notifications", "lock_screen_allow_private_notifications")
 
         /** Cuánto se busca la PC, y cuánto puede estar en pausa. */
         private const val SIN_SENAL = 30_000L

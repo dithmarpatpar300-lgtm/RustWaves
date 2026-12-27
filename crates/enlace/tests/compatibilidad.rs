@@ -2,7 +2,10 @@
 //! programa nuevo tiene que seguir leyendo y escribiendo exactamente esto. Si
 //! una de estas pruebas falla, lo que está mal es el cambio, no la prueba.
 
-use enlace::estado::{App, CAP_MEJORAS, CAP_VOLUMEN, Clase, Escucha, Mensaje, Mic, Modo, Pedido};
+use enlace::aparatos::{Aparato, Bateria, DeEstaPc, Estuche, Falta, Suspension};
+use enlace::estado::{
+    App, CAP_BATERIAS, CAP_MEJORAS, CAP_MI_MUSICA, CAP_VOLUMEN, Clase, Escucha, Mensaje, Mic, Modo, Pedido,
+};
 use enlace::voz::Voz;
 
 /// La voz de fábrica, igual desde la 0.1.0.
@@ -67,4 +70,61 @@ fn los_avisos_de_la_0_6_1() {
     let pc = [&[2, 1, 0, 3, 1, 0, 7][..], &FABRICA, &[3]].concat();
     comprobar(&pc, Mensaje::Pc { modo: Modo::Vivo, senal: 3, escucha: Escucha::Apps, visto: 7, voz: Some(voz) });
     assert_eq!(CAP_MEJORAS, 32);
+}
+
+/// La 0.6.4: las baterías, en los dos sentidos, y lo que la PC cuenta de sí.
+#[test]
+fn los_avisos_de_la_0_6_4() {
+    comprobar(&[2, 22, 0], Mensaje::Baterias(Vec::new()));
+    // El celular, que lleno estará en 258 min; unos audífonos con su estuche
+    // cargando; un reloj de hace 3 h, con el tiempo estimado; y uno que no dice su carga.
+    let bytes = [
+        &[2, 22, 4][..],
+        &[0, 81, 1, 1, 2, 255, 0, 0, 0],
+        &[1, 9, 4, 0, 0, 100, 0, 0, 4],
+        b"Buds",
+        &[6, 86, 3, 0, 15, 255, 0, 180, 4],
+        b"Fit3",
+        &[2, 255, 0, 0, 0, 255, 0, 0, 0],
+    ]
+    .concat();
+    let propia = Bateria {
+        aparato: Aparato::Equipo,
+        carga: Some(81),
+        cargando: true,
+        falta: Some(Falta { minutos: 258, estimado: false }),
+        estuche: None,
+        hace: 0,
+        nombre: String::new(),
+    };
+    let buds = Bateria {
+        aparato: Aparato::Audifonos,
+        carga: Some(9),
+        cargando: false,
+        falta: None,
+        estuche: Some(Estuche { carga: 100, cargando: true }),
+        hace: 0,
+        nombre: "Buds".into(),
+    };
+    let reloj = Bateria {
+        aparato: Aparato::Reloj,
+        carga: Some(86),
+        cargando: true,
+        falta: Some(Falta { minutos: 15, estimado: true }),
+        estuche: None,
+        hace: 180,
+        nombre: "Fit3".into(),
+    };
+    let mouse = Bateria { aparato: Aparato::Mouse, carga: None, ..Bateria::propia(0, false) };
+    comprobar(&bytes, Mensaje::Baterias(vec![propia, buds, reloj, mouse]));
+
+    let bytes = [&[2, 23, 0, 0, 1, 2, 0, 0, 3, 72, 0, 0, 0, 7, 5][..], b"SALA1", &[1, 192, 168, 0, 240]].concat();
+    let suspension = Some(Suspension { duro: 840, hace: 7 });
+    let direcciones = vec![[192, 168, 0, 240].into()];
+    comprobar(&bytes, Mensaje::DeEstaPc(DeEstaPc { encendida: 258, suspension, nombre: "SALA1".into(), direcciones }));
+    // Ni se suspendió ni se puede preguntar por su nombre.
+    let bytes = [&[2, 23, 0, 0, 0, 9][..], &[0; 4], &[255; 4], &[0, 0]].concat();
+    let sola = DeEstaPc { encendida: 9, suspension: None, nombre: String::new(), direcciones: Vec::new() };
+    comprobar(&bytes, Mensaje::DeEstaPc(sola));
+    assert_eq!((CAP_MI_MUSICA, CAP_BATERIAS), (64, 128));
 }

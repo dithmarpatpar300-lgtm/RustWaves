@@ -390,6 +390,48 @@ pub fn punto(ui: &Ui, en: Pos2, color: Color32) {
     ui.painter().circle_filled(en, 4.5, color);
 }
 
+/// Lo que va delante de la cifra de una batería: la pila y su hueco.
+const PILA: f32 = 28.0;
+
+/// Lo más que ocupa una batería escrita: con ese sitio, lo de al lado no se mueve.
+pub fn ancho_de_bateria(ui: &Ui, fuente: FontId) -> f32 {
+    PILA + ancho_de(ui, "100 %", fuente)
+}
+
+/// Una pila rellena según la carga y su cifra: con un rayo si está cargando; en
+/// rojo si está baja y sin cargar. Devuelve lo que ocupó.
+pub fn bateria(pintor: &Painter, en: Pos2, ancla: Align2, dato: (u8, bool), fuente: FontId, color: Color32) -> Rect {
+    let (carga, cargando) = dato;
+    let galera = pintor.layout_job(trabajo(&format!("{carga} %"), fuente, color, f32::INFINITY));
+    let caja = ancla.anchor_size(en, vec2(PILA + galera.size().x, galera.size().y));
+    let origen = pos2(caja.min.x, caja.center().y - 8.0);
+    let p = |x: f32, y: f32| origen + vec2(x, y);
+    let trazo = Stroke::new(1.3, color);
+    pintor.rect_stroke(Rect::from_min_max(p(1.0, 3.0), p(19.0, 13.0)), 2.5, trazo, StrokeKind::Middle);
+    pintor.line_segment([p(22.0, 6.5), p(22.0, 9.5)], trazo);
+    let lleno = if carga <= super::bateria::BAJA && !cargando { BAJA } else { color };
+    pintor.rect_filled(Rect::from_min_size(p(3.0, 5.0), vec2(14.0 * f32::from(carga) / 100.0, 6.0)), 1.0, lleno);
+    if cargando {
+        let rayo = vec![p(11.0, 1.5), p(7.5, 8.5), p(12.5, 8.5), p(9.0, 14.5)];
+        pintor.add(Shape::line(rayo, Stroke::new(1.8, BUENA)));
+    }
+    pintor.galley(pos2(caja.min.x + PILA, caja.center().y - galera.size().y / 2.0), galera, color);
+    caja
+}
+
+/// El rayo verde de «cargando» para lo que va en letras, de 8 × 12, desde el
+/// medio de su izquierda.
+pub fn rayo(ui: &Ui, en: Pos2) {
+    let p = |x: f32, y: f32| en + vec2(x, y - 6.0);
+    // Dos mitades: entero no es convexo.
+    for mitad in [
+        vec![p(4.8, 0.8), p(1.0, 6.8), p(3.8, 6.8), p(4.2, 5.2)],
+        vec![p(3.8, 6.8), p(3.2, 11.2), p(7.0, 5.2), p(4.2, 5.2)],
+    ] {
+        ui.painter().add(PathShape::convex_polygon(mitad, BUENA, Stroke::NONE));
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum Icono {
     Celular,
@@ -431,8 +473,12 @@ pub enum Icono {
     Programa,
     Perillas,
     Apagar,
-    /// Seguir y pausar: el celular que puede controlar esta PC.
+    /// Los aparatos del celular: un reloj, un mouse, un mando de juegos y
+    /// cualquier otro que vaya sin cable.
+    Pulsera,
+    Raton,
     Mando,
+    Aparato,
     /// El cable USB.
     Usb,
     /// El punto de «encendido» de una pestaña, del color que se diga.
@@ -496,11 +542,48 @@ pub fn icono(ui: &Ui, que: Icono, centro: Pos2, lado: f32, color: Color32) {
             }
             linea(&[(8.0, 14.0), (16.0, 14.0)]);
         }
+        Icono::Pulsera => {
+            caja(6.0, 6.0, 12.0, 12.0, 3.5);
+            linea(&[(9.0, 6.0), (9.6, 2.5), (14.4, 2.5), (15.0, 6.0)]);
+            linea(&[(9.0, 18.0), (9.6, 21.5), (14.4, 21.5), (15.0, 18.0)]);
+            linea(&[(12.0, 9.5), (12.0, 12.0), (13.5, 13.5)]);
+        }
+        Icono::Raton => {
+            caja(6.0, 3.0, 12.0, 18.0, 6.0);
+            linea(&[(12.0, 7.0), (12.0, 11.0)]);
+        }
         Icono::Mando => {
-            let punta = vec![p(4.0, 6.0), p(4.0, 18.0), p(12.0, 12.0)];
-            pintor.add(PathShape::convex_polygon(punta, color, Stroke::NONE));
-            for x in [16.0, 20.0] {
-                pintor.line_segment([p(x, 6.0), p(x, 18.0)], Stroke::new(2.6 * e, color));
+            // El contorno: cada esquina, su centro, su radio y de qué a qué ángulo.
+            let esquinas = [
+                (17.0, 12.0, 5.0, -90.0f32, 0.0),
+                (19.0, 14.0, 3.0, 0.0, 146.0),
+                (5.0, 14.0, 3.0, 34.0, 180.0),
+                (7.0, 12.0, 5.0, 180.0, 270.0),
+            ];
+            let mut borde = Vec::new();
+            for (i, (cx, cy, r, de, a)) in esquinas.into_iter().enumerate() {
+                if i == 2 {
+                    borde.extend([p(15.0, 14.0), p(9.0, 14.0)]);
+                }
+                borde.extend((0..=8u8).map(|n| {
+                    let (sen, cos) = (de + (a - de) * f32::from(n) / 8.0).to_radians().sin_cos();
+                    p(cx + r * cos, cy + r * sen)
+                }));
+            }
+            pintor.add(PathShape::closed_line(borde, trazo));
+            linea(&[(7.0, 9.5), (7.0, 12.5)]);
+            linea(&[(5.5, 11.0), (8.5, 11.0)]);
+            linea(&[(16.0, 11.0), (17.0, 11.0)]);
+        }
+        Icono::Aparato => {
+            // Una caja con dos ondas en su esquina.
+            caja(3.0, 10.0, 11.0, 11.0, 2.0);
+            for radio in [4.0f32, 8.0] {
+                let punto = |i: u8| {
+                    let (sen, cos) = (f32::from(i) * 11.25f32).to_radians().sin_cos();
+                    (14.0 + radio * sen, 10.0 - radio * cos)
+                };
+                linea(&(0..=8).map(punto).collect::<Vec<_>>());
             }
         }
         Icono::Bien => linea(&[(5.0, 13.0), (9.0, 17.0), (19.0, 7.0)]),

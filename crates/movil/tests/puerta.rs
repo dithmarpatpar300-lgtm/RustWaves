@@ -22,6 +22,28 @@ fn un_identificador_inventado_o_cerrado_no_tumba_nada() {
     // Ni un número inventado ni una trama que no mide 10 ms.
     assert!(!puerta::enviar_musica(99, &[0; 960]));
     assert!(!puerta::enviar_musica(id, &[0; 480]));
+    assert_eq!((puerta::de_pc(id), puerta::de_pc(99)), (String::new(), String::new()));
+    assert_eq!(puerta::callada(99), 0);
+    puerta::volvio_la_red(id);
+    puerta::volvio_la_red(99);
+    // Sin nombre no se pregunta a la red, pero el toque se cuenta igual.
+    for n in [99, id] {
+        assert_eq!((puerta::busqueda(n), puerta::nombre_pc(n)), (0, String::new()));
+        puerta::parar_busqueda(n);
+        assert_eq!(puerta::busqueda(n), 0);
+        puerta::buscar(n);
+        assert_eq!(puerta::busqueda(n), i32::from(n == id));
+    }
+    puerta::parar_busqueda(id);
+    assert_eq!(puerta::busqueda(id), 0);
+    puerta::buscar(id);
+    let limite = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while puerta::busqueda(id) != 2 {
+        assert!(std::time::Instant::now() < limite, "no termina");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    puerta::parar_busqueda(id);
+    assert_eq!(puerta::busqueda(id), 2, "ya había terminado");
     puerta::cerrar(id);
     assert_eq!(puerta::estado(id), puerta::SIN_CLIENTE);
     assert!(!puerta::enviar(id, &[0; 480]));

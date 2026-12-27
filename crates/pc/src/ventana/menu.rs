@@ -11,6 +11,7 @@ use eframe::egui::{
 use enlace::estado::Modo;
 use novedad::Version;
 
+use super::bateria::Toca;
 use super::isla::{ParaIsla, Pide};
 use super::lado::nombre;
 use super::piezas::{self, BUENA, ENLACE, Icono, MEDIA, TEXTO, VOZ, con_alfa, fuerte, letra, negrita, recortado, texto, velo};
@@ -151,7 +152,7 @@ pub(super) fn cabecera(v: &Vista, momento: Momento, senal: u8, t: &Textos) -> Ca
     let conectado = v.conexion == Conexion::Conectado;
     let (estado, linea, punto) = match momento {
         Momento::Saliendo => (Estado::Nadie, momento.titulo(t), GRIS),
-        Momento::Esperando | Momento::Fuera | Momento::Perdida => (Estado::Nadie, m.nadie, GRIS),
+        Momento::Esperando | Momento::Fuera | Momento::Perdida | Momento::Mudada => (Estado::Nadie, m.nadie, GRIS),
         Momento::SinRed | Momento::SinEscucha | Momento::SinSalida | Momento::SinCable => {
             (Estado::Ojo, momento.titulo(t), OJO)
         }
@@ -592,9 +593,19 @@ impl Ventana {
         if self.reloj.is_none() && self.menu.is_none() {
             return;
         }
-        let (cabecera, filas) = self.menu_ahora(&self.fuente.vista(), self.ajustes.idioma.textos());
+        let (vista, t) = (self.fuente.vista(), self.ajustes.idioma.textos());
+        let (cabecera, filas) = self.menu_ahora(&vista, t);
         if let Some(reloj) = &mut self.reloj {
             reloj.contar(cabecera.estado, cabecera.linea);
+            match self.avisado_bateria.toca(&vista, t, Instant::now()) {
+                Toca::Nada => {}
+                Toca::Avisar(titulo, que) => {
+                    reloj.avisar(&titulo, que);
+                    // Por si detrás va el otro.
+                    ctx.request_repaint();
+                }
+                Toca::Esperar(falta) => ctx.request_repaint_after(falta),
+            }
         }
         let Some(menu) = &mut self.menu else { return };
         let foto = (cabecera, filas);

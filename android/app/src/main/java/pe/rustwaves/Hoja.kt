@@ -30,6 +30,7 @@ class Hoja(context: Context, private val acciones: Acciones) :
         fun cambioAjustes()
         fun cambioLetras()
         fun abrirFuente()
+        fun pedirCercanos()
     }
 
     /** Cuándo se preguntó por olvidar; 0 si no se está preguntando. */
@@ -64,10 +65,13 @@ class Hoja(context: Context, private val acciones: Acciones) :
     /** La PC es de antes: no sabe limpiar la voz ni acercarla. */
     private fun pcVieja() = conectado() && !Enlace.mejora
 
-    override fun clave(): Any = if (pagina == Pagina.ACERCA) {
-        acerca.clave()
-    } else {
-        listOf(
+    override fun clave(): Any = when (pagina) {
+        Pagina.ACERCA -> acerca.clave()
+        // Hace cuánto se supo solo se dice en horas.
+        Pagina.DESDE_PC -> listOf(
+            conectado(), Ajustes.ingles, Ajustes.letras, OidoAparatos.conPermiso(context), Enlace.baterias.map { it.copy(hace = it.hace / 60) },
+        )
+        else -> listOf(
             Ajustes.voz, conectado(), Enlace.mejora, Enlace.pc, Ajustes.ingles, Ajustes.luz, pregunta != 0L, fino, porBluetooth(),
             deshacer.hay, Actualizar.nueva, Ajustes.botonPuesto, conTarjeta(), Ajustes.letras, abierta,
             TusFuentes.todas, mala,
@@ -115,6 +119,8 @@ class Hoja(context: Context, private val acciones: Acciones) :
             Pagina.LETRAS -> letras()
             Pagina.PARTES -> partes()
             Pagina.TUYAS -> tusFuentes()
+            Pagina.DESDE_PC -> desdeLaPc()
+            Pagina.CERCANOS -> cercanos()
             Pagina.ACERCA -> acerca.contenido()
             else -> portada(voz)
         }
@@ -168,6 +174,7 @@ class Hoja(context: Context, private val acciones: Acciones) :
                     ancha = true,
                 ),
                 ficha(Pagina.LETRAS, R.drawable.ic_letras, nombreLetras(), comoLetras(), ancha = true),
+                ficha(Pagina.DESDE_PC, R.drawable.ic_pc, nombreDesdeLaPc(), queVeLaPc(), ancha = true),
                 botonRapido(),
                 if (conTarjeta()) tarjeta() else null,
                 ficha(
@@ -566,18 +573,7 @@ class Hoja(context: Context, private val acciones: Acciones) :
                 // Un doble toque no olvida sin haber leído la pregunta.
                 if (SystemClock.elapsedRealtime() - pregunta >= 500) acciones.olvidar()
             }
-            val par = LinearLayout(context).apply {
-                setPadding(0, context.dp(12), 0, context.dp(16))
-                if (context.letraGrande) {
-                    orientation = LinearLayout.VERTICAL
-                    addView(dejar, MATCH_PARENT, WRAP_CONTENT)
-                    addView(olvidar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(8) })
-                } else {
-                    addView(dejar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                    addView(olvidar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = context.dp(8) })
-                }
-            }
-            return listOf(dicha, par)
+            return listOf(dicha, par(dejar, olvidar).apply { setPadding(0, context.dp(12), 0, context.dp(16)) })
         }
         val olvidar = context.botonCorto(tx("Olvidar", "Forget")) {
             pregunta = SystemClock.elapsedRealtime()
@@ -800,17 +796,86 @@ class Hoja(context: Context, private val acciones: Acciones) :
         if (fuente != null) poner(Letras.leer(Ajustes.letras.escribir()).tuya().conFuente(suParte, fuente))
     }
 
+    // --- Desde la PC. ---
+
+    /** Lo mismo que ve la PC de este celular: sin ella no hay lista. */
+    private fun desdeLaPc(): Contenido {
+        val rotulo = context.rotulo(queVeLaPc(), 0)
+        aviso(tx("Conéctate a la PC para verlas.", "Connect to the PC to see them."))?.let {
+            return Contenido(nombreDesdeLaPc(), listOf(rotulo, it))
+        }
+        val (propias, suyas) = Enlace.baterias.partition { it.clase == BateriaAqui.CELULAR }
+        val propia = propias.firstOrNull() ?: BateriaAqui(BateriaAqui.CELULAR, "", null)
+        val filas = if (OidoAparatos.conPermiso(context)) suyas.map(::deBateria) else listOf(sinPermiso())
+        val pie = context.nota(
+            tx(
+                "Solo mientras están conectados. Salen los aparatos unidos a este celular.",
+                "Only while connected. Shows the devices linked to this phone.",
+            ),
+            tamano = 13f,
+        ).apply { setPadding(context.dp(16), context.dp(4), context.dp(16), context.dp(4)) }
+        return Contenido(nombreDesdeLaPc(), listOf(rotulo, context.bloque(listOf(deBateria(propia)) + filas), pie))
+    }
+
+    private fun deBateria(cual: BateriaAqui): View {
+        val nombre = when {
+            cual.clase == BateriaAqui.CELULAR -> tx("Este celular", "This phone")
+            else -> cual.nombre.ifEmpty { tx("Sin nombre", "No name") }
+        }
+        val nota = cual.nota(context)
+        return FilaBateria(context, cual.dibujo, nombre).apply { pintar(cual.bateria, nota, cual.dicha(nombre, nota)) }
+    }
+
+    private fun sinPermiso(): View {
+        val nombre = tx("Audífonos y reloj", "Headphones and watch")
+        val nota = tx("Tu PC todavía no las ve.", "Your PC doesn't see them yet.")
+        val ver = context.botonCorto(tx("Ver batería", "See battery")) { ir(Pagina.CERCANOS) }
+        return FilaBateria(context, R.drawable.ic_audifonos, nombre, ver).apply { pintar(null, nota, "$nombre, $nota") }
+    }
+
+    /** Antes de que pregunte Android: para qué es el permiso. */
+    private fun cercanos(): Contenido {
+        val dicho = tx(
+            "Android pide el permiso «Dispositivos cercanos» para leerla. RustWaves no busca otros aparatos.",
+            "Android asks for the “Nearby devices” permission to read it. RustWaves doesn't look for other devices.",
+        )
+        val texto = context.nota(dicho, 0xFFCFCFCF.toInt(), 13.5f).apply { setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(8)) }
+        val dejar = context.boton(tx("Ahora no", "Not now")) { volver() }
+        val seguir = context.boton(tx("Seguir", "Continue"), Tono.BLANCO) {
+            volver()
+            acciones.pedirCercanos()
+        }
+        return Contenido(
+            tx("Ver la batería de tus audífonos y tu reloj", "See the battery of your headphones and watch"),
+            listOf(texto),
+            par(dejar, seguir),
+        )
+    }
+
     // --- Las piezas. ---
 
-    /** El motivo, arriba y no al pie: sin la PC, lo de la voz no se puede cambiar. */
-    private fun aviso(): View? = if (conectado()) null else LinearLayout(context).apply {
+    /** Dos botones, lado a lado si caben. */
+    private fun par(uno: View, otro: View) = LinearLayout(context).apply {
+        if (context.letraGrande) {
+            orientation = LinearLayout.VERTICAL
+            addView(uno, MATCH_PARENT, WRAP_CONTENT)
+            addView(otro, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(8) })
+        } else {
+            addView(uno, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(otro, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = context.dp(8) })
+        }
+    }
+
+    /** El motivo, arriba y no al pie: sin la PC, lo de la voz no se puede cambiar. `null`, está conectada. */
+    private fun aviso(
+        dicho: String = tx("Conéctate a la PC para cambiarlos.", "Connect to the PC to change them."),
+    ): View? = if (conectado()) null else LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = context.dp(44)
         background = context.fondo(0x1FFFB347, 20f)
         setPadding(context.dp(16), context.dp(8), context.dp(16), context.dp(8))
         addView(context.icono(R.drawable.ic_alerta, 18, OJO))
-        val dicho = context.nota(tx("Conéctate a la PC para cambiarlos.", "Connect to the PC to change them."), OJO, 13f)
-        addView(dicho, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = context.dp(10) })
+        addView(context.nota(dicho, OJO, 13f), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = context.dp(10) })
     }
 
     /** Un bloque con lo que la PC guarda; el último dice que se comparte. */
@@ -842,6 +907,10 @@ class Hoja(context: Context, private val acciones: Acciones) :
     private fun nombrePantalla() = tx("Idioma y pantalla", "Language and screen")
 
     private fun nombreLetras() = tx("Letras", "Text")
+
+    private fun nombreDesdeLaPc() = tx("Desde la PC", "From the PC")
+
+    private fun queVeLaPc() = tx("Las baterías que ve tu PC", "Batteries your PC sees")
 
     /** En el orden de `Letras.elegida`. La personalizada, solo si se cambió algo por partes. */
     private fun estilos() = listOfNotNull(

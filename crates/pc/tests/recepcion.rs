@@ -9,12 +9,14 @@ use audio::MUESTRAS;
 use audio::codec::Codificador;
 use audio::trama::Trama;
 use bytes::Bytes;
+use enlace::aparatos::{Aparato, Bateria, Falta};
 use enlace::confianza::Confianza;
-use enlace::estado::{CAP_MUSICA_A_PC, Mensaje, Mic};
+use enlace::estado::{CAP_BATERIAS, CAP_MUSICA_A_PC, Equipo, Mensaje, Mic};
 use enlace::identidad::Identidad;
 use enlace::invitacion::Invitacion;
 use enlace::protocolo::Saludo;
 use enlace::sesion::{Corte, Servidor, Sesion, conectar};
+use novedad::Version;
 use pc::motor::{Llegada, Vista};
 use pc::{Destino, Mezcla, abrir};
 
@@ -63,6 +65,29 @@ fn el_celular_sabe_si_lo_reemplazaron_o_lo_olvidaron() {
     let _ = std::fs::remove_dir_all(&carpeta);
 }
 
+/// Una conexión suya que llega tarde no puede dejarlo fuera: es un corte más, del
+/// que vuelve solo.
+#[test]
+fn un_celular_no_se_reemplaza_a_si_mismo() {
+    let carpeta: PathBuf = std::env::temp_dir().join(format!("rustwaves-mismo-{}", std::process::id()));
+    std::fs::create_dir_all(&carpeta).unwrap();
+    pc::prioridad::entorno().unwrap().block_on(async {
+        let confianza = Confianza::cargar(&carpeta.join("confianza.txt")).unwrap();
+        let servidor =
+            Arc::new(Servidor::abrir(Identidad::nueva().unwrap(), confianza, "127.0.0.1:0".parse().unwrap()).unwrap());
+        let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));
+        tokio::spawn(pc::recepcion::atender(servidor.clone(), mezcla, None, |_| {}));
+
+        let i = servidor.invitar().unwrap();
+        let celular = Identidad::nueva().unwrap();
+        let vieja = conectar(&celular, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+        let nueva = conectar(&celular, i.huella, i.direccion, Saludo::Conocido).await.unwrap();
+        assert_eq!(fin(&vieja).await, Some(Corte::Adios));
+        assert_eq!(nueva.corte(), None);
+    });
+    let _ = std::fs::remove_dir_all(&carpeta);
+}
+
 async fn hasta_que(se_cumple: impl Fn() -> bool) {
     let hasta = async {
         while !se_cumple() {
@@ -95,6 +120,110 @@ async fn esperar_recibe(sesion: &Sesion, quiere: u16) -> bool {
         }
     };
     tokio::time::timeout(Duration::from_secs(5), hasta).await.expect("la PC no lo dijo")
+}
+
+/// Con eso el celular la busca si cambia de dirección. Se dice al conectar, sin
+/// esperar a que él pregunte nada.
+#[test]
+fn la_pc_cuenta_de_si_al_conectar() {
+    let carpeta: PathBuf = std::env::temp_dir().join(format!("rustwaves-propia-{}", std::process::id()));
+    std::fs::create_dir_all(&carpeta).unwrap();
+    pc::prioridad::entorno().unwrap().block_on(async {
+        let confianza = Confianza::cargar(&carpeta.join("confianza.txt")).unwrap();
+        let servidor =
+            Arc::new(Servidor::abrir(Identidad::nueva().unwrap(), confianza, "127.0.0.1:0".parse().unwrap()).unwrap());
+        let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));
+        let ip = std::net::Ipv4Addr::new(192, 168, 0, 240);
+        mezcla.fijar_direcciones(ip.into(), &[]);
+        tokio::spawn(pc::recepcion::atender(servidor.clone(), mezcla, None, |_| {}));
+        let sesion = emparejar(&servidor).await;
+        let hasta = async {
+            loop {
+                let datos = sesion.recibir().await.unwrap();
+                if let Some(Mensaje::DeEstaPc(pc)) = Mensaje::leer(&datos) {
+                    return pc;
+                }
+            }
+        };
+        let pc = tokio::time::timeout(Duration::from_secs(2), hasta).await.expect("la PC no lo dijo");
+        assert!(pc.encendida > 0);
+        assert_eq!((pc.direcciones, pc.suspension), (vec![ip], None));
+    });
+    let _ = std::fs::remove_dir_all(&carpeta);
+}
+
+fn saludar(sesion: &Sesion, capacidades: u32) {
+    let aviso = Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades, android: 34 });
+    sesion.enviar(aviso.codificar().into()).unwrap();
+}
+
+fn decir_baterias(sesion: &Sesion, baterias: &[Bateria]) {
+    sesion.enviar(Mensaje::Baterias(baterias.to_vec()).codificar().into()).unwrap();
+}
+
+/// La primera batería que diga la PC en `plazo`.
+async fn bateria_dicha(sesion: &Sesion, plazo: Duration) -> Option<Vec<Bateria>> {
+    let hasta = async {
+        loop {
+            let datos = sesion.recibir().await.unwrap();
+            if let Some(Mensaje::Baterias(baterias)) = Mensaje::leer(&datos) {
+                return baterias;
+            }
+        }
+    };
+    tokio::time::timeout(plazo, hasta).await.ok()
+}
+
+/// Solo a quien sabe leerla, y sin esperar a la siguiente vuelta. La del celular
+/// es de su conexión: no queda para el que entra después.
+#[test]
+fn las_baterias_van_en_los_dos_sentidos() {
+    let carpeta: PathBuf = std::env::temp_dir().join(format!("rustwaves-baterias-{}", std::process::id()));
+    std::fs::create_dir_all(&carpeta).unwrap();
+    pc::prioridad::entorno().unwrap().block_on(async {
+        let confianza = Confianza::cargar(&carpeta.join("confianza.txt")).unwrap();
+        let servidor =
+            Arc::new(Servidor::abrir(Identidad::nueva().unwrap(), confianza, "127.0.0.1:0".parse().unwrap()).unwrap());
+        let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));
+        // La PC que corre esto puede no tener batería.
+        mezcla.fijar_bateria(|| Some((74, true)));
+        let vista = Arc::new(Mutex::new(Vista::default()));
+        let suya = vista.clone();
+        tokio::spawn(pc::recepcion::atender(servidor.clone(), mezcla, None, move |aviso| {
+            suya.lock().unwrap().aplicar(&aviso);
+        }));
+        let su_bateria = || vista.lock().unwrap().bateria;
+
+        let primero = emparejar(&servidor).await;
+        saludar(&primero, 0);
+        assert_eq!(bateria_dicha(&primero, Duration::from_millis(700)).await, None, "no la sabe leer");
+        saludar(&primero, CAP_BATERIAS);
+        assert_eq!(bateria_dicha(&primero, Duration::from_secs(2)).await, Some(vec![Bateria::propia(74, true)]));
+
+        decir_baterias(&primero, &[Bateria::propia(62, false)]);
+        hasta_que(|| su_bateria() == Some((62, false))).await;
+        // Sin la suya, solo la de un aparato: el celular queda sin dato.
+        let mouse = Bateria { aparato: Aparato::Mouse, nombre: "M".into(), ..Bateria::propia(45, false) };
+        let lo_demas = || {
+            let v = vista.lock().unwrap();
+            (v.falta, v.aparatos.clone())
+        };
+        decir_baterias(&primero, std::slice::from_ref(&mouse));
+        hasta_que(|| su_bateria().is_none()).await;
+        assert_eq!(lo_demas(), (None, vec![mouse.clone()]));
+        // Con la suya, y con lo que le falta.
+        let falta = Some(Falta { minutos: 140, estimado: false });
+        let propia = Bateria { falta, ..Bateria::propia(15, true) };
+        decir_baterias(&primero, &[propia, mouse.clone()]);
+        hasta_que(|| su_bateria() == Some((15, true))).await;
+        assert_eq!(lo_demas(), (falta, vec![mouse]));
+
+        let segundo = emparejar(&servidor).await;
+        hasta_que(|| su_bateria().is_none()).await;
+        assert_eq!(lo_demas(), (None, Vec::new()));
+        assert_eq!(bateria_dicha(&segundo, Duration::from_millis(500)).await, None, "aún no dijo que sabe");
+    });
+    let _ = std::fs::remove_dir_all(&carpeta);
 }
 
 async fn mandar_musica(sesion: &Sesion) {

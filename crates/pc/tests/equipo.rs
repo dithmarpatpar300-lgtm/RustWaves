@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use enlace::confianza::Confianza;
 use enlace::estado::{
-    CAP_CONTROL, CAP_MEJORAS, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Equipo, Mensaje, Mic, Pedido,
+    CAP_BATERIAS, CAP_CONTROL, CAP_MEJORAS, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Equipo, Mensaje, Mic,
+    Pedido,
 };
 use enlace::identidad::Identidad;
 use enlace::protocolo::Saludo;
@@ -77,7 +78,7 @@ fn con_la_pc(nombre: &str, capturar: Option<Capturar>, prueba: impl AsyncFnOnce(
 fn la_pc_dice_su_version_y_lo_que_sabe() {
     con_la_pc("sabe", Some(capturar), async |sesion, _| {
         let dichos = latir(&sesion, None, Duration::from_millis(600)).await;
-        let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC | CAP_VOLUMEN | CAP_MEJORAS | CONTROL;
+        let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC | CAP_VOLUMEN | CAP_MEJORAS | CAP_BATERIAS | CONTROL;
         let esperado = Equipo { version: Version::ESTA, capacidades, android: 0 };
         assert!(dichos.len() > 1 && dichos.iter().all(|e| *e == esperado), "{dichos:?}");
     });
@@ -87,7 +88,7 @@ fn la_pc_dice_su_version_y_lo_que_sabe() {
 fn una_pc_que_no_captura_no_ofrece_el_parlante() {
     con_la_pc("sin-captura", None, async |sesion, _| {
         let dichos = latir(&sesion, None, Duration::from_millis(600)).await;
-        let capacidades = CAP_MUSICA_A_PC | CAP_VOLUMEN | CAP_MEJORAS | CONTROL;
+        let capacidades = CAP_MUSICA_A_PC | CAP_VOLUMEN | CAP_MEJORAS | CAP_BATERIAS | CONTROL;
         assert_eq!(dichos.first(), Some(&Equipo { version: Version::ESTA, capacidades, android: 0 }));
     });
 }

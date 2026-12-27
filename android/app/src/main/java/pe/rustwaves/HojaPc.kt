@@ -43,6 +43,7 @@ class HojaPc(context: Context, private val baile: Baile, private val cerrar: () 
     private var orden = emptyList<Int>()
 
     private var tarjeta: Tarjeta? = null
+    private var laptop: FilaBateria? = null
     private val barras = mutableMapOf<Int, BarraVolumen>()
 
     /** Se sabe cuánto dura lo que suena, y cuándo se supo por última vez. */
@@ -118,9 +119,10 @@ class HojaPc(context: Context, private val baile: Baile, private val cerrar: () 
     override fun clave(): Any {
         val c = Enlace.control
         return when {
-            estado != Estado.PUEDE -> listOf(estado, Ajustes.ingles)
+            // De la batería, solo si la hay: el número cambia en su sitio.
+            estado != Estado.PUEDE -> listOf(estado, Ajustes.ingles, Enlace.bateriaPc != null)
             pagina == Pagina.FUENTES -> listOf(c?.fuentes, c?.medio?.id, Ajustes.ingles)
-            else -> listOf(estado, Ajustes.ingles, conBarra, c?.pc?.soloCelular, programas().map { Triple(it.id, it.enCelular, it.nombre) })
+            else -> listOf(estado, Ajustes.ingles, Enlace.bateriaPc != null, conBarra, c?.pc?.soloCelular, programas().map { Triple(it.id, it.enCelular, it.nombre) })
         }
     }
 
@@ -130,6 +132,8 @@ class HojaPc(context: Context, private val baile: Baile, private val cerrar: () 
         // Con otra PC, o sin ninguna, no hay a qué volver.
         if (Enlace.pc == null || Enlace.estado == Nativo.OLVIDADO || Enlace.estado == Nativo.REEMPLAZADO) return cerrar()
         seguir()
+        // Cambia en su sitio, al final: no mueve las barras.
+        Enlace.bateriaPc?.let(::pintarLaptop)
         if (pagina == Pagina.FUENTES && (estado != Estado.PUEDE || !varios())) {
             if (tranquila()) volver()
             return
@@ -162,11 +166,26 @@ class HojaPc(context: Context, private val baile: Baile, private val cerrar: () 
 
     override fun contenido(): Contenido {
         tarjeta = null
+        laptop = null
         barras.clear()
         if (pagina == Pagina.FUENTES) return Contenido(tx("¿Qué controlas?", "What do you control?"), listOf(fuentes()))
         val cuerpo = if (estado == Estado.PUEDE) mandos() else listOf(aviso())
         if (estado == Estado.PUEDE) pintar()
-        return Contenido(tx("Tu PC", "Your PC"), cuerpo)
+        return Contenido(tx("Tu PC", "Your PC"), conBaterias(cuerpo))
+    }
+
+    /** Al final, y sin permiso también: para verla no hace falta. Sin dato, ni el rótulo. */
+    private fun conBaterias(cuerpo: List<View>): List<View> {
+        val suya = Enlace.bateriaPc ?: return cuerpo
+        // Sin el aire de fábrica: ya lo pone el rótulo.
+        cuerpo.last().layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+        val fila = FilaBateria(context, R.drawable.ic_laptop, tx("Esta laptop", "This laptop")).also { laptop = it }
+        pintarLaptop(suya)
+        return cuerpo + context.rotulo(tx("Baterías", "Batteries"), 16) + Bloque(context, recorta = true).apply { apilar(listOf(fila)) }
+    }
+
+    private fun pintarLaptop(suya: Bateria) {
+        laptop?.pintar(suya, if (suya.cargando) tx("Cargando", "Charging") else null, suya.dichaDeLaPc())
     }
 
     private fun mandos(): List<View> {
@@ -174,15 +193,8 @@ class HojaPc(context: Context, private val baile: Baile, private val cerrar: () 
         val filas = volumenes()
         if (filas.isEmpty()) return listOf(suya)
         suya.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
-        val rotulo = context.texto(14f, grueso = true).renglon(20f / 14).apply {
-            text = tx("Volumen", "Volume")
-            isAccessibilityHeading = true
-            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                setMargins(context.dp(8), context.dp(16), context.dp(8), context.dp(8))
-            }
-        }
         val bloque = Bloque(context, recorta = true).apply { apilar(filas) }
-        return listOf(suya, rotulo, bloque)
+        return listOf(suya, context.rotulo(tx("Volumen", "Volume"), 16), bloque)
     }
 
     // --- El volumen. ---

@@ -14,7 +14,13 @@
 //! `preguntar`, `noguardo` y `ninguno` abren la lista de celulares; `portada`,
 //! `comosuena`, `ruido`, `fino`, `efectos`, `conexion`, `ventana`, `atajo`, `letras`, `partes` y `otrafuente`,
 //! los ajustes (`letrasserifa`, `letrasgrande`, `letrastuya`, `letrasguardada`, `partescambiada` y `partesguardada`, con otra letra)
-//! (`portadanueva`, con una versión nueva). Con
+//! (`portadanueva`, con una versión nueva). La batería del celular: `bateria`,
+//! `cargando`, `bateriabaja` y `bateriaynombre` (con un nombre largo), y en la
+//! lista `celularesbateria`, `celularescargando`, `celularesbaja` y
+//! `celularesynombre`; con sus aparatos, `aparatouno`, `aparatosdos`,
+//! `aparatoscuatro` y `aparatosotros`. Con un celular que busca solo a la PC: `mudada`, si ella
+//! cambió de dirección, y `perdidabusca`, si se perdió la señal
+//! (`mudada150` y `perdidabusca150`, a 150 %). Con
 //! `cruda`, el celular captura «Sin tratar»; con `limpia` y `lejos`, lo que dicen. `cablemic`, `bluetooth` y
 //! `respaldo` cambian el micrófono que dice usar. `acerca`, `nueva`, `aldia`,
 //! `buscando`, `sincomprobar`, `bajando`, `instalando`, `hecho` y `volvio`
@@ -40,6 +46,7 @@ use audio::bandas::Bandas;
 use eframe::egui::ViewportId;
 use novedad::{Archivo, Aviso, Novedad, Version};
 use pc::actualizar::{Busqueda, Cambio, Copia, Vista as Busquedas, ahora};
+use enlace::aparatos::{Aparato as Unido, Bateria, Estuche, Falta};
 use enlace::estado::{App, CAP_MUSICA_A_PC, Clase, Equipo, Mic, Modo};
 use enlace::identidad::Identidad;
 use enlace::voz::{CAPTURA, Captura, LEJOS, LIMPIAR, Voz};
@@ -233,10 +240,55 @@ fn invitacion() -> (String, Instant) {
     (texto.to_string(), Instant::now() + VIGENCIA_QR)
 }
 
+/// Un aparato unido al celular.
+fn unido(aparato: Unido, nombre: &str, carga: u8) -> Bateria {
+    Bateria { aparato, nombre: nombre.into(), ..Bateria::propia(carga, false) }
+}
+
 fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
     match estado {
         "dejadeoir" => (v.parlante, v.oido) = (false, false),
         "dejadellegar" => v.llegada = Llegada::Cortado,
+        "bateria" | "celularesbateria" => v.bateria = Some((62, false)),
+        "cargando" | "celularescargando" => v.bateria = Some((62, true)),
+        "bateriabaja" | "celularesbaja" => v.bateria = Some((15, false)),
+        "bateriaynombre" | "celularesynombre" => {
+            v.bateria = Some((100, false));
+            if let Some(ficha) = v.huella.and_then(|h| v.fichas.get_mut(&h)) {
+                ficha.nombre = "Celular de Ana María con un nombre larguísimo".into();
+            }
+        }
+        "aparatouno" => {
+            v.bateria = Some((84, true));
+            v.aparatos = vec![Bateria { cargando: true, ..unido(Unido::Reloj, "Galaxy Fit3", 78) }];
+        }
+        "aparatosdos" => {
+            (v.bateria, v.falta) = (Some((84, true)), Some(Falta { minutos: 140, estimado: false }));
+            let estuche = Some(Estuche { carga: 100, cargando: true });
+            let falta = Some(Falta { minutos: 15, estimado: true });
+            v.aparatos = vec![
+                Bateria { estuche, ..unido(Unido::Audifonos, "Galaxy Buds Core", 100) },
+                Bateria { cargando: true, falta, ..unido(Unido::Reloj, "Galaxy Fit3", 86) },
+            ];
+        }
+        "aparatoscuatro" => {
+            v.bateria = Some((62, false));
+            let estuche = Some(Estuche { carga: 40, cargando: false });
+            v.aparatos = vec![
+                Bateria { estuche, ..unido(Unido::Audifonos, "Audífonos de Ana María con un nombre larguísimo", 9) },
+                Bateria { hace: 180, ..unido(Unido::Reloj, "Galaxy Fit3", 71) },
+                unido(Unido::Mouse, "Mouse M650", 45),
+                Bateria { carga: None, ..unido(Unido::Mando, "Mando de la sala", 0) },
+            ];
+        }
+        // Los dibujos que faltan.
+        "aparatosotros" => {
+            v.aparatos = vec![
+                unido(Unido::Teclado, "Teclado", 55),
+                unido(Unido::Lapiz, "Lápiz", 100),
+                unido(Unido::Otro, "Otro", 30),
+            ];
+        }
         "mudo" | "menumudo" => mezcla.fijar_modo(Modo::Silenciado),
         "prueba" => mezcla.fijar_modo(Modo::Prueba),
         "apagado" => v.mic = Mic::Apagado,
@@ -247,6 +299,13 @@ fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
         "cable" => v.cable = false,
         "fuera" => (v.conexion, v.mic) = (Conexion::Fuera, Mic::Apagado),
         "perdida" => (v.conexion, v.mic) = (Conexion::Perdida, Mic::Apagado),
+        "mudada" | "perdidabusca" | "mudada150" | "perdidabusca150" => {
+            // Con un celular que busca solo a la PC.
+            let version = Version { mayor: 0, menor: 6, parche: 4 };
+            v.equipo = Some(Some(Equipo { version, capacidades: 0, android: 0 }));
+            v.conexion = if estado.starts_with("mudada") { Conexion::Mudada } else { Conexion::Perdida };
+            (v.mic, v.con_nombre) = (Mic::Apagado, true);
+        }
         "esperando" => v.conexion = Conexion::Esperando,
         "emparejar" => v.invitacion = Some(invitacion()),
         "listo" => v.recien = true,
@@ -408,6 +467,7 @@ fn main() -> Result<(), eframe::Error> {
         "letrastuya" => TUYA,
         "letrasguardada" | "partesguardada" => &format!("{TUYA}en-su-lugar=equipo\n"),
         "letrasserifa" => "estilo=serifa\n",
+        "mudada150" | "perdidabusca150" => "tamano=150\n",
         _ => "",
     };
     // Ajustes aparte, para no tocar los de la persona.
@@ -460,7 +520,8 @@ fn main() -> Result<(), eframe::Error> {
         .contains(&estado.as_str());
     // Si se pide la lista, y por cuál se pregunta.
     let lista = match estado.as_str() {
-        "celulares" | "noguardo" | "noolvido" | "ninguno" => Some(None),
+        "celulares" | "noguardo" | "noolvido" | "ninguno" | "celularesbateria" | "celularescargando" | "celularesbaja"
+        | "celularesynombre" | "aparatouno" | "aparatosdos" | "aparatoscuatro" | "aparatosotros" => Some(None),
         "preguntar" => Some(Some(otro)),
         _ => None,
     };
@@ -468,6 +529,10 @@ fn main() -> Result<(), eframe::Error> {
     let estado_inicial = estado.clone();
     let mut opciones = como_abrir();
     opciones.viewport = opciones.viewport.with_always_on_top();
+    if estado.ends_with("150") {
+        let mide = opciones.viewport.inner_size.expect("tiene medida") * 1.5;
+        opciones.viewport = opciones.viewport.with_inner_size(mide).with_min_inner_size(mide).with_max_inner_size(mide);
+    }
     let fuente = Box::new(Mentira { vista: vista.clone(), mezcla: mezcla.clone() });
     eframe::run_native(
         "RustWaves",

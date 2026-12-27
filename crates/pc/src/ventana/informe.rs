@@ -121,6 +121,7 @@ mod pruebas {
     use super::*;
     use crate::conecta::Sello;
     use crate::fichas::Ficha;
+    use enlace::aparatos::{Aparato, Bateria};
     use enlace::estado::Equipo;
     use enlace::identidad::Identidad;
 
@@ -147,6 +148,7 @@ mod pruebas {
         vista.direccion = Some("192.168.7.77:47800".parse().unwrap());
         vista.invitacion = Some(("rustwaves://secreto".into(), std::time::Instant::now()));
         vista.usado = Some((enlace::estado::Clase::Bluetooth, false, "NombreBuds".into()));
+        vista.aparatos = vec![Bateria { aparato: Aparato::Reloj, nombre: "NombreReloj".into(), ..Bateria::propia(71, false) }];
         vista.fuente_musica = "NombreApp".into();
         vista.salida_musica = Some("NombreSalida".into());
         vista.equipo = Some(Some(Equipo { version: Version { mayor: 0, menor: 6, parche: 1 }, capacidades: 0, android: 16 }));

@@ -4,7 +4,42 @@
 
 Qué cambió en cada versión de [RustWaves](README.es.md), qué se midió y qué sigue sin probar. La más nueva va primero.
 
-Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, la 0.6.0 y la 0.6.1 dos días después, y la 0.6.2 y la 0.6.3 tres. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, la 0.6.0 y la 0.6.1 dos días después, y la 0.6.2, la 0.6.3 y la 0.6.4 tres. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+
+## 0.6.4 · 2026-12-27
+
+El celular encuentra tu PC aunque cambie de dirección, y te dice por qué se cortó.
+
+**Nuevo**
+
+- **Encuentra tu PC sin leer el código otra vez.** Si el router le da otra dirección a la PC, el celular la busca por su nombre en tu red. Lo hace solo en cada corte; con **Buscar mi PC** lo haces tú al momento. Solo entra la PC que emparejaste.
+- **Al volver, dice qué pasó:** tu PC estaba dormida, estuvo apagada, cambió de dirección o cuánto duró el corte. Si el wifi llegaba débil, también.
+- **Sin wifi, o en otra red,** lo dice en vez de quedarse en «Sin señal». Si no hay wifi, te lo abre con un toque. Mientras, lo sigue intentando solo.
+- **La batería del celular se ve en la PC,** junto a su nombre. Con 15 % o menos, sin cargar y en uso, la PC te avisa una vez. Si tu PC es una laptop, su batería se ve en el celular.
+- **También la de tus audífonos y tu reloj,** los que estén unidos al celular por Bluetooth, hasta cuatro. Desde Android 12, primero toca **Ver batería** en Ajustes › **Desde la PC**: hace falta el permiso «Dispositivos cercanos». En Android 10 y 11 salen solos, sin preguntar. RustWaves no busca otros aparatos. Con los Galaxy Buds se ve también el estuche. Si a los audífonos les queda 10 % o menos y se pueden cortar, la PC te avisa.
+- **Mientras el celular o un Galaxy Fit3 cargan, dice cuánto falta.** Lo del celular lo calcula Android; lo del reloj, RustWaves, por eso dice «unos». Sin datos bastantes, solo dice que carga.
+
+**Cambiado**
+
+- Con el celular bloqueado, la tarjeta de la música de la PC muestra siempre el título, el artista y la carátula, aunque Android oculte ahí el contenido de tus avisos. Si no lo quieres, apágala en Ajustes.
+- En **Celulares** ya no sale el símbolo ⏯ junto al celular: parecía que estaba sonando algo, y solo decía que puede controlar la PC.
+
+**Corregido**
+
+- Si el celular volvía por otra dirección, a veces la PC le decía que otro celular había tomado su lugar, y dejaba de insistir.
+- Al rechazarse un código QR salía un texto técnico en inglés delante del motivo.
+
+**Todavía no**
+
+- Los dos equipos necesitan la 0.6.4 y haberse conectado una vez con ella: ahí el celular aprende el nombre de tu PC.
+- Algunas redes no dejan pasar esa pregunta, como las de invitados o las de trabajo. Ahí, si la dirección cambia, hay que leer el código.
+- El celular pregunta por el nombre de tu PC en el wifi en el que esté, también fuera de casa, y esa pregunta no va cifrada: quien esté en ese wifi puede verla. No deja entrar a nadie.
+- Probado en una PC con Windows 11 y un Galaxy S26 Ultra: la batería del celular, de los audífonos y del reloj en la PC, la carátula con el celular bloqueado, quedarse sin wifi y volver, y cerrar RustWaves en la PC y abrirlo. Que Windows contesta por su nombre se midió desde ese celular: 20 de 20.
+- **Sin probar con equipos reales:** reconectarse tras un cambio de dirección, los motivos «estaba dormida» y «estuvo apagada», y la batería de una laptop. Pasaron sus pruebas automáticas, y sus pantallas se vieron en un emulador.
+- **Audífonos y relojes:** la forma de leerlos se midió con unos Galaxy Buds Core, un Galaxy Fit3 y un Galaxy S26 Ultra. Otras marcas están sin probar; el aparato que no dice su carga sale como «conectado». El estuche y el reloj llegan por avisos de Samsung sin documentar, que pueden cambiar.
+- El Fit3 solo avisa cuando su carga cambia: tras abrir la app puede tardar horas en verse. Lo que falta se comparó con una sola carga: desde 85 % falló por 3 min o menos; antes se queda corto.
+- El estuche de los Galaxy Buds también sale solo cuando algo cambia: al abrir la app puede tardar en verse.
+- El programa de Linux pasó sus pruebas automáticas, pero esta versión no se usó en un escritorio Linux real. Para que el celular lo encuentre por su nombre, ese Linux necesita Avahi, y en una laptop con dos baterías solo se ve una. Ahí se ven las baterías, pero no hay avisos de batería baja.
 
 ## 0.6.3 · 2026-12-27
 

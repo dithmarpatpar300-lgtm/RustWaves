@@ -19,11 +19,13 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
@@ -85,7 +87,22 @@ private data class Foto(
     val llamada: Llamada?,
     /** La PC se oye con menos calidad: la llamada va por Bluetooth. */
     val peor: Boolean,
-)
+    /** `null`, la PC no dice ninguna. */
+    val bateriaPc: Bateria?,
+    val busca: Busca,
+    /** El de la PC, si se la busca o cambió la red; vacío, no se sabe y no se puede buscar. */
+    val nombrePc: String,
+    /** El micrófono estaba encendido y se apagó solo al no volver la señal. */
+    val seApago: Boolean,
+    /** Por qué se había ido; `null`, nada que decir. */
+    val motivo: Motivo?,
+) {
+    /** Hay algo que apagar desde aquí. */
+    val enMarcha get() = hablando || oyendo || envio.enviando
+}
+
+/** Sin la PC, qué se dice y qué ofrece el botón. */
+private enum class Busca { NADA, OFRECE, BUSCANDO, NO_ESTA, SIN_WIFI, OTRA_RED }
 
 /** Timbra, o ya se habla por una app o por número. */
 private enum class Llamada { TIMBRA, APP, NUMERO }
@@ -162,6 +179,11 @@ class Pantalla : Activity(), Hoja.Acciones {
     private var viaje: Viaje? = null
     private lateinit var mic: ImageView
     private lateinit var pildora: TextView
+
+    /** Buscar la PC, parar o abrir el wifi: entre la PC y los botones. */
+    private lateinit var buscar: Rotulo
+    private lateinit var noContesta: NoContesta
+    private lateinit var tarjeta: TarjetaMotivo
     private lateinit var pista: Rotulo
     private lateinit var pastilla: LinearLayout
     private lateinit var pastillaIcono: ImageView
@@ -205,6 +227,12 @@ class Pantalla : Activity(), Hoja.Acciones {
     /** Desde cuándo se perdió la señal; 0 si no se ha perdido. */
     private var perdida = 0L
 
+    /** Si se hablaba en la última mirada sin señal. */
+    private var hablaba = false
+
+    /** Desde cuándo está conectando por primera vez; 0 si no. */
+    private var conectando = 0L
+
     /** El sentido de lo que sonaba en la mirada anterior (`true`, hacia la PC); `null`, nada. */
     private var sonaba: Boolean? = null
 
@@ -217,7 +245,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         override fun run() {
             val ahora = SystemClock.elapsedRealtime()
             if (ahora - mirado >= LENTO) mirar(ahora)
-            val moviendo = (pulso.animando || Enlace.oyendo || Enlace.enviando) && encima == null
+            val moviendo = (pulso.animando || Enlace.oyendo || Enlace.enviando || vinculo.moviendo) && encima == null
             if (moviendo) {
                 pulso.avanzar(minOf(0.1f, (ahora - ultimoCuadro) / 1000f))
                 luz.invalidate()
@@ -238,9 +266,14 @@ class Pantalla : Activity(), Hoja.Acciones {
     /** La voz ya llegó arriba: lo más viejo de la onda suena. */
     private fun llega() = pulso.vivo && (0 until 5).sumOf { pulso.pico(it).toDouble() } > 0.3
 
-    /** La PC, del color de lo que le llega: la voz o el sonido de aquí. */
+    /** La PC, del color de lo que le llega: la voz, el sonido de aquí o la búsqueda. */
     private fun pintarNodo() {
-        val color = if (llega()) VOZ else if (vinculo.sube) CLARO else GRIS
+        val color = when {
+            llega() -> VOZ
+            vinculo.sube -> CLARO
+            vinculo.buscando -> NARANJA_CLARO
+            else -> GRIS
+        }
         nodo.imageTintList = ColorStateList.valueOf(color)
     }
 
@@ -260,6 +293,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         // Mientras tanto se pudo quitar o poner una app.
         appsDe = null
         Mando.abierta()
+        Enlace.mirarAparatos()
         Enlace.pc = Boveda(this).leer()?.pc
         if (Enlace.pc != null) conRed { Enlace.conectar(this) }
         pantallaEncendida()
@@ -279,6 +313,8 @@ class Pantalla : Activity(), Hoja.Acciones {
         viaje?.acabar()
         baile.soltar()
         disco.soltar()
+        // Se dice una vez: al volver ya no, si se llegó a ver.
+        if (Enlace.motivo?.visto != 0L) Enlace.motivo = null
         super.onStop()
     }
 
@@ -301,7 +337,10 @@ class Pantalla : Activity(), Hoja.Acciones {
         val pc = Enlace.mirarPc()
         val modo = (pc and 15).toInt()
         when (estado) {
-            Nativo.PERDIDA -> if (perdida == 0L) perdida = ahora
+            Nativo.PERDIDA -> {
+                if (perdida == 0L) perdida = ahora
+                hablaba = hablando
+            }
             Nativo.CONECTADO, Nativo.PC_CERRADA, Nativo.REEMPLAZADO, Nativo.OLVIDADO -> perdida = 0
         }
         val cara = when {
@@ -331,6 +370,14 @@ class Pantalla : Activity(), Hoja.Acciones {
         // La salida que silenció un envío pudo volver después de apagarlo.
         Envio.devolverVolumen(this)
         val segundos = if (cara == Cara.PERDIDA) maxOf(0, GRACIA - ((ahora - perdida) / 1000).toInt()) else 0
+        val motivo = Enlace.motivo
+        if (motivo != null) {
+            // Bajo una hoja no se ve.
+            if (motivo.visto == 0L && encima == null) motivo.visto = ahora
+            val dicho = motivo.visto != 0L && ahora - motivo.visto >= DICHO
+            if (dicho || !motivo.vale && motivo.visto == ahora || Enlace.estado != Nativo.CONECTADO) Enlace.motivo = null
+        }
+        val busca = busca(cara, ahora)
         val nueva = Foto(
             cara,
             hablando,
@@ -353,6 +400,11 @@ class Pantalla : Activity(), Hoja.Acciones {
             Actualizar.nueva,
             llamada,
             cara == Cara.LLAMADA && llamada != Llamada.TIMBRA && Enlace.oyendo && Enlace.porBluetooth(this),
+            Enlace.bateriaPc,
+            busca,
+            if (busca == Busca.BUSCANDO || busca == Busca.OTRA_RED) Enlace.nombrePc else "",
+            cara == Cara.SE_APAGO && hablaba,
+            Enlace.motivo,
         )
         // Buscar versiones solo con la app a la vista.
         if (Enlace.visible) Actualizar.mirar(this)
@@ -368,9 +420,30 @@ class Pantalla : Activity(), Hoja.Acciones {
         (encima as? ListaOir)?.mirar()
         (encima as? Elegir)?.mirar()
         if (nueva == foto) return
+        if (nueva.enlazado && foto?.let { it.cara in SIN_ELLA || it.busca == Busca.BUSCANDO } == true) vinculo.unir()
         foto = nueva
         BotonRapido.reflejar()
         pintar(nueva)
+    }
+
+    private fun busca(cara: Cara, ahora: Long): Busca {
+        if (cara != Cara.BUSCANDO) conectando = 0 else if (conectando == 0L) conectando = ahora
+        if (cara != Cara.BUSCANDO && (cara !in SIN_ELLA || cara == Cara.PC_CERRADA)) return Busca.NADA
+        val red = Enlace.red
+        val busqueda = Enlace.busqueda
+        return when {
+            red == Red.SIN_WIFI -> Busca.SIN_WIFI
+            // Sin saber cómo se llama no hay por quién preguntar.
+            Enlace.nombrePc.isEmpty() -> if (red == Red.OTRA) Busca.OTRA_RED else Busca.NADA
+            // Antes que la otra red: la PC puede haberse mudado a ella.
+            busqueda == 1 -> Busca.BUSCANDO
+            busqueda == 2 -> Busca.NO_ESTA
+            red == Red.OTRA -> Busca.OTRA_RED
+            cara == Cara.NO_ENCUENTRO -> Busca.NO_ESTA
+            // Al abrir la app casi siempre entra enseguida: el botón solo parpadearía.
+            cara == Cara.BUSCANDO && ahora - conectando < 1_000 -> Busca.NADA
+            else -> Busca.OFRECE
+        }
     }
 
     /**
@@ -440,7 +513,7 @@ class Pantalla : Activity(), Hoja.Acciones {
     }
 
     private fun pintar(f: Foto) {
-        val (nombre, suNota) = textos(f)
+        val (nombre, suNota) = deBuscar(f) ?: textos(f)
         // Con el micrófono abierto y la voz llegando, manda lo que pasa con él.
         val mudo = f.cara == Cara.HABLANDO && f.micro.sinSonido
         val deRespaldo = f.cara == Cara.HABLANDO && f.micro.respaldo
@@ -455,11 +528,15 @@ class Pantalla : Activity(), Hoja.Acciones {
         }
         // A lo ancho, menos los 20 dp de cada lado.
         ajustar(titulo, if (mudo) tx("No se oye nada", "No sound yet") else nombre, resources.configuration.screenWidthDp - 40)
+        // Al abrir la app el título ya decía «Buscando la PC»: solo así se anuncia el toque.
+        titulo.contentDescription = if (f.busca == Busca.BUSCANDO) "$nombre. ${preguntando(f)}" else null
         // Durante la llamada manda el texto de la llamada; el aviso se ve al terminar.
         val aviso = f.aviso?.takeUnless { f.cara == Cara.LLAMADA && it == Aviso.LLAMADA }
         val punto = when (f.cara) {
-            Cara.PERDIDA, Cara.SE_APAGO -> MALA
+            Cara.PERDIDA, Cara.SE_APAGO -> if (f.busca == Busca.BUSCANDO) MEDIA else MALA
             else -> when {
+                f.busca == Busca.BUSCANDO -> MEDIA
+                f.busca != Busca.NADA && f.busca != Busca.OFRECE -> MALA
                 mudo -> NADA
                 falla -> OJO
                 deRespaldo && !f.micro.volver -> OJO
@@ -492,6 +569,7 @@ class Pantalla : Activity(), Hoja.Acciones {
             else -> Desde.CELULAR
         }
         vinculo.enlazado = f.enlazado
+        vinculo.buscando = f.busca == Busca.BUSCANDO
         vinculo.encendido = f.hablando
         vinculo.oyendo = f.oyendo
         vinculo.enviando = f.envio.enviando
@@ -507,18 +585,35 @@ class Pantalla : Activity(), Hoja.Acciones {
         luz.invalidate()
         vinculo.invalidate()
 
-        quien.text = tx("Tu PC", "Your PC")
+        rotularPc(f.bateriaPc)
         pintarNodo()
         pintarBoton(f)
         sentido.pintar(f.envio.elegido)
         if (f.envio.elegido) pintarEnviar(f) else pintarEscuchar(f)
         pintarMicro(f)
         pintarComo(f)
+        tarjeta.mirar(f.motivo, if (vinculo.moviendo) UNIR else 0)
+        hacerSitio()
         pintarPrimeros(f, aviso)
         ajustes.foreground = if (f.nueva.isEmpty()) null else puntoDeNueva()
         ajustes.contentDescription = tx("Ajustes", "Settings") +
             if (f.nueva.isEmpty()) "" else ". " + tx("Hay una versión nueva: ", "There is a new version: ") + f.nueva
         ayuda.contentDescription = tx("Cómo se usa", "How to use it")
+    }
+
+    /** «Tu PC» y, si ella la dice, su batería. La pila no hace más alto el rótulo: nada salta. */
+    private fun rotularPc(suya: Bateria?) {
+        quien.contentDescription = suya?.dichaDeLaPc()
+        if (suya == null) {
+            quien.text = tx("Tu PC", "Your PC")
+            return
+        }
+        val dicho = SpannableStringBuilder(tx("Tu PC · ", "Your PC · "))
+        val en = dicho.length
+        // El primer blanco es el sitio de la pila.
+        dicho.append(" ${suya.carga} %")
+        dicho.setSpan(DibujoEnTexto(Pila(this, suya, SUAVE), dp(4)), en, en + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        quien.text = dicho
     }
 
     /**
@@ -535,6 +630,35 @@ class Pantalla : Activity(), Hoja.Acciones {
             abrirAyuda()
         }
     }
+
+    /** Lo que se dice de buscarla; `null`, lo de siempre. */
+    private fun deBuscar(f: Foto): Pair<String, String>? {
+        val (titulo, nota) = when (f.busca) {
+            Busca.NADA, Busca.OFRECE -> return null
+            Busca.BUSCANDO -> tx("Buscando la PC", "Looking for PC") to preguntando(f)
+            Busca.NO_ESTA -> tx("No encuentro la PC", "PC not found") to
+                tx("Puede estar apagada, dormida o en otra red.", "It may be off, asleep or on another network.")
+            Busca.SIN_WIFI -> tx("Sin wifi", "No Wi-Fi") to
+                tx("Conecta este celular a la red de tu PC.", "Connect this phone to your PC's network.")
+            Busca.OTRA_RED -> tx("Este celular cambió de red", "This phone changed network") to
+                tx("Vuelve a la red de tu PC.", "Go back to your PC's network.")
+        }
+        val corte = when {
+            f.envio.cortado -> tx("Se cortó el envío. ", "Sending stopped. ")
+            f.seApago -> tx("Micrófono apagado. ", "Mic off. ")
+            else -> ""
+        }
+        if (!f.hablando || f.cara != Cara.PERDIDA) return titulo to corte + nota
+        val queda = tx("El micrófono se apaga en ${f.segundos} s.", "Mic off in ${f.segundos} s.")
+        // En un renglón: con dos, al tocar el botón bajaría todo.
+        return titulo to when (f.busca) {
+            Busca.BUSCANDO -> tx("Preguntando. ", "Asking. ") + queda
+            Busca.NO_ESTA -> queda
+            else -> "$nota $queda"
+        }
+    }
+
+    private fun preguntando(f: Foto) = tx("Preguntando por ${f.nombrePc}.", "Asking for ${f.nombrePc}.")
 
     private fun textos(f: Foto): Pair<String, String> = when (f.cara) {
         // Se ve [PrimerosPasos], con su propio título.
@@ -674,7 +798,22 @@ class Pantalla : Activity(), Hoja.Acciones {
     private fun pintarBoton(f: Foto) {
         val leer = f.cara == Cara.OLVIDADO
         val conectar = f.cara == Cara.REEMPLAZADO || f.cara == Cara.SIN_CONECTAR
-        enlace.visibility = if (leer || conectar) View.GONE else View.VISIBLE
+        // Con algo encendido, sus botones siguen a la vista para apagarlo.
+        val sinElla = f.busca == Busca.NO_ESTA && !f.enMarcha
+        if (sinElla) noContesta.pintar()
+        noContesta.visibility = if (sinElla) View.VISIBLE else View.GONE
+        enlace.visibility = if (leer || conectar || sinElla) View.GONE else View.VISIBLE
+        val dicho = when (f.busca) {
+            Busca.OFRECE -> tx("Buscar mi PC", "Find my PC")
+            Busca.BUSCANDO -> tx("Parar", "Stop")
+            Busca.NO_ESTA -> tx("Buscar otra vez", "Search again")
+            Busca.SIN_WIFI -> tx("Abrir el wifi", "Open Wi-Fi")
+            Busca.OTRA_RED -> if (f.nombrePc.isEmpty()) null else tx("Buscar mi PC", "Find my PC")
+            Busca.NADA -> null
+        }
+        buscar.visibility = if (dicho == null) View.GONE else View.VISIBLE
+        buscar.text = dicho
+        buscar.tono(suave = f.busca == Busca.BUSCANDO)
         sinPar.visibility = if (leer || conectar) View.VISIBLE else View.GONE
         hueco.visibility = if (leer) View.VISIBLE else View.GONE
         pildora.text = if (leer) tx("Leer código QR", "Scan QR code") else tx("Conectar de nuevo", "Reconnect")
@@ -712,12 +851,51 @@ class Pantalla : Activity(), Hoja.Acciones {
      * redondea la letra al píxel y cambiaría también lo que ya cabe.
      */
     private fun ajustar(rotulo: Rotulo, dicho: String, ancho: Int, alto: Int = Int.MAX_VALUE) {
-        rotulo.text = dicho
+        // Sin tocar lo que no cambió: el lector de pantalla lo diría otra vez.
+        if (rotulo.text.toString() != dicho) rotulo.text = dicho
         rotulo.vestir()
         // De a un píxel y midiendo cada vez: hay textos que caben por décimas.
         while (rotulo.paint.measureText(dicho) > dp(ancho) || rotulo.lineHeight / dp(1f) > alto) {
             rotulo.setTextSize(TypedValue.COMPLEX_UNIT_PX, rotulo.textSize - 1)
         }
+    }
+
+    /**
+     * El sitio del botón de buscar y del motivo, bajo la PC. En pantallas bajas el
+     * botón sube, y si no basta se esconde lo que sin la PC no hace falta; el
+     * motivo, que dura poco, tapa la PC. Lo que apaga algo no se tapa nunca.
+     */
+    private fun hacerSitio() {
+        val alto = (enlace.height / dp(1f)).toInt()
+        if (alto == 0) return
+        val vuelve = foto?.micro?.volver == true
+        // Lo que ocupan desde abajo los mandos: todos, sin el selector y solo los botones.
+        val mandos = listOf(if (vuelve) 320 else 288, 240, 180)
+        val debajoDeLaPc = vinculo.bajada + 52
+        val ocupan = if (buscar.visibility == View.VISIBLE) {
+            mandos.firstOrNull { alto - it - 64 >= debajoDeLaPc } ?: mandos.last()
+        } else {
+            mandos[0]
+        }
+        fun ver(cual: View, si: Boolean) {
+            cual.visibility = if (si) View.VISIBLE else View.INVISIBLE
+        }
+        ver(sentido, ocupan == mandos[0])
+        ver(conQueHablas, ocupan == mandos[0])
+        if (vuelve) ver(volver, ocupan == mandos[0])
+        ver(sonido, ocupan >= mandos[1])
+        ver(pastilla, ocupan >= mandos[1])
+        colocar(buscar, dp(minOf(160, alto - ocupan - 64)))
+        if (tarjeta.visibility != View.VISIBLE) return
+        val suyo = tarjeta.caber(enlace.width - dp(40), dp(alto - mandos.last() - 8))
+        colocar(tarjeta, minOf(dp(136), dp(alto - mandos[0] - 8) - suyo))
+    }
+
+    private fun colocar(cual: View, arriba: Int) {
+        val suyo = cual.layoutParams as FrameLayout.LayoutParams
+        if (suyo.topMargin == maxOf(0, arriba)) return
+        suyo.topMargin = maxOf(0, arriba)
+        cual.requestLayout()
     }
 
     /** El botón de la izquierda, en el sentido que toque. */
@@ -892,6 +1070,30 @@ class Pantalla : Activity(), Hoja.Acciones {
         }
         // El servicio tarda un instante en arrancar o parar.
         reloj.postDelayed({ if (Enlace.visible) refrescar() }, 80)
+    }
+
+    /** Buscar no enciende el micrófono ni vuelve a enviar nada. */
+    private fun tocarBuscar() {
+        when (foto?.busca) {
+            Busca.BUSCANDO -> Enlace.pararBusqueda()
+            Busca.SIN_WIFI -> abrirWifi()
+            else -> buscarPc()
+        }
+        refrescar()
+    }
+
+    private fun buscarPc() {
+        Enlace.aviso = null
+        conRed { Enlace.buscar() }
+        refrescar()
+    }
+
+    private fun abrirWifi() {
+        try {
+            startActivity(Intent(Settings.Panel.ACTION_WIFI))
+        } catch (_: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+        }
     }
 
     /** El botón de la izquierda: oír la PC o enviarle, según el selector. */
@@ -1228,6 +1430,8 @@ class Pantalla : Activity(), Hoja.Acciones {
             gravity = Gravity.CENTER
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
+            // Solo el título: su línea puede ir contando segundos.
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         detalle = texto(13f, SUAVE, parte = Parte.NOTAS).apply {
             gravity = Gravity.CENTER
@@ -1245,6 +1449,8 @@ class Pantalla : Activity(), Hoja.Acciones {
         quien = texto(12f, SUAVE).apply {
             gravity = Gravity.CENTER
             hasta(15f)
+            // Cifras del mismo ancho: el rótulo no tiembla cuando cambia el número.
+            fontFeatureSettings = "tnum"
         }
         nodo = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER }
         nodo.setImageResource(R.drawable.ic_pc)
@@ -1353,10 +1559,24 @@ class Pantalla : Activity(), Hoja.Acciones {
         for (vista in listOf(escuchar, pistaOir, sonido, sentido, donde)) vista.translationX = izquierda
         for (vista in listOf(mic, pista, pastilla, volver, conQueHablas, tono)) vista.translationX = derecha
 
+        buscar = pildora(alTocar = ::tocarBuscar)
+        tarjeta = TarjetaMotivo(this) {
+            Enlace.motivo = null
+            refrescar()
+        }
+        noContesta = NoContesta(this, ::buscarPc) {
+            Enlace.aviso = null
+            conRed { leerQr() }
+        }
         enlace = object : FrameLayout(this) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 colocarPc(View.MeasureSpec.getSize(heightMeasureSpec))
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+
+            override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+                // Aquí Android ya no atiende un cambio de sitio.
+                post { hacerSitio() }
             }
         }.apply {
             addView(vinculo, MATCH_PARENT, MATCH_PARENT)
@@ -1376,6 +1596,9 @@ class Pantalla : Activity(), Hoja.Acciones {
             addView(sentido, abajo(dp(164), dp(48), 240))
             addView(conQueHablas, abajo(WRAP_CONTENT, WRAP_CONTENT, 255))
             addView(volver, abajo(dp(156), dp(40), 280))
+            addView(buscar, FrameLayout.LayoutParams(WRAP_CONTENT, dp(56), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            val aLoAncho = FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP)
+            addView(tarjeta, aLoAncho.apply { setMargins(dp(20), 0, dp(20), 0) })
         }
 
         hueco = ImageView(this).apply {
@@ -1389,11 +1612,7 @@ class Pantalla : Activity(), Hoja.Acciones {
                 setStroke(dp(1), 0xFF3A3A3A.toInt(), dp(4f), dp(3f))
             }
         }
-        pildora = texto(15f, 0xFF000000.toInt(), grueso = true, parte = Parte.TEXTO, crece = false).apply {
-            gravity = Gravity.CENTER
-            background = fondo(VOZ, 28f)
-            setPadding(dp(28), 0, dp(28), 0)
-        }
+        pildora = pildora()
         // La caja se dibuja a la mitad y se agranda: así el icono crece con ella.
         sinPar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1404,7 +1623,6 @@ class Pantalla : Activity(), Hoja.Acciones {
         // Ningún toque vale con otra app dibujada encima.
         mic.filterTouchesWhenObscured = true
         escuchar.filterTouchesWhenObscured = true
-        pildora.filterTouchesWhenObscured = true
         pastilla.filterTouchesWhenObscured = true
         volver.filterTouchesWhenObscured = true
         sonido.filterTouchesWhenObscured = true
@@ -1414,6 +1632,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         val medio = FrameLayout(this).apply {
             addView(enlace, MATCH_PARENT, MATCH_PARENT)
             addView(sinPar, MATCH_PARENT, MATCH_PARENT)
+            addView(noContesta, MATCH_PARENT, MATCH_PARENT)
         }
         fun margenes(alto: Int, arribaDe: Int = 0, peso: Float = 0f) =
             LinearLayout.LayoutParams(MATCH_PARENT, alto, peso).apply {
@@ -1522,7 +1741,44 @@ class Pantalla : Activity(), Hoja.Acciones {
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PEDIDO_AVISOS)
     }
 
+    /** Cuándo se pidió [Manifest.permission.BLUETOOTH_CONNECT] sin que Android pidiera explicarlo; 0, pidiéndolo. */
+    private var cercanosPedido = 0L
+
+    override fun pedirCercanos() {
+        if (OidoAparatos.conPermiso(this)) return
+        if (Ajustes.sinCercanos) return darCercanos()
+        val explicar = shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)
+        cercanosPedido = if (explicar) 0L else SystemClock.elapsedRealtime()
+        requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), PEDIDO_CERCANOS)
+    }
+
+    private fun trasCercanos() {
+        if (OidoAparatos.conPermiso(this)) {
+            Ajustes.sinCercanos = false
+            return Enlace.mirarAparatos()
+        }
+        if (shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)) return
+        // Pedía explicarlo y ya no: es el segundo no. La próxima vez, directo a los ajustes.
+        if (cercanosPedido == 0L) Ajustes.sinCercanos = true
+        // Un no tan rápido lo dio Android sin preguntar.
+        if (SystemClock.elapsedRealtime() - cercanosPedido <= SIN_PREGUNTAR) darCercanos()
+    }
+
+    /** Android ya no pregunta: solo queda darlo en sus ajustes. */
+    private fun darCercanos() {
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        } catch (_: ActivityNotFoundException) {
+            // Sin esa pantalla no hay dónde darlo.
+        }
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == PEDIDO_CERCANOS) {
+            // Vacío, algo lo interrumpió: no contestó nadie.
+            if (grantResults.isNotEmpty()) trasCercanos()
+            return
+        }
         val accion = pendiente
         pendiente = null
         if (requestCode == PEDIDO_AVISOS) {
@@ -1553,11 +1809,18 @@ class Pantalla : Activity(), Hoja.Acciones {
         const val PEDIDO_AVISOS = 3
         const val PEDIDO_COPIAR = 4
         const val PEDIDO_FUENTE = 5
+        const val PEDIDO_CERCANOS = 6
+
+        /** Nadie alcanza a leer la pregunta y contestarla en menos. */
+        const val SIN_PREGUNTAR = 500L
 
         val PERMISOS = setOf(Aviso.PERMISO_RED, Aviso.PERMISO_MICROFONO, Aviso.PERMISO_COPIAR)
 
         /** Cuándo se cuenta lo que pasa con el envío: en las demás manda otra cosa. */
         val CON_VOZ = setOf(Cara.LISTO, Cara.SILENCIO, Cara.HABLANDO)
+
+        /** Cuándo se había perdido la PC. */
+        val SIN_ELLA = setOf(Cara.PERDIDA, Cara.SE_APAGO, Cara.NO_ENCUENTRO, Cara.PC_CERRADA)
 
         /** Cuándo se puede pedir el sonido de la PC, o enviarle el de aquí. */
         val CON_SONIDO = setOf(Cara.LISTO, Cara.SILENCIO, Cara.HABLANDO, Cara.MUDO, Cara.PRUEBA, Cara.OTRA_APP, Cara.LLAMADA)
@@ -1580,6 +1843,9 @@ class Pantalla : Activity(), Hoja.Acciones {
 
         /** Lo que queda, al notarse la pérdida, antes de apagar el micrófono. */
         const val GRACIA = 28
+
+        /** Lo que se ve el motivo antes de irse solo. */
+        const val DICHO = 8_000L
 
         const val GRIS = 0xFF8A8A8A.toInt()
         const val BUENA = 0xFF3DDC84.toInt()

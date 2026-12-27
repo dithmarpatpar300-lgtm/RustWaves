@@ -88,6 +88,11 @@ object Ajustes {
         get() = datos.getBoolean("sinPc", false)
         set(valor) = datos.edit().putBoolean("sinPc", valor).apply()
 
+    /** Se dijo que no del todo a los aparatos cercanos: Android ya no pregunta. */
+    var sinCercanos: Boolean
+        get() = datos.getBoolean("sinCercanos", false)
+        set(valor) = datos.edit().putBoolean("sinCercanos", valor).apply()
+
     // --- Lo que se envía a la PC. ---
 
     /** El sentido del botón de la izquierda: enviar a la PC o, si no, oírla. */

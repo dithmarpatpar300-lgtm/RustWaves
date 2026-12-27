@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::{OnceLock, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HLOCAL, HWND, LPARAM, LRESULT, LocalFree, WPARAM};
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
@@ -29,16 +30,19 @@ use windows::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetF
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
+use windows::Win32::System::SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW, GetTickCount64};
 use windows::Win32::System::Threading::{GetCurrentThreadId, SetProcessShutdownParameters};
+use windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyIcon, DispatchMessageW, EnumThreadWindows, GetIconInfo, GetMessageW,
     GetWindowTextW, HICON, ICONINFO, MB_ICONERROR, MB_OK, MSG, MessageBoxW, RegisterClassW, WINDOW_EX_STYLE,
     SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW, WS_POPUP,
 };
-use windows::core::{BOOL, HSTRING, PCWSTR, w};
+use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, w};
 
 use cpal::traits::DeviceTrait;
 
@@ -230,6 +234,42 @@ pub fn ahora() -> Fecha {
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     let corto = |n: u16| u8::try_from(n).unwrap_or_default();
     Fecha { anio: t.wYear, mes: corto(t.wMonth), dia: corto(t.wDay), hora: corto(t.wHour), minuto: corto(t.wMinute) }
+}
+
+/// Cuánto lleva encendida esta PC y cuánto de eso ha estado despierta.
+pub fn relojes() -> (Duration, Duration) {
+    let mut despierta = 0;
+    // SAFETY: la primera no recibe nada; la segunda escribe un número en `despierta`.
+    let encendida = unsafe {
+        let _ = QueryUnbiasedInterruptTime(&mut despierta);
+        GetTickCount64()
+    };
+    // El segundo viene en décimas de microsegundo.
+    (Duration::from_millis(encendida), Duration::from_micros(despierta / 10))
+}
+
+/// La batería de esta PC: de 0 a 100 y si se está cargando. `None` si no tiene
+/// o no se sabe.
+pub fn bateria() -> Option<(u8, bool)> {
+    let mut energia = SYSTEM_POWER_STATUS::default();
+    // SAFETY: Windows solo escribe en `energia`, que vive durante la llamada.
+    unsafe { GetSystemPowerStatus(&mut energia) }.ok()?;
+    de_la_energia(energia.BatteryFlag, energia.BatteryLifePercent)
+}
+
+/// `estado` en 255 es «no se sabe», y se mira antes que sus bits: 128, sin
+/// batería; 8, cargando. Una carga de más de 100 tampoco se sabe.
+fn de_la_energia(estado: u8, carga: u8) -> Option<(u8, bool)> {
+    (estado != 255 && estado & 128 == 0 && carga <= 100).then_some((carga, estado & 8 != 0))
+}
+
+/// El nombre por el que esta PC contesta en la red; vacío si no se sabe.
+pub fn nombre_en_la_red() -> String {
+    let mut texto = [0u16; 256];
+    let mut largo = texto.len() as u32;
+    // SAFETY: `texto` y su tamaño, `largo`, viven durante la llamada.
+    let dicho = unsafe { GetComputerNameExW(ComputerNameDnsHostname, Some(PWSTR(texto.as_mut_ptr())), &mut largo) };
+    dicho.map(|()| String::from_utf16_lossy(&texto[..largo as usize])).unwrap_or_default()
 }
 
 /// Las direcciones de esta PC, sin filtrar.
@@ -528,6 +568,19 @@ mod pruebas {
 
     fn de(programa: &Path, equipo: &str) -> PathBuf {
         carpeta_de(Some(programa), Some("local".into()), Some(equipo.into()), Some("ana".into())).unwrap()
+    }
+
+    #[test]
+    fn solo_se_dice_la_bateria_que_se_sabe() {
+        // Sin cargar, cargando, los dos topes y los bits de «alta» y «baja».
+        assert_eq!(de_la_energia(0, 62), Some((62, false)));
+        assert_eq!(de_la_energia(8, 62), Some((62, true)));
+        assert_eq!(de_la_energia(1, 100), Some((100, false)));
+        assert_eq!(de_la_energia(4 | 2, 0), Some((0, false)));
+        // Sin batería, sin saberse (aunque tenga el bit de cargando) y sin carga.
+        for (estado, carga) in [(128, 62), (128, 255), (255, 62), (0, 101), (0, 255), (8, 255)] {
+            assert_eq!(de_la_energia(estado, carga), None, "{estado} {carga}");
+        }
     }
 
     #[test]

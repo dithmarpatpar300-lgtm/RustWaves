@@ -49,6 +49,9 @@ object Enlace {
     /** Donde se guarda la dirección que sirve; se pone al abrir. */
     private var boveda: Boveda? = null
 
+    /** Lo último guardado de la PC, entero: su dirección, las demás y su nombre. */
+    @Volatile private var guardado: String? = null
+
     /** Se acaba de emparejar. */
     @Volatile var recien = false
 
@@ -150,6 +153,72 @@ object Enlace {
     /** La versión de la PC, o vacío si no la ha dicho. */
     val versionPc: String
         get() = if (id == 0L) "" else Nativo.versionPc(id)
+
+    /** La batería de la PC; `null` sin conexión buena, sin dato o si no tiene. */
+    val bateriaPc: Bateria?
+        get() = Bateria.de(if (id == 0L) -1 else Nativo.bateriaPc(id))
+
+    /** Las baterías que ve la PC, la de este celular la primera; vacía sin cliente o sin dato. */
+    @Volatile var baterias = emptyList<BateriaAqui>()
+        private set
+
+    /** La batería de este celular se mira solo mientras hay un cliente abierto. */
+    private var oidoBateria: OidoBateria? = null
+
+    /** Las de sus aparatos, igual. */
+    @Volatile private var oidoAparatos: OidoAparatos? = null
+
+    /** Pregunta otra vez por los aparatos: pudo darse el permiso. */
+    fun mirarAparatos() {
+        oidoAparatos?.releer()
+    }
+
+    /**
+     * Cambia la de este celular (`propia`) o las de sus aparatos y, si es otra
+     * cosa, se lo cuenta a la PC. Lo que llegue de un cliente ya soltado no vale.
+     */
+    @Synchronized
+    private fun contarBaterias(suyo: Long, propia: Boolean, nuevas: List<BateriaAqui>) {
+        if (suyo != id) return
+        val otras = baterias.filter { (it.clase == BateriaAqui.CELULAR) != propia }
+        val todas = if (propia) nuevas + otras else otras + nuevas
+        if (todas == baterias) return
+        baterias = todas
+        val numeros = todas.flatMap { it.numeros().asList() }.toIntArray()
+        Nativo.avisarBaterias(suyo, numeros, todas.map { it.nombre }.toTypedArray())
+    }
+
+    /** El wifi, igual. */
+    @Volatile private var oidoRed: OidoRed? = null
+
+    /** Se llegaba a la PC por el wifi, y no por un cable ni por la zona wifi de este celular. */
+    @Volatile private var porWifi = false
+    private var enlazada = false
+
+    /** Qué le pasa al wifi, si es por él por donde se llegaba a la PC. */
+    val red: Red
+        get() = if (porWifi) oidoRed?.como(ipDe(guardado.orEmpty())) ?: Red.BIEN else Red.BIEN
+
+    private val regreso = Regreso()
+
+    /** El nombre por el que se la busca; vacío si no se sabe. */
+    val nombrePc: String
+        get() = if (id == 0L) "" else Nativo.nombrePc(id)
+
+    /** Cómo va la búsqueda de un toque, como la da [Nativo.busqueda]. */
+    val busqueda: Int
+        get() = if (id == 0L) 0 else Nativo.busqueda(id)
+
+    fun buscar() {
+        if (id != 0L) Nativo.buscar(id)
+    }
+
+    fun pararBusqueda() {
+        if (id != 0L) Nativo.pararBusqueda(id)
+    }
+
+    /** Por qué se había ido la PC, hasta que la pantalla lo cuenta. */
+    @Volatile var motivo: Motivo? = null
 
     fun callar(quiere: Boolean) {
         if (id != 0L) Nativo.callar(id, quiere)
@@ -335,8 +404,11 @@ object Enlace {
      */
     @Synchronized
     fun mirarPc(): Long {
+        // Antes que lo guardado: al decir que conectó, la dirección ya es la buena.
+        val como = estado
         recordar()
-        val dicho = if (estado == Nativo.CONECTADO) Nativo.pc(id) else 0L
+        if (pc != null) mirarRegreso(como)
+        val dicho = if (como == Nativo.CONECTADO) Nativo.pc(id) else 0L
         val calla = (dicho and 15).toInt() == Nativo.PC_SILENCIA
         if (calla != mudo) {
             mudo = calla
@@ -355,6 +427,17 @@ object Enlace {
         return dicho
     }
 
+    /** Anota el corte y, al volver, por qué fue. */
+    private fun mirarRegreso(como: Int) {
+        val guardada = guardado.orEmpty()
+        val conectada = como == Nativo.CONECTADO
+        // Se decide al conectar: perdido el wifi, la dirección ya no cabe en él.
+        if (conectada) porWifi = enlazada && porWifi || oidoRed?.cabe(ipDe(guardada)) == true
+        enlazada = conectada
+        val flojo = { porWifi && oidoRed?.debil == true }
+        regreso.mirar(como, guardada, { Nativo.dePc(id) }, { Nativo.callada(id) }, flojo)?.let { motivo = it }
+    }
+
     /** Pide a la PC los `campos` de `voz`; se ven ya, antes de que conteste. */
     fun pedir(campos: Int, voz: Voz) {
         if (id != 0L) Nativo.pedir(id, campos, voz.empacar())
@@ -370,10 +453,12 @@ object Enlace {
             if (id != 0L && !denuevo) return@execute
             soltar()
             val guardada = Boveda(app).also { boveda = it }
-            val guardado = guardada.leer() ?: return@execute
+            val suya = guardada.leer() ?: return@execute
             // Sin pantalla (el botón rápido) también hay que saber cuál era.
-            pc = guardado.pc
-            runCatching { abrir(Nativo.reconectar(guardado.identidad, guardado.direcciones)) }
+            pc = suya.pc
+            guardado = suya.direcciones
+            regreso.recordar(suya.direcciones)
+            runCatching { abrir(app, Nativo.reconectar(suya.identidad, suya.direcciones)) }
                 .onFailure { fallo(Aviso.EMPAREJAR, it) }
         }
     }
@@ -390,8 +475,10 @@ object Enlace {
                 val antes = guardada.leer()
                 val identidad = antes?.identidad ?: Nativo.identidadNueva()
                 val partes = Nativo.emparejar(identidad, qr, antes?.direcciones.orEmpty()).split(" ", limit = 2)
-                abrir(partes[0].toLong())
+                abrir(app, partes[0].toLong())
                 guardada.guardar(identidad, partes[1])
+                guardado = partes[1]
+                empezar(partes[1])
                 pc = partes[1].substringBefore('\n')
                 guiaPuesta = false
                 recien = true
@@ -409,8 +496,17 @@ object Enlace {
             Boveda(app).borrar()
             // Por si un emparejamiento en curso la había vuelto a poner.
             pc = null
+            empezar(null)
             recien = false
         }
+    }
+
+    /** De lo que se sabía de la PC de antes no queda nada. */
+    @Synchronized
+    private fun empezar(guardada: String?) {
+        regreso.empezar(guardada)
+        motivo = null
+        porWifi = false
     }
 
     /** Suelta la conexión si, al llegar su turno, nadie la usa. */
@@ -429,14 +525,19 @@ object Enlace {
 
     fun fallo(cual: Aviso, causa: Throwable) {
         // El puente con Rust antepone un texto en inglés que aquí sobra.
-        detalle = causa.message?.removePrefix("Parse failed for input: ")
+        detalle = causa.message?.substringAfter("Parse failed for input: ")
         aviso = cual
     }
 
     // La calidad va dentro: [mirarPc] no debe colarse y quedar pisado.
     @Synchronized
-    private fun abrir(nuevo: Long) {
+    private fun abrir(context: Context, nuevo: Long) {
         id = nuevo
+        enlazada = false
+        // Android da al momento la que tiene: el cliente nuevo no espera al siguiente cambio.
+        oidoBateria = OidoBateria(context) { contarBaterias(nuevo, propia = true, listOfNotNull(it)) }
+        oidoAparatos = OidoAparatos(context) { contarBaterias(nuevo, propia = false, it) }
+        oidoRed = OidoRed(context) { Nativo.volvioLaRed(nuevo) }
         Nativo.avisar(nuevo, mic, Build.MODEL)
         microfono?.let { (clase, respaldo, nombre) -> Nativo.avisarMicrofono(nuevo, clase, respaldo, nombre) }
         if (fuente != null) avisarEnvio()
@@ -447,21 +548,29 @@ object Enlace {
         // Junto, para que [recordar] no anote una PC que ya se está dejando.
         val viejo = synchronized(this) {
             recordar()
+            oidoBateria?.parar()
+            oidoBateria = null
+            oidoAparatos?.parar()
+            oidoAparatos = null
+            baterias = emptyList()
+            oidoRed?.parar()
+            oidoRed = null
             id.also { id = 0L }
         }
         if (viejo != 0L) Nativo.cerrar(viejo)
     }
 
     /**
-     * Guarda la dirección que sirve si cambió, para empezar por ella la próxima
-     * vez. Olvidando la PC no se anota nada. Solo con el cerrojo de [Enlace].
+     * Guarda la dirección que sirve y el nombre de la PC si algo cambió, para
+     * empezar por ahí la próxima vez. Olvidando la PC no se anota nada. Solo con
+     * el cerrojo de [Enlace].
      */
     private fun recordar() {
         if (id == 0L || pc == null) return
-        val direcciones = Nativo.pcGuardada(id)
-        val primera = direcciones.substringBefore('\n')
-        if (primera == pc) return
-        boveda?.recordar(direcciones)
-        pc = primera
+        val ahora = Nativo.pcGuardada(id)
+        if (ahora == guardado) return
+        boveda?.recordar(ahora)
+        guardado = ahora
+        pc = ahora.substringBefore('\n')
     }
 }

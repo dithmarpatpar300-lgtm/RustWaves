@@ -4,7 +4,42 @@
 
 What changed in each version of [RustWaves](README.md), what was measured and what is still untested. Newest first.
 
-The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, 0.6.0 and 0.6.1 two days later, and 0.6.2 and 0.6.3 three. None of them had weeks of use before the next one. Times are UTC−5.
+The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, 0.6.0 and 0.6.1 two days later, and 0.6.2, 0.6.3 and 0.6.4 three. None of them had weeks of use before the next one. Times are UTC−5.
+
+## 0.6.4 · 2026-12-27
+
+The phone finds your PC even if its address changes, and tells you why the link dropped.
+
+**New**
+
+- **Finds your PC without scanning the code again.** If the router gives the PC another address, the phone looks for it by name on your network. It does so by itself on every drop; with **Find my PC** you do it right away. Only the PC you paired gets in.
+- **When it comes back, it says what happened:** your PC was asleep, it was off, it changed address, or how long the drop lasted. If the Wi-Fi was weak, that too.
+- **With no Wi-Fi, or on another network,** it says so instead of just "No signal". With no Wi-Fi, one tap opens its settings. Meanwhile it keeps trying on its own.
+- **The phone's battery shows on the PC,** next to its name. At 15% or less, not charging and in use, the PC warns you once. If your PC is a laptop, its battery shows on the phone.
+- **So does the battery of your headphones and watch,** the ones linked to the phone over Bluetooth, up to four. From Android 12 on, first tap **See battery** in Settings › **From the PC**: it needs the "Nearby devices" permission. On Android 10 and 11 they show by themselves, without asking. RustWaves does not look for other devices. With Galaxy Buds you also see the case. If your headphones are at 10% or less and could cut out, the PC warns you.
+- **While the phone or a Galaxy Fit3 is charging, it says how long is left.** Android works it out for the phone and RustWaves for the watch, which is why it says "about". Without enough data, it only says it is charging.
+
+**Changed**
+
+- With the phone locked, the card with the PC's music always shows the title, artist and cover, even if Android hides the content of your notifications there. If you do not want that, turn it off in Settings.
+- In **Phones**, the ⏯ symbol next to the phone is gone: it looked as if something was playing, and only meant that it can control the PC.
+
+**Fixed**
+
+- When the phone came back from another address, the PC sometimes told it that another phone had taken its place, and it stopped trying.
+- When a QR code was rejected, technical text showed up before the reason.
+
+**Not yet**
+
+- Both devices need 0.6.4 and to have connected once with it: that is when the phone learns your PC's name.
+- Some networks do not let that question through, such as guest or work networks. There, if the address changes, you have to scan the code.
+- The phone asks for your PC's name on whatever Wi-Fi it is on, away from home too, and that question is not encrypted: anyone on that Wi-Fi can see it. It lets nobody in.
+- Tested on one Windows 11 PC and one Galaxy S26 Ultra: the phone's, headphones' and watch's batteries on the PC, the cover with the phone locked, losing Wi-Fi and coming back, and closing RustWaves on the PC and opening it again. Windows answering to its name was measured from that phone: 20 out of 20.
+- **Not tested on real devices:** reconnecting after an address change, the "was asleep" and "was off" reasons, and a laptop's battery. They passed their automatic tests, and their screens were seen in an emulator.
+- **Headphones and watches:** how to read them was measured with Galaxy Buds Core, a Galaxy Fit3 and a Galaxy S26 Ultra. Other brands are untested; a device that does not report its charge shows as "connected". The case and the watch come from undocumented Samsung messages, which may change.
+- The Fit3 only reports when its charge changes: after opening the app it can take hours to show. The time left was compared with a single charge: from 85% it was off by 3 min or less; before that it falls short.
+- The Galaxy Buds case also shows only when something changes, so it may take a while after opening the app.
+- The Linux program passed its automatic tests, but this version was not used on a real Linux desktop. For the phone to find it by name, that Linux needs Avahi, and a laptop with two batteries only shows one. Batteries show there, but there are no low-battery warnings.
 
 ## 0.6.3 · 2026-12-27
 

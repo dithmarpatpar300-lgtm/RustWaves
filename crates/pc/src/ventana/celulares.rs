@@ -10,8 +10,10 @@ use eframe::egui::{
 use enlace::estado::Escucha;
 use enlace::identidad::Huella;
 
+use super::aparatos::{dice_carga, fichas, que_quepa};
 use super::piezas::{
-    self, BUENA, Icono, MEDIA, NADA, SUAVE, TEXTO, VOZ, codigo, fuerte, letra, negrita, normal, parrafo, raya, texto, velo,
+    self, BUENA, Icono, MEDIA, NADA, SUAVE, TEXTO, VOZ, cifra, codigo, fuerte, letra, negrita, normal, parrafo, raya,
+    texto, velo,
 };
 use super::senal::{PUNTOS, Voz};
 use super::textos::Textos;
@@ -94,6 +96,9 @@ pub(super) fn cuando(f: Option<Fecha>, hoy: Fecha, t: &Textos, con_hora: bool) -
     }
 }
 
+/// Lo que bajan del eje de la escena las fichas de los aparatos.
+const FICHAS: f32 = 66.0;
+
 impl Ventana {
     /// El celular del que se habla: el que se tocó en la lista; si no, el
     /// conectado o el primero.
@@ -125,7 +130,7 @@ impl Ventana {
         }
     }
 
-    /// El escenario: solo la conexión y el sonido.
+    /// El escenario: la conexión, el sonido y, al pie, los aparatos del celular.
     fn enlace_de(&mut self, ui: &mut Ui, rect: Rect, t: &Textos, v: &Vista, momento: Momento, elegido: Huella) {
         let en_linea = v.huella == Some(elegido) && v.conexion == Conexion::Conectado;
         let eje = rect.center().y + 38.0;
@@ -183,7 +188,9 @@ impl Ventana {
         recuadro(ui, cel, false, sale, &self.voz, self.ajustes.bordes);
         recuadro(ui, pc, true, llega, &self.voz, self.ajustes.bordes);
         if con_onda {
-            trazar(ui, a, b, 88.0, &self.voz, momento.desde(), fuerte);
+            // Con aparatos al pie, la onda no llega a sus fichas.
+            let alto = if v.aparatos.is_empty() { 88.0 } else { FICHAS - 8.0 };
+            trazar(ui, a, b, alto, &self.voz, momento.desde(), fuerte);
         }
 
         let color = |v: [f32; 3]| {
@@ -197,6 +204,9 @@ impl Ventana {
         piezas::icono(ui, icono, pc, 28.0, color(llega));
         for (en, que) in [(cel, t.celular), (pc, quien)] {
             texto(ui, pos2(en.x, eje + 50.0), Align2::CENTER_CENTER, que, letra(12.0), SUAVE);
+        }
+        if en_linea {
+            fichas(ui, x, eje + FICHAS, &v.aparatos, t);
         }
     }
 
@@ -239,20 +249,34 @@ impl Ventana {
                     let tono = if conectado { TEXTO } else { Color32::from_rgb(0x8a, 0x8a, 0x8a) };
                     piezas::icono(ui, Icono::Celular, avatar.center(), 18.0, tono);
                     let x = avatar.max.x + 12.0;
-                    let mut hueco = fila.shrink2(vec2(8.0, 0.0));
-                    if MANDO && v.fichas.get(huella).is_some_and(|f| f.controla) {
-                        hueco.max.x = fila.max.x - 36.0;
-                        piezas::icono(ui, Icono::Mando, pos2(fila.max.x - 21.0, y), 18.0, SUAVE);
-                    }
+                    let hueco = fila.shrink2(vec2(8.0, 0.0));
                     let pintor = ui.painter().with_clip_rect(hueco.intersect(ui.clip_rect()));
                     piezas::texto_con(&pintor, pos2(x, y - 9.0), Align2::LEFT_CENTER, v.nombre_de(huella), negrita(14.0), TEXTO);
-                    let linea = if conectado {
+                    let en = pos2(x, y + 9.0);
+                    let bateria = v.bateria.filter(|_| conectado);
+                    // Cargando, la pila va primero y detrás lo que falta, cortado si no cabe.
+                    if let Some(dato @ (carga, cargando)) = bateria
+                        && let Some(dice) = dice_carga(carga, cargando, v.falta, t)
+                    {
+                        let fin = piezas::bateria(&pintor, en, Align2::LEFT_CENTER, dato, cifra(12.5), SUAVE).max.x;
+                        let dice = dice.map(|d| format!(" · {d}"));
+                        let galera = que_quepa(ui, &dice, letra(12.5), SUAVE, hueco.max.x - fin);
+                        pintor.galley(pos2(fin, en.y - galera.size().y / 2.0), galera, SUAVE);
+                        continue;
+                    }
+                    let linea = if bateria.is_some() {
+                        format!("{} · ", t.conectado_y)
+                    } else if conectado {
                         t.conectado.to_string()
                     } else {
                         let visto = v.fichas.get(huella).and_then(|f| f.visto);
                         format!("{}: {}", t.ultima_vez, cuando(visto, hoy, t, true).to_lowercase())
                     };
-                    piezas::texto_con(&pintor, pos2(x, y + 9.0), Align2::LEFT_CENTER, &linea, letra(12.5), SUAVE);
+                    let escrito = piezas::texto_con(&pintor, en, Align2::LEFT_CENTER, &linea, letra(12.5), SUAVE);
+                    if let Some(bateria) = bateria {
+                        let en = pos2(escrito.max.x, en.y);
+                        piezas::bateria(&pintor, en, Align2::LEFT_CENTER, bateria, cifra(12.5), SUAVE);
+                    }
                 }
             });
         });

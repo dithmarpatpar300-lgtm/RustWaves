@@ -29,6 +29,7 @@ Gratis y de código abierto. Sin cuentas, sin anuncios y sin nube.</p>
   <a href="#el-sonido-de-tu-pc-en-el-celular">Parlante</a> ·
   <a href="#el-sonido-de-tu-celular-en-la-pc">Enviar</a> ·
   <a href="#controla-la-música-de-tu-pc">Controlar</a> ·
+  <a href="#si-se-pierde-la-conexión">Reconectar</a> ·
   <a href="#cómo-funciona">Cómo funciona</a> ·
   <a href="#seguridad-y-privacidad">Seguridad</a> ·
   <a href="#preguntas">Preguntas</a> ·
@@ -123,8 +124,19 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 - **Un disco junto a tu PC** muestra lo que suena, y su borde sigue la música. Tócalo para abrir los controles; mantenlo apretado para pausar o seguir.
 - **Pausa, cambia de canción y muévete por ella** con el dedo. También cambias el volumen de toda la PC o el de un solo programa.
 - **La PC decide:** nadie controla nada hasta que enciendes **Puede controlar esta PC** en ese celular. Se quita cuando quieras.
-- **En la barra del sistema de Android,** si lo enciendes en los ajustes: ves y manejas la música sin abrir la app. Con el celular bloqueado se puede ver el título.
+- **En la barra del sistema de Android,** si lo enciendes en los ajustes: ves y manejas la música sin abrir la app. Con el celular bloqueado se ven el título, el artista y la carátula.
 - Solo en Windows, y solo con los programas que le cuentan a Windows qué suena. Algunos no dejan moverse por la canción o no dicen cuánto dura.
+
+## Si se pierde la conexión
+
+<p align="center">
+  <img src="docs/imagenes/buscar.png" width="52%" alt="El celular sin señal con el botón Buscar mi PC, y al volver, la tarjeta que dice qué pasó">
+</p>
+
+- **Vuelve solo.** Si el router le dio otra dirección a tu PC, el celular la busca por su nombre en tu red, sin leer el código otra vez. Con **Buscar mi PC** la busca al momento.
+- **Te dice qué pasó:** la PC estaba dormida, estuvo apagada, cambió de dirección o cuánto duró el corte. Sin wifi, o en otra red, también lo dice.
+- **Buscar nunca enciende el micrófono.** Tras un corte de más de 30 s, tócalo otra vez.
+- Los dos deben tener la 0.6.4 o una posterior, y haberse conectado una vez con ella. Algunas redes, como las de invitados o las de trabajo, no dejan pasar la pregunta.
 
 ## Sin wifi: por cable USB
 
@@ -165,7 +177,8 @@ La isla nunca puede encender el micrófono. Los dos programas se hablan dentro d
 | 〰️ **Ondas en vivo** | Graves, medios y agudos dibujados con lo que de verdad suena, en las dos pantallas |
 | 🎧 **Elegir micrófono** | El del celular, uno con cable o, desde Android 12, el de tus audífonos Bluetooth |
 | 📷 **Emparejar** | Un código QR, una sola vez |
-| 🔁 **Reconexión** | La conexión vuelve sola; tras un corte de más de 30 s, toca otra vez el micrófono |
+| 🔁 **Reconexión** | La conexión vuelve sola, también si la PC cambia de dirección, y dice por qué se cortó; tras más de 30 s, toca otra vez el micrófono |
+| 🔋 **Baterías** | La del celular, sus audífonos y su reloj se ven en la PC. En Windows avisa si al celular o a los audífonos les queda poca mientras los usas. La de una laptop se ve en el celular |
 | 🌙 **Pantalla apagada** | Sigue enviando, con un aviso fijo para silenciar |
 | 🕒 **Junto al reloj** | En Windows, la X lo esconde y el sonido sigue; su icono tiene un menú |
 | ⌨️ **Atajo** | Ctrl + Alt + M te silencia desde cualquier programa de Windows; se cambia o se apaga |
@@ -218,6 +231,15 @@ La voz, el sonido de la PC, el del celular y el control de la música viajan por
   </picture>
 </p>
 
+**Encontrar tu PC tras un corte**
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/imagenes/busca-es-movil.svg">
+    <img src="docs/imagenes/busca-es.svg" width="720" alt="Encontrar la PC: el celular prueba las direcciones que recuerda y pregunta por el nombre de la PC en la red local; solo se queda con la que tiene la huella emparejada, y entonces dice qué pasó">
+  </picture>
+</p>
+
 **El emparejamiento**
 
 <p align="center">
@@ -229,11 +251,13 @@ La voz, el sonido de la PC, el del celular y el control de la música viajan por
 
 ## Seguridad y privacidad
 
-- **Todo cifrado** (TLS 1.3) y solo entran equipos emparejados.
+- **El sonido, el control y todo lo que se cuentan los dos equipos va cifrado** (TLS 1.3), y solo entran equipos emparejados.
 - **El micrófono solo se enciende con un toque en el celular.** La PC no puede encenderlo.
 - **El sonido de la PC solo va a tu celular emparejado** y empieza apagado en cada conexión.
 - **El sonido del celular solo se envía cuando tocas Enviar,** y solo a tu PC emparejada. La PC no puede encenderlo ni elegir qué se manda; solo pararlo.
 - **El celular solo controla la música de la PC si tú lo permites en la PC.** El permiso vale para música y volumen, nada más. Sin permiso, la PC no manda ni los títulos.
+- **Para encontrar tu PC, el celular pregunta por su nombre en el wifi en el que esté,** también fuera de casa. Esa pregunta no va cifrada: quien esté en ese wifi puede ver el nombre de tu PC. Solo entra la PC emparejada: se comprueba su huella.
+- **Los dos se cuentan lo justo, cifrado:** la PC, su nombre, sus direcciones en tu red, cuánto lleva encendida y cuándo durmió; y cada uno, su batería. El celular cuenta también el nombre y la batería de los aparatos que tiene conectados, nunca su dirección: desde Android 12, solo si das el permiso; en Android 10 y 11, sin preguntar. No sale de tu red.
 - **No se graba audio** y la PC no escucha fuera de la red local.
 - **Por su cuenta, RustWaves solo usa internet para buscar versiones nuevas:** una vez al día lee un archivo pequeño de GitHub. GitHub ve tu dirección IP, como cuando abres esta página; no se manda nada tuyo. Se apaga en **Ajustes → Aspecto → Actualizaciones**.
 - Las claves se guardan cifradas: por Windows en la PC y con el almacén de claves de Android en el celular. En Linux la clave solo la protege el permiso del archivo.
@@ -346,7 +370,7 @@ cargo build --release --locked -p pc
 
 - No envía a la PC las llamadas, los avisos ni las alarmas del celular.
 - En Linux no se queda junto al reloj: al cerrar la ventana, el micrófono deja de funcionar. En Windows, la X la esconde y se cierra con clic derecho en su icono.
-- Si la PC recibe una dirección que el celular no conoce, hay que leer el código otra vez. El celular recuerda las cuatro últimas.
+- Si la PC cambia de dirección en una red que no deja buscarla por su nombre, hay que leer el código otra vez. El celular recuerda las cuatro últimas.
 - No controla la música de una PC con Linux.
 - En Linux no hay parlante, y no está probado en una PC real.
 - Probado solo en Windows 11 y en [estos celulares](#celulares-probados).

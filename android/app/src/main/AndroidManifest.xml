@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- Para saber si se fue el wifi o cambió. Android no pregunta nada por él. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -14,6 +16,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Para pedir el micrófono de un Bluetooth y avisar si se cae. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Para leer la batería de los audífonos y el reloj ya unidos; no busca otros. Se pide solo al tocar «Ver batería». -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Para instalar su propia actualización; la persona lo concede y Android confirma. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

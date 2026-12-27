@@ -13,6 +13,7 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import android.os.SystemClock
 import android.view.View
 import kotlin.math.PI
 import kotlin.math.cos
@@ -357,6 +358,12 @@ private const val PASOS = 192
 /** En cuántos pedazos se traza una línea del enlace: uno por muestra de su cuerda. */
 private const val TRAMOS = Estela.CUERDA - 1
 
+/** Lo que tarda una luz en llegar a la PC, en ms. */
+private const val VUELTA = 1_200L
+
+/** Lo que tardan los hilos en dibujarse al volver la PC, en ms. */
+const val UNIR = 400L
+
 /**
  * El enlace, de pie: la PC arriba y, abajo, sus dos caminos: a la derecha tu
  * voz, que sube, y a la izquierda el sonido: el de la PC, que baja, o el del
@@ -405,6 +412,33 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
     /** Si hay conexión: sin ella la línea va a trazos. */
     var enlazado = false
 
+    /** Se busca la PC por un toque: suben luces hacia ella. */
+    var buscando = false
+    private val chispa = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = NARANJA_CLARO }
+
+    /** Cuándo volvió la PC: los hilos se dibujan de ella a los botones. */
+    private var unida = 0L
+
+    fun unir() {
+        unida = SystemClock.elapsedRealtime()
+    }
+
+    /** Por dónde va ese dibujo, de 0 a 1. */
+    private val unido: Float
+        get() = if (ValueAnimator.areAnimatorsEnabled()) {
+            min(1f, (SystemClock.elapsedRealtime() - unida) / UNIR.toFloat())
+        } else {
+            1f
+        }
+
+    /** Hay algo de esto que dibujar cuadro a cuadro. */
+    val moviendo: Boolean
+        get() {
+            // Un poco más de lo que dura, para que se vea acabado.
+            val uniendo = SystemClock.elapsedRealtime() - unida < UNIR + 100
+            return (buscando || uniendo) && ValueAnimator.areAnimatorsEnabled()
+        }
+
     /** Con el micrófono encendido, el aro del botón queda en naranja. */
     var encendido = false
 
@@ -442,9 +476,27 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
         }
     }
 
-    private fun lineaEnReposo() {
-        linea.color = if (enlazado) 0x24FFFFFF else 0xFF2E2E2E.toInt()
-        linea.pathEffect = if (enlazado) null else rayas
+    /** [camino] en reposo entre esas dos alturas, `entera` o a trazos. */
+    private fun reposo(canvas: Canvas, de: Float, hasta: Float, entera: Boolean) {
+        if (hasta <= de) return
+        linea.color = if (entera) 0x24FFFFFF else 0xFF2E2E2E.toInt()
+        linea.pathEffect = if (entera) null else rayas
+        // Se recorta la línea entera, así las rayas no se corren al crecer.
+        canvas.save()
+        canvas.clipRect(0f, ya + (yb - ya) * hasta, width.toFloat(), ya + (yb - ya) * de)
+        canvas.drawPath(camino, linea)
+        canvas.restore()
+    }
+
+    /** Una luz por camino, por turnos: salen de más abajo de la mitad y llegan a la PC. */
+    private fun luces(canvas: Canvas, x: Float) {
+        for (cual in 0..1) {
+            // La de la derecha sale media vuelta después.
+            val t = (SystemClock.elapsedRealtime() + cual * VUELTA / 2) % VUELTA / VUELTA.toFloat()
+            val u = 0.38f + 0.62f * t
+            chispa.alpha = (min(1f, t / 0.2f) * 255).toInt()
+            canvas.drawCircle(base(x, cual * 2 - 1f, u), ya + (yb - ya) * u, 3.5f * d, chispa)
+        }
     }
 
     /** Los hilos del sonido, blancos: bajan de la PC o, al enviar, suben a ella. */
@@ -514,8 +566,9 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
         linea.pathEffect = null
         linea.color = 0x24FFFFFF
         canvas.drawLine(x - (DiscoPc.LADO - DiscoPc.RADIO) * d, centroPc, x - medioPc, centroPc, linea)
-        recuadro(canvas, nodo, medioPc, x, centroPc, 1f, llega, sube, blanco = sube)
+        recuadro(canvas, nodo, medioPc, x, centroPc, 1f, llega, sube || buscando, blanco = sube, busca = buscando)
         if (height < 330 * d) return
+        if (buscando && ValueAnimator.areAnimatorsEnabled()) luces(canvas, x)
         camino(canvas, x, -1f, pulso.sonido, puntoClaro) { trazarSonido(canvas, x) }
         camino(canvas, x, 1f, pulso, punto) { trazar(canvas, x) }
     }
@@ -551,17 +604,14 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
 
     /** La línea en reposo de un lado, solo donde la señal no está. */
     private fun gris(canvas: Canvas, x: Float, lado: Float, barrido: Barrido) {
-        lineaEnReposo()
         curva(x, lado) { _, _ -> 0f }
         val largo = yb - ya
         val vuelve = barrido.regreso
+        val llega = 1f - unido
         for ((de, hasta) in barrido.gris()) {
             if (hasta <= de) continue
-            // Se recorta la línea entera, así las rayas no se corren al crecer.
-            canvas.save()
-            canvas.clipRect(0f, ya + largo * hasta, width.toFloat(), ya + largo * de)
-            canvas.drawPath(camino, linea)
-            canvas.restore()
+            reposo(canvas, max(de, llega), hasta, enlazado)
+            reposo(canvas, de, min(hasta, llega), false)
             if (vuelve <= 0f || vuelve >= 1f) continue
             for (punta in floatArrayOf(de, hasta)) {
                 if (punta > 0f && punta < 1f) {
@@ -594,6 +644,7 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
         bandas: FloatArray,
         aro: Boolean,
         blanco: Boolean = false,
+        busca: Boolean = false,
     ) {
         // `giro` lleva el punto de unión (el centro del lado derecho) arriba (-1) o abajo (1).
         fun trazarBorde(ondula: (Float) -> Float) {
@@ -615,8 +666,8 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
         canvas.drawPath(camino, linea)
         trazo.shader = null
         if (aro) {
-            trazo.color = if (blanco) CLARO else NARANJA
-            trazo.strokeWidth = 2 * d
+            trazo.color = if (blanco) CLARO else if (busca) NARANJA_CLARO else NARANJA
+            trazo.strokeWidth = (if (busca) 1.5f else 2f) * d
             canvas.drawPath(camino, trazo)
         }
         val amplitud = maxOf(bandas[0], bandas[1], bandas[2])

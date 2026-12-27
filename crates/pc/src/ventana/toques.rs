@@ -12,6 +12,7 @@ use eframe::egui::{
     Context, Event, Id, Key, Modifiers,MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Shape,
     TouchPhase, ViewportEvent, ViewportId, pos2, vec2,
 };
+use enlace::aparatos::{Aparato as Unido, Bateria, Estuche, Falta};
 use enlace::estado::{App, CAP_MUSICA_A_PC, Clase, Equipo};
 use enlace::identidad::Identidad;
 use enlace::sesion::Corte;
@@ -681,6 +682,198 @@ impl Mesa {
     }
 }
 
+/// Lo escrito igual a `que`, bajo la barra.
+fn caja_de(mesa: &mut Mesa, que: &str) -> Rect {
+    let escrito = mesa.escrito();
+    let bajo_la_barra = |(t, caja): &&(String, Rect)| t == que && caja.min.y > 48.0;
+    escrito.iter().find(bajo_la_barra).unwrap_or_else(|| panic!("no está «{que}»: {escrito:?}")).1
+}
+
+#[test]
+fn la_bateria_del_celular_no_se_pisa_con_su_nombre_ni_mueve_nada() {
+    let largo = "Celular de Ana María con un nombre larguísimo 3000";
+    let (mut mesa, huella) = Mesa::con(|v| v.bateria = Some((100, false)));
+    mesa.vista.borrow_mut().fichas.get_mut(&huella).unwrap().nombre = largo.into();
+    // «Micrófono»: a la derecha del nombre, con el dibujo entre los dos.
+    let (nombre, cifra) = (caja_de(&mut mesa, largo), caja_de(&mut mesa, "100 %"));
+    assert!(nombre.max.x <= cifra.min.x - 28.0, "{nombre:?} {cifra:?}");
+    assert!((nombre.center().y - cifra.center().y).abs() < 2.0, "{nombre:?} {cifra:?}");
+    assert!(cifra.max.x <= TAMANO[0] - 20.0 + 1.0, "{cifra:?}");
+    for carga in [5, 62] {
+        mesa.vista.borrow_mut().bateria = Some((carga, false));
+        let cifra = caja_de(&mut mesa, &format!("{carga} %"));
+        assert_eq!(caja_de(&mut mesa, largo), nombre, "{carga}");
+        assert!((cifra.max.x - (TAMANO[0] - 20.0)).abs() < 1.5, "{cifra:?}");
+    }
+    sin_montarse(&mut mesa, "tarjeta");
+
+    // «Celulares»: detrás de «Conectado», solo en el que está conectado. Allí un
+    // nombre así ya se recorta por su cuenta.
+    mesa.vista.borrow_mut().fichas.get_mut(&huella).unwrap().nombre = "Uno".into();
+    mesa.ventana.sitio = Sitio::Celulares;
+    mesa.asentar();
+    let (dicho, cifra) = (caja_de(&mut mesa, "Conectado · "), caja_de(&mut mesa, "62 %"));
+    assert!(dicho.max.x + 27.0 <= cifra.min.x + 1.0, "{dicho:?} {cifra:?}");
+    assert_eq!(mesa.escrito().iter().filter(|(t, _)| t.ends_with(" %")).count(), 1);
+    sin_montarse(&mut mesa, "lista");
+}
+
+#[test]
+fn sin_dato_o_sin_buena_conexion_la_bateria_no_se_ve() {
+    for (conexion, bateria) in [(Conexion::Conectado, None), (Conexion::Perdida, Some((62, false)))] {
+        for sitio in [Sitio::Voz, Sitio::Celulares] {
+            let (mut mesa, _) = Mesa::con(|v| (v.conexion, v.bateria) = (conexion, bateria));
+            mesa.ventana.sitio = sitio;
+            mesa.asentar();
+            assert!(!mesa.se_lee(" %") && !mesa.se_lee("Conectado · "), "{conexion:?} {bateria:?}");
+        }
+    }
+}
+
+#[test]
+fn con_poca_bateria_se_avisa_tambien_con_la_ventana_escondida() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|v| v.bateria = Some((16, false)));
+    mesa.cerrar();
+    mesa.vista.borrow_mut().bateria = Some((9, false));
+    mesa.cuadro(Vec::new());
+    mesa.cuadro(Vec::new());
+    let de_bateria: Vec<String> = reloj.avisos.borrow().iter().filter(|a| a.contains("batería")).cloned().collect();
+    assert_eq!(de_bateria, ["Tu celular tiene 9 % de batería"]);
+}
+
+/// Un aparato del celular, a 86 % y sin cargar.
+fn unido(aparato: Unido, nombre: &str) -> Bateria {
+    Bateria { aparato, nombre: nombre.into(), ..Bateria::propia(86, false) }
+}
+
+#[test]
+fn si_ademas_los_audifonos_estan_bajos_su_aviso_no_pisa_el_otro() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|v| {
+        v.bateria = Some((9, false));
+        v.usado = Some((Clase::Bluetooth, false, "Buds".into()));
+        v.aparatos = vec![Bateria { carga: Some(8), ..unido(Unido::Audifonos, "Buds") }];
+    });
+    for _ in 0..4 {
+        mesa.cuadro(Vec::new());
+    }
+    assert_eq!(*reloj.avisos.borrow(), ["Tu celular tiene 9 % de batería"]);
+    // Queda pedido el cuadro en que sale el segundo.
+    let entrada = mesa.entrada(Vec::new());
+    let ventana = &mut mesa.ventana;
+    let mut salida = mesa.ctx.run_ui(entrada, |ui| ventana.seguir(ui.ctx()));
+    salida.textures_delta.clear();
+    let falta = salida.viewport_output[&ViewportId::ROOT].repaint_delay;
+    assert!(falta <= Duration::from_secs(8), "{falta:?}");
+}
+
+/// La ventana en «Celulares», con esos aparatos.
+fn mesa_con_aparatos(aparatos: Vec<Bateria>) -> (Mesa, Huella) {
+    let (mut mesa, huella) = Mesa::con(|v| (v.mic, v.aparatos) = (Mic::Apagado, aparatos));
+    mesa.ventana.sitio = Sitio::Celulares;
+    mesa.asentar();
+    (mesa, huella)
+}
+
+#[test]
+fn los_aparatos_van_al_pie_en_dos_columnas_y_uno_solo_centrado() {
+    let largo = "Audífonos de Ana María con un nombre larguísimo";
+    let estuche = Some(Estuche { carga: 100, cargando: true });
+    let todos = [
+        Bateria { carga: Some(100), estuche, ..unido(Unido::Audifonos, largo) },
+        Bateria { cargando: true, ..unido(Unido::Reloj, "Reloj") },
+        unido(Unido::Mouse, "Mouse"),
+        Bateria { carga: None, ..unido(Unido::Lapiz, "Lapiz") },
+    ];
+    // La escena: 464 × 432 desde (8, 56), con el eje en 310.
+    let (centro, arriba) = (240.0, 376.0);
+    let (izq, der) = (centro - 4.0 - 212.0 + 38.0, centro + 4.0 + 38.0);
+    let sitios = [(izq, 24.0), (der, 24.0), (izq, 80.0), (der, 80.0)];
+    for cuantos in 1..=4 {
+        let (mut mesa, _) = mesa_con_aparatos(todos[..cuantos].to_vec());
+        for (b, (x, y)) in todos[..cuantos].iter().zip(sitios) {
+            let x = if cuantos == 1 { centro - 106.0 + 38.0 } else { x };
+            let y = if b.aparato == Unido::Mouse { arriba + y } else { arriba + y - 8.0 };
+            let caja = caja_de(&mut mesa, &b.nombre);
+            assert!((caja.min.x - x).abs() < 2.0 && (caja.center().y - y).abs() < 2.5, "{cuantos} {caja:?} {x} {y}");
+        }
+        // El nombre largo se corta 8 antes de la pila, y lo del estuche cabe.
+        let (nombre, cifra) = (caja_de(&mut mesa, largo), caja_de(&mut mesa, "100 %"));
+        assert!(nombre.max.x + 8.0 + 28.0 <= cifra.min.x + 1.0, "{nombre:?} {cifra:?}");
+        assert!(mesa.se_lee("estuche 100 %"));
+        sin_montarse(&mut mesa, &format!("{cuantos} aparatos"));
+        // Nada de esto se mueve: con la ventana quieta no se redibuja.
+        assert!(mesa.proximo_cuadro() > CUADRO);
+    }
+}
+
+/// La nota de una ficha es un dato: no puede acabar en puntos.
+#[test]
+fn lo_que_se_dice_de_un_aparato_cabe_entero() {
+    let falta = |minutos, estimado| Some(Falta { minutos, estimado });
+    let base = Bateria { carga: Some(99), ..unido(Unido::Reloj, "Fit3") };
+    let cargando = Bateria { cargando: true, ..base.clone() };
+    let largas = [
+        Bateria { falta: falta(95, true), ..cargando.clone() },
+        Bateria { falta: falta(115, true), ..cargando.clone() },
+        Bateria { falta: falta(9 * 60 + 55, true), ..cargando.clone() },
+        Bateria { falta: falta(9 * 60 + 59, false), ..cargando },
+        Bateria { carga: Some(100), estuche: Some(Estuche { carga: 100, cargando: true }), ..base },
+    ];
+    for idioma in [Idioma::Es, Idioma::En] {
+        for b in &largas {
+            let (mut mesa, _) = mesa_con_aparatos(vec![b.clone()]);
+            mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+            let entrada = mesa.entrada(Vec::new());
+            let ventana = &mut mesa.ventana;
+            let mut salida = mesa.ctx.run_ui(entrada, |ui| ventana.dibujar(ui));
+            salida.textures_delta.clear();
+            let cortado = salida.shapes.iter().find_map(|c| match &c.shape {
+                Shape::Text(t) if t.galley.elided => Some(t.galley.text().to_string()),
+                _ => None,
+            });
+            assert_eq!(cortado, None, "{idioma:?}");
+        }
+    }
+}
+
+#[test]
+fn los_aparatos_son_solo_del_que_esta_conectado() {
+    let (mut mesa, huella) = mesa_con_aparatos(vec![unido(Unido::Reloj, "Fit3")]);
+    assert!(mesa.se_lee("Fit3"));
+    // Mirando a otro celular, no son suyos.
+    let otro = Identidad::nueva().unwrap().huella();
+    mesa.vista.borrow_mut().conocidos.push(otro);
+    mesa.ventana.elegido = Some(otro);
+    assert!(!mesa.se_lee("Fit3"));
+    mesa.ventana.elegido = Some(huella);
+    assert!(mesa.se_lee("Fit3"));
+    mesa.vista.borrow_mut().conexion = Conexion::Perdida;
+    assert!(!mesa.se_lee("Fit3"));
+}
+
+#[test]
+fn la_fila_del_celular_dice_lo_que_falta_para_llenarse() {
+    let (mut mesa, _) = mesa_con_aparatos(Vec::new());
+    let falta = |minutos| Some(Falta { minutos, estimado: false });
+    for (carga, falta, dice) in [
+        (84, falta(140), " · faltan 2 h 20 min"),
+        (84, None, " · cargando"),
+        // La más larga que puede salir cabe entera.
+        (99, falta(1439), " · faltan 23 h 59 min"),
+    ] {
+        (mesa.vista.borrow_mut().bateria, mesa.vista.borrow_mut().falta) = (Some((carga, true)), falta);
+        let (cifra, dicho) = (caja_de(&mut mesa, &format!("{carga} %")), caja_de(&mut mesa, dice));
+        assert!((dicho.min.x - cifra.max.x).abs() < 6.0 && dicho.max.x <= TAMANO[0] - 20.0, "{cifra:?} {dicho:?}");
+        assert!(!mesa.se_lee("Conectado · "));
+        sin_montarse(&mut mesa, dice);
+    }
+    // Lleno, o sin cargar, como siempre.
+    for dato in [(100, true), (84, false)] {
+        mesa.vista.borrow_mut().bateria = Some(dato);
+        assert!(mesa.se_lee("Conectado · ") && !mesa.se_lee("falta") && !mesa.se_lee("cargando"), "{dato:?}");
+    }
+}
+
 #[test]
 fn la_linea_del_microfono_dice_cual_y_no_se_sale() {
     let largo = "Audífonos con un nombre larguísimo 3000";
@@ -833,10 +1026,16 @@ fn el_sentido_cambia_solo_en_el_momento_en_que_algo_empieza() {
     mesa.vista.borrow_mut().llegada = Llegada::Negada("Netflix".into());
     assert!(mesa.se_lee("El celular no está escuchando"), "ya llegaba");
     // Un tropiezo de la señal no es volver a empezar.
-    mesa.vista.borrow_mut().conexion = Conexion::Perdida;
-    mesa.cuadro(Vec::new());
-    mesa.vista.borrow_mut().conexion = Conexion::Conectado;
-    assert!(mesa.se_lee("El celular no está escuchando"));
+    for tropiezo in [Conexion::Perdida, Conexion::Mudada] {
+        // Al soltarse la conexión, lo que llegaba queda cortado.
+        for (conexion, llegada) in [(tropiezo, Llegada::Cortado), (Conexion::Conectado, Llegada::Suena)] {
+            let mut v = mesa.vista.borrow_mut();
+            (v.conexion, v.llegada) = (conexion, llegada);
+            drop(v);
+            mesa.cuadro(Vec::new());
+        }
+        assert!(mesa.se_lee("El celular no está escuchando"), "{tropiezo:?}");
+    }
 
     // Al dejar de llegar no cambia, y al volver a empezar, sí.
     mesa.tocar_texto("Celular → PC");
@@ -1268,7 +1467,7 @@ fn la_onda_del_sonido_se_limpia_desde_quien_lo_corto() {
     use super::senal::Desde;
     // El haz empieza donde suena: «Celular» es su principio y «Pc», su final.
     type Corte = fn(&mut Mesa);
-    let casos: [(bool, Corte, Desde); 8] = [
+    let casos: [(bool, Corte, Desde); 10] = [
         (true, |m| m.vista.borrow_mut().llegada = Llegada::Cortado, Desde::Celular),
         (
             true,
@@ -1302,6 +1501,8 @@ fn la_onda_del_sonido_se_limpia_desde_quien_lo_corto() {
         ),
         (false, |m| m.vista.borrow_mut().conexion = Conexion::Perdida, Desde::Ambos),
         (false, |m| m.vista.borrow_mut().conexion = Conexion::Fuera, Desde::Pc),
+        (true, |m| m.vista.borrow_mut().conexion = Conexion::Mudada, Desde::Ambos),
+        (false, |m| m.vista.borrow_mut().conexion = Conexion::Mudada, Desde::Ambos),
     ];
     for (n, (del_celular, cortar, espera)) in casos.into_iter().enumerate() {
         let mut mesa = if del_celular {
@@ -1651,6 +1852,119 @@ fn con_cualquier_letra_nada_se_monta_ni_se_sale() {
                 mesa.ventana.ajustes = Ajustes { letras: *letras, ..Ajustes::de_fabrica(idioma) };
                 mesa.mirar(&[pagina]);
                 fallos.extend(montados(&mut mesa, &format!("{nombre} {pagina:?} {idioma:?}")));
+            }
+        }
+    }
+    assert!(fallos.is_empty(), "{}", fallos.join("\n"));
+}
+
+/// Un celular que busca solo a la PC, perdido o con la PC en otra dirección.
+fn la_busca(conexion: Conexion) -> impl Fn(&mut Vista) {
+    move |v| {
+        let version = Version { mayor: 0, menor: 6, parche: 4 };
+        v.equipo = Some(Some(Equipo { version, capacidades: 0, android: 0 }));
+        (v.conexion, v.mic, v.con_nombre) = (conexion, Mic::Apagado, true);
+    }
+}
+
+#[test]
+fn con_un_celular_que_la_busca_se_dice_y_su_ficha_sigue() {
+    let casos = [
+        (Conexion::Mudada, Idioma::Es, ["Esta PC cambió de dirección", "Tu celular la busca solo.", "Sin conexión"]),
+        (Conexion::Mudada, Idioma::En, ["This PC's address changed", "Your phone is looking for it.", "Not connected"]),
+        (
+            Conexion::Perdida,
+            Idioma::Es,
+            ["Se perdió la señal", "Se reintenta solo. O toca «Buscar mi PC» en tu celular.", "Sin señal"],
+        ),
+        (
+            Conexion::Perdida,
+            Idioma::En,
+            ["Signal lost", "It will retry on its own. Or tap “Find my PC” on your phone.", "No signal"],
+        ),
+    ];
+    for (conexion, idioma, dice) in casos {
+        let (mut mesa, _) = Mesa::con(la_busca(conexion));
+        mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+        mesa.asentar();
+        for que in dice.into_iter().chain(["Uno"]) {
+            caja_de(&mut mesa, que);
+        }
+        let donde = format!("{conexion:?} {idioma:?}");
+        sin_montarse(&mut mesa, &donde);
+        // En «Parlante» el título va de explicación; en «Celulares», su fila.
+        mesa.ventana.pestana = Pestana::Parlante;
+        for que in [dice[0], dice[2], "Uno"] {
+            caja_de(&mut mesa, que);
+        }
+        sin_montarse(&mut mesa, &donde);
+        mesa.ventana.sitio = Sitio::Celulares;
+        mesa.asentar();
+        caja_de(&mut mesa, idioma.textos().sin_conectar);
+        // Sin red manda la red.
+        mesa.ventana.sitio = Sitio::Voz;
+        mesa.ventana.pestana = Pestana::Voz;
+        mesa.vista.borrow_mut().sin_red = true;
+        caja_de(&mut mesa, idioma.textos().t_sin_red);
+    }
+    // Con uno de antes, o sin nombre por el que buscarla, el texto de siempre.
+    for de_antes in [|v: &mut Vista| v.equipo = Some(None), |v: &mut Vista| v.con_nombre = false] {
+        let (mut mesa, _) = Mesa::con(|v| {
+            la_busca(Conexion::Perdida)(v);
+            de_antes(v);
+        });
+        caja_de(&mut mesa, "Revisa el wifi. Se reintenta solo.");
+    }
+}
+
+/// Una VPN que toma la red también cambia la dirección, y ahí no la va a encontrar.
+#[test]
+fn si_cambio_por_una_vpn_se_dice_que_se_apague() {
+    let (mut mesa, _) = Mesa::con(|v| {
+        la_busca(Conexion::Mudada)(v);
+        v.varias_redes = true;
+    });
+    caja_de(&mut mesa, "Esta PC cambió de dirección");
+    caja_de(&mut mesa, "Esta PC tiene varias redes. Si el celular no llega, apaga la VPN.");
+}
+
+/// Lo que va bajo los modos cabe en la escena sin tocarlos, con cualquier letra.
+#[test]
+fn las_pistas_de_la_busqueda_caben_y_no_mueven_nada() {
+    // Las de ancho fijo son las que más ocupan.
+    let anchas = ["Courier New", "DejaVu Sans Mono", "Verdana"];
+    let mas = |ancha| {
+        move |l: Letras, p| {
+            let l = l.con_fuente(p, letras::Fuente::Otra(ancha)).con_peso(p, 700).con_cursiva(p, true);
+            l.paso(p, 2).expect("de fábrica se puede subir dos")
+        }
+    };
+    let mut letras = vec![("de fábrica", Letras::default())];
+    for ancha in letras::instaladas().into_iter().filter(|n| anchas.contains(n)) {
+        letras.push((ancha, letras::Parte::TODAS.into_iter().fold(Letras::default(), mas(ancha))));
+    }
+    assert!(letras.len() > 1, "no hay ninguna ancha con que probar");
+    let mut fallos = Vec::new();
+    for idioma in [Idioma::Es, Idioma::En] {
+        let t = idioma.textos();
+        for (nombre, letras) in &letras {
+            for (conexion, pista, tamano) in [
+                (Conexion::Perdida, t.pista_perdida_busca, 1.0),
+                (Conexion::Perdida, t.pista_perdida_busca, 1.5),
+                (Conexion::Mudada, t.pista_mudada, 1.0),
+                (Conexion::Mudada, t.pista_mudada, 1.5),
+            ] {
+                let (mut mesa, _) = Mesa::con(la_busca(conexion));
+                mesa.ctx.set_zoom_factor(tamano);
+                mesa.ventana.ajustes = Ajustes { letras: *letras, ..Ajustes::de_fabrica(idioma) };
+                mesa.asentar();
+                let donde = format!("{nombre} {conexion:?} {idioma:?} {tamano}");
+                // La escena va de 8 a 472; los modos acaban 42 por encima de su pie.
+                let caja = caja_de(&mut mesa, pista);
+                let hueco = Rect::from_min_max(pos2(10.0, TAMANO[1] - 50.0), pos2(470.0, TAMANO[1] - 8.0));
+                if !hueco.contains_rect(caja) {
+                    fallos.push(format!("{donde}: «{pista}» no cabe: {caja:?}"));
+                }
             }
         }
     }

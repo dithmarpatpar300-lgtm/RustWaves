@@ -12,11 +12,12 @@ use std::time::{Duration, Instant};
 use audio::codec::{CodificadorMusica, DecodificadorMusica};
 use audio::trama::{CABECERA, Trama};
 use audio::{MAX_CARGA, MUESTRAS_MUSICA};
+use enlace::aparatos::{Aparato, Bateria, DeEstaPc, Estuche, Falta, MAX_BATERIAS};
 use enlace::confianza::Confianza;
 use enlace::control::{Caso, Control, Fuente, Medio, Mira, Orden, Programa, Volumen};
 use enlace::estado::{
-    App, CAP_CONTROL, CAP_MEJORAS, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo, Escucha,
-    Mensaje, Mic, Modo,
+    App, CAP_BATERIAS, CAP_CONTROL, CAP_MEJORAS, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase,
+    Equipo, Escucha, Mensaje, Mic, Modo,
 };
 use novedad::Version;
 use enlace::identidad::{Huella, Identidad};
@@ -28,15 +29,15 @@ use rustwaves::{Cliente, EnControl, Estado, PcGuardada, Resultado, puerta};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
+/// Le dice al celular su nombre de verdad. Lo que la corte con el celular aún
+/// abierto va en `src/buscar_pruebas.rs`: aquí preguntaría por ella a la red.
 struct Pc {
     entorno: Runtime,
-    /// Vacío solo mientras se reinicia.
-    servidor: Option<Arc<Servidor>>,
+    servidor: Arc<Servidor>,
     tarea: JoinHandle<()>,
     mezcla: Arc<Mezcla>,
     conexiones: Arc<AtomicUsize>,
     carpeta: PathBuf,
-    identidad: Vec<u8>,
     /// Lo último que el celular dijo de sí.
     oido: Arc<Oido>,
     _salida: Salida,
@@ -61,30 +62,11 @@ impl Pc {
         let puerto = "127.0.0.1:0".parse().unwrap();
         let oido = Arc::<Oido>::default();
         let (servidor, tarea) = escuchar(&entorno, &carpeta, &identidad, puerto, &mezcla, &conexiones, &oido);
-        Pc { entorno, servidor: Some(servidor), tarea, mezcla, conexiones, carpeta, identidad, oido, _salida: salida }
-    }
-
-    /// Cierra y vuelve a abrir en el mismo puerto, como al reiniciar el programa.
-    fn reiniciar(&mut self) {
-        let puerto = self.servidor().direccion();
-        self.tarea.abort();
-        let _ = self.entorno.block_on(&mut self.tarea);
-        self.servidor = None;
-        sleep(Duration::from_millis(500));
-        let (servidor, tarea) = escuchar(
-            &self.entorno,
-            &self.carpeta,
-            &self.identidad,
-            puerto,
-            &self.mezcla,
-            &self.conexiones,
-            &self.oido,
-        );
-        (self.servidor, self.tarea) = (Some(servidor), tarea);
+        Pc { entorno, servidor, tarea, mezcla, conexiones, carpeta, oido, _salida: salida }
     }
 
     fn servidor(&self) -> &Servidor {
-        self.servidor.as_ref().unwrap()
+        &self.servidor
     }
 
     fn qr(&self) -> String {
@@ -136,7 +118,7 @@ fn escuchar(
             }
         }
         Aviso::Voz(_) | Aviso::Parlante(..) | Aviso::Envio { .. } | Aviso::SinCaptura(_) => {}
-        Aviso::SinNoticias | Aviso::NoSeGuardo(_) => {}
+        Aviso::SinNoticias | Aviso::NoSeGuardo(_) | Aviso::Baterias(_) => {}
         Aviso::Equipo(equipo) => {
             if let Ok(mut oido) = suyo.equipo.lock() {
                 *oido = equipo;
@@ -194,22 +176,6 @@ fn al_cerrar_la_pc_se_entera_enseguida() {
             sleep(Duration::from_millis(20));
         }
     }
-}
-
-#[test]
-fn vuelve_solo_cuando_la_pc_reinicia() {
-    let mut pc = Pc::abrir("reinicio");
-    let (cliente, _) = emparejar(&pc);
-    pc.reiniciar();
-    let antes = pc.sonadas();
-    let limite = Instant::now() + Duration::from_secs(20);
-    while pc.conexiones.load(Ordering::Relaxed) < 2 {
-        assert!(Instant::now() < limite, "no volvió: {:?}", cliente.estado());
-        sleep(Duration::from_millis(50));
-    }
-    esperar(&cliente, Estado::Conectado, 5);
-    hablar(&cliente);
-    assert!(pc.sonadas() > antes + 75);
 }
 
 /// Lo que la PC hace con la voz llega al celular, y lo del micrófono, a la PC.
@@ -316,16 +282,6 @@ fn a_una_pc_de_antes_no_se_le_pide_lo_nuevo() {
     assert_eq!((pedido.campos, pedido.voz.volumen), (VOLUMEN, 70));
 }
 
-#[test]
-fn al_salir_en_la_pc_el_celular_lo_sabe_y_vuelve_con_ella() {
-    let mut pc = Pc::abrir("salir");
-    let (cliente, _) = emparejar(&pc);
-    pc.servidor().despedir();
-    esperar(&cliente, Estado::PcCerrada, 2);
-    pc.reiniciar();
-    esperar(&cliente, Estado::Conectado, 20);
-}
-
 /// Si la PC desaparece sin despedirse, se nota en segundos y no a los diez.
 #[test]
 fn si_la_pc_calla_la_senal_se_da_por_perdida() {
@@ -333,7 +289,7 @@ fn si_la_pc_calla_la_senal_se_da_por_perdida() {
     pc.tarea.abort();
     let _ = pc.entorno.block_on(&mut pc.tarea);
     // Alguien admite la sesión y la deja abierta, pero no contesta nada.
-    let servidor = pc.servidor.clone().unwrap();
+    let servidor = pc.servidor.clone();
     pc.entorno.spawn(async move {
         let _sesion = servidor.aceptar().await;
         std::future::pending::<()>().await;
@@ -348,7 +304,7 @@ fn el_celular_pide_oir_y_la_musica_le_llega() {
     let mut pc = Pc::abrir("parlante");
     pc.tarea.abort();
     let _ = pc.entorno.block_on(&mut pc.tarea);
-    let servidor = pc.servidor.clone().unwrap();
+    let servidor = pc.servidor.clone();
     let (entrega, sesiones) = std::sync::mpsc::channel();
     pc.entorno.spawn(async move { entrega.send(servidor.aceptar().await.unwrap()) });
     let (cliente, _) = emparejar(&pc);
@@ -452,7 +408,7 @@ fn pc_de_mentira(nombre: &str) -> (Pc, Cliente, Sesion) {
     let mut pc = Pc::abrir(nombre);
     pc.tarea.abort();
     let _ = pc.entorno.block_on(&mut pc.tarea);
-    let servidor = pc.servidor.clone().unwrap();
+    let servidor = pc.servidor.clone();
     let (entrega, sesiones) = std::sync::mpsc::channel();
     pc.entorno.spawn(async move { entrega.send(servidor.aceptar().await.unwrap()) });
     let (cliente, _) = emparejar(&pc);
@@ -482,10 +438,11 @@ fn el_celular_y_la_pc_se_dicen_que_son() {
     let (cliente, _) = emparejar(&pc);
     // Esta PC no captura, así que no ofrece el parlante; tocar lo del celular, sí. Que la controlen, solo en Windows.
     let control = if cfg!(windows) { CAP_CONTROL } else { 0 };
-    let suyo = Equipo { version: Version::ESTA, capacidades: CAP_MUSICA_A_PC | CAP_VOLUMEN | CAP_MEJORAS | control, android: 0 };
+    let capacidades = CAP_MUSICA_A_PC | CAP_VOLUMEN | CAP_MEJORAS | CAP_BATERIAS | control;
+    let suyo = Equipo { version: Version::ESTA, capacidades, android: 0 };
     hasta("el celular sabe qué PC es", || cliente.equipo() == Some(suyo));
-    let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC;
-    let del_celular = Equipo { version: Version::ESTA, capacidades, android: 0 };
+    let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC | CAP_BATERIAS;
+    let del_celular =Equipo { version: Version::ESTA, capacidades, android: 0 };
     hasta("la PC sabe qué celular es", || *pc.oido.equipo.lock().unwrap() == Some(del_celular));
 }
 
@@ -610,7 +567,7 @@ fn al_volver_la_senal_el_celular_cuenta_que_sigue_enviando() {
     decir(&sesion, Mensaje::Recibe { sonando: true, parar: 3, volumen: None });
     hasta("llega lo de la PC", || cliente.recibe() & 1 == 1);
     cliente.avisar_envio(true, "Spotify", Some(""));
-    let servidor = pc.servidor.clone().unwrap();
+    let servidor = pc.servidor.clone();
     sesion.cerrar();
     hasta("olvida lo de la PC", || cliente.recibe() == 0);
     let otra = pc.entorno.block_on(async {
@@ -761,28 +718,6 @@ fn al_dejar_de_enviar_se_olvida_lo_pedido() {
     sin_pedir_volumen(&pc, &sesion);
 }
 
-/// Con la PC de verdad, también tras un corte: allí la cuenta empieza de cero.
-#[test]
-fn las_teclas_mueven_el_volumen_de_la_pc() {
-    let mut pc = Pc::abrir("volumen-pc");
-    let (cliente, _) = emparejar(&pc);
-    pc.mezcla.fijar_volumen_musica(80);
-    cliente.avisar_envio(true, "", None);
-    let subir_a = |pc: &Pc, pasos, queda| {
-        // Lo pulsado antes de saber a cuánto está la PC no cuenta.
-        hasta("la PC sabe", || cliente.sabe_volumen() == 1);
-        sleep(Duration::from_millis(400));
-        cliente.mover_volumen(pasos);
-        hasta("la PC cambia", || pc.mezcla.volumen_musica() == queda);
-    };
-    subir_a(&pc, 2, 90);
-    pc.mezcla.fijar_volumen_musica(30);
-    subir_a(&pc, -1, 25);
-    pc.reiniciar();
-    hasta("se da cuenta del corte", || cliente.sabe_volumen() == -1);
-    subir_a(&pc, 1, 30);
-}
-
 #[test]
 fn olvidado_no_insiste() {
     let pc = Pc::abrir("olvidado");
@@ -852,6 +787,77 @@ fn lo_guardado_por_la_0_5_se_lee_igual() {
     assert_eq!(PcGuardada::de_texto(&mezcla).unwrap().direcciones(), [direccion(1)]);
 }
 
+/// Las direcciones que saca la 0.6.3 de lo guardado: copiado de su `de_texto`.
+fn direcciones_en_la_0_6_3(texto: &str) -> Vec<SocketAddr> {
+    let (primera, segunda) = texto.split_once('\n').unwrap_or((texto, ""));
+    let (huella, direccion) = primera.split_once(' ').unwrap();
+    let huella: Huella = huella.parse().unwrap();
+    let mut direcciones: Vec<SocketAddr> = vec![direccion.parse().unwrap()];
+    let mut otras = segunda.split_whitespace();
+    if otras.next().and_then(|h| h.parse::<Huella>().ok()) == Some(huella) {
+        for direccion in otras.filter_map(|d| d.parse().ok()) {
+            if direcciones.len() < 4 && !direcciones.contains(&direccion) {
+                direcciones.push(direccion);
+            }
+        }
+    }
+    direcciones
+}
+
+/// Como lo parte y lo vuelve a juntar `Boveda.kt`.
+fn por_la_boveda(texto: &str) -> String {
+    let (pc, otras) = texto.split_once('\n').unwrap_or((texto, ""));
+    if otras.is_empty() { pc.to_string() } else { format!("{pc}\n{otras}") }
+}
+
+#[test]
+fn el_nombre_se_guarda_y_la_0_6_3_no_se_entera() {
+    let huella = Identidad::nueva().unwrap().huella();
+    let largo = "a".repeat(63);
+    for cuantas in 1..=4 {
+        let suyas: Vec<SocketAddr> = (1..=cuantas).map(direccion).collect();
+        let otras: String = suyas[1..].iter().map(|d| format!(" {d}")).collect();
+        for nombre in ["SALA1", "PC-1", "127", largo.as_str()] {
+            let texto = format!("{huella} {}\n{huella}{otras}\n{nombre}", suyas[0]);
+            let pc = PcGuardada::de_texto(&texto).unwrap();
+            assert_eq!((pc.nombre(), pc.direcciones()), (nombre, &suyas[..]));
+            assert_eq!(pc.a_texto(), texto);
+            let vuelta = por_la_boveda(&texto);
+            assert_eq!(PcGuardada::de_texto(&vuelta).unwrap(), pc);
+            assert_eq!(direcciones_en_la_0_6_3(&vuelta), suyas);
+        }
+    }
+}
+
+#[test]
+fn un_nombre_que_no_vale_no_se_lleva_la_pc() {
+    let huella = Identidad::nueva().unwrap().huella();
+    let largo = "a".repeat(64);
+    let buena = format!("{huella} 127.0.0.1:1\n{huella} 127.0.0.1:2");
+    for malo in ["", "mi_pc", "mi pc", "sala1.local", "año", largo.as_str()] {
+        let pc = PcGuardada::de_texto(&format!("{buena}\n{malo}")).unwrap();
+        assert_eq!((pc.nombre(), pc.direcciones()), ("", &[direccion(1), direccion(2)][..]), "{malo}");
+        // Sin nombre, byte a byte como siempre.
+        assert_eq!(pc.a_texto(), buena);
+    }
+    // El de otra PC, que quedó ahí al emparejar con un programa anterior, tampoco.
+    let otra = Identidad::nueva().unwrap().huella();
+    let pc = PcGuardada::de_texto(&format!("{huella} 127.0.0.1:1\n{otra}\nSALA1")).unwrap();
+    assert_eq!((pc.nombre(), pc.a_texto()), ("", format!("{huella} 127.0.0.1:1")));
+}
+
+#[test]
+fn emparejar_otra_vez_conserva_el_nombre_solo_si_es_la_misma_pc() {
+    let (pc, cliente, _sesion) = pc_de_mentira("nombre");
+    let suya = cliente.guardada();
+    drop(cliente);
+    for (huella, queda) in [(suya.huella, "SALA1"), (Identidad::nueva().unwrap().huella(), "")] {
+        let antes = PcGuardada::de_texto(&format!("{huella} 127.0.0.1:1\n{huella}\nSALA1")).unwrap();
+        let empareja = Cliente::emparejar(Identidad::nueva().unwrap(), &pc.qr(), Some(antes));
+        assert_eq!(empareja.unwrap().1.nombre(), queda);
+    }
+}
+
 #[test]
 fn un_codigo_de_la_misma_pc_suma_su_direccion_y_el_de_otra_empieza_de_cero() {
     let pc = Pc::abrir("suma");
@@ -860,7 +866,8 @@ fn un_codigo_de_la_misma_pc_suma_su_direccion_y_el_de_otra_empieza_de_cero() {
     drop(cliente);
     let empareja = |antes: PcGuardada| {
         let (cliente, guardada) = Cliente::emparejar(Identidad::nueva().unwrap(), &pc.qr(), Some(antes)).unwrap();
-        assert_eq!(cliente.guardada(), guardada);
+        // El nombre puede haber llegado ya.
+        assert_eq!(cliente.guardada().direcciones(), guardada.direcciones());
         guardada
     };
     let llena = guardada_con(sola.huella, &[1, 2, 3, 4].map(direccion));
@@ -1028,7 +1035,7 @@ fn del_control<T>(pc: &Pc, sesion: &Sesion, que: &str, sirve: impl Fn(Control) -
 fn pc_que_corta(pc: &mut Pc) -> std::sync::mpsc::Receiver<Sesion> {
     pc.tarea.abort();
     let _ = pc.entorno.block_on(&mut pc.tarea);
-    let servidor = pc.servidor.clone().unwrap();
+    let servidor = pc.servidor.clone();
     let (entrega, sesiones) = std::sync::mpsc::channel();
     pc.entorno.spawn(async move {
         for _ in 0..8 {
@@ -1094,7 +1101,7 @@ fn lo_que_se_mira_se_repite_y_se_vuelve_a_decir_al_reconectar() {
     let es = |c: Control| (c == dicho).then_some(());
     del_control(&pc, &sesion, "qué mira", es);
     del_control(&pc, &sesion, "qué mira, otra vez", es);
-    let servidor = pc.servidor.clone().unwrap();
+    let servidor = pc.servidor.clone();
     sesion.cerrar();
     let otra = pc.entorno.block_on(async {
         tokio::time::timeout(Duration::from_secs(5), servidor.aceptar()).await.unwrap().unwrap()
@@ -1405,7 +1412,7 @@ fn la_puerta_cuenta_el_control_en_lineas() {
     let mut pc = Pc::abrir("lineas");
     pc.tarea.abort();
     let _ = pc.entorno.block_on(&mut pc.tarea);
-    let servidor = pc.servidor.clone().unwrap();
+    let servidor = pc.servidor.clone();
     let (entrega, sesiones) = std::sync::mpsc::channel();
     pc.entorno.spawn(async move { entrega.send(servidor.aceptar().await.unwrap()) });
     let (id, guardada) = puerta::emparejar(&puerta::identidad_nueva().unwrap(), &pc.qr(), "").unwrap();
@@ -1451,4 +1458,171 @@ fn la_puerta_cuenta_el_control_en_lineas() {
     puerta::cerrar(id);
     assert_eq!((puerta::control(id), puerta::pc_guardada(id)), (String::new(), String::new()));
     assert_eq!((puerta::control_baile(id), puerta::control_caratula(id, 4)), (0, None));
+}
+
+fn bateria(aparato: Aparato, carga: u8, cargando: bool) -> Bateria {
+    Bateria { aparato, ..Bateria::propia(carga, cargando) }
+}
+
+/// Lo que cuenta el celular de sus baterías, si llega antes del plazo.
+fn sus_baterias(pc: &Pc, sesion: &Sesion, plazo: Duration) -> Option<Vec<Bateria>> {
+    pc.entorno.block_on(async {
+        let buscar = async {
+            loop {
+                if let Some(Mensaje::Baterias(suyas)) = Mensaje::leer(&sesion.recibir().await.unwrap()) {
+                    break suyas;
+                }
+            }
+        };
+        tokio::time::timeout(plazo, buscar).await.ok()
+    })
+}
+
+#[test]
+fn su_bateria_va_solo_a_quien_sabe_leerla_al_cambiar_y_cada_diez_segundos() {
+    let (pc, cliente, sesion) = pc_de_mentira("bateria");
+    let propia = Bateria::propia(62, false);
+    let reloj = |carga| bateria(Aparato::Reloj, carga, true);
+    // Venga como venga, la suya va la primera.
+    cliente.avisar_baterias(vec![reloj(86), propia.clone()]);
+    decir_que_recibe(&sesion, CAP_PARLANTE);
+    assert_eq!(sus_baterias(&pc, &sesion, Duration::from_millis(2_300)), None);
+    decir_que_recibe(&sesion, CAP_BATERIAS);
+    let suyas = |carga| Some(vec![propia.clone(), reloj(carga)]);
+    assert_eq!(sus_baterias(&pc, &sesion, Duration::from_secs(3)), suyas(86));
+    let contada = Instant::now();
+    // Lo mismo no se repite en cada latido; se repite a los 10 s.
+    cliente.avisar_baterias(suyas(86).unwrap());
+    assert_eq!(sus_baterias(&pc, &sesion, Duration::from_millis(8_000)), None);
+    assert_eq!(sus_baterias(&pc, &sesion, Duration::from_secs(4)), suyas(86));
+    assert!(contada.elapsed() < Duration::from_millis(11_800), "{:?}", contada.elapsed());
+    // Un cambio no espera, tampoco el de un aparato.
+    cliente.avisar_baterias(suyas(87).unwrap());
+    assert_eq!(sus_baterias(&pc, &sesion, Duration::from_millis(300)), suyas(87));
+    // De más, van las que caben, y la suya no se queda fuera.
+    let muchas: Vec<Bateria> = (1..=MAX_BATERIAS as u8).map(reloj).chain([propia.clone()]).collect();
+    let caben = [&[propia.clone()][..], &muchas[..MAX_BATERIAS - 1]].concat();
+    cliente.avisar_baterias(muchas);
+    assert_eq!(sus_baterias(&pc, &sesion, Duration::from_millis(300)), Some(caben));
+    // Sin dato se dice una vez, y no más.
+    cliente.avisar_baterias(Vec::new());
+    assert_eq!(sus_baterias(&pc, &sesion, Duration::from_millis(300)), Some(Vec::new()));
+    assert_eq!(sus_baterias(&pc, &sesion, Duration::from_millis(1_300)), None);
+}
+
+#[test]
+fn su_bateria_se_vuelve_a_contar_tras_un_corte() {
+    let (pc, cliente, sesion) = pc_de_mentira("bateria-corte");
+    let suyas = vec![Bateria::propia(40, true), bateria(Aparato::Audifonos, 90, false)];
+    cliente.avisar_baterias(suyas.clone());
+    decir_que_recibe(&sesion, CAP_BATERIAS);
+    let suya = Some(suyas);
+    assert_eq!(sus_baterias(&pc, &sesion, Duration::from_secs(3)), suya);
+    let servidor = pc.servidor.clone();
+    sesion.cerrar();
+    let otra = pc.entorno.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), servidor.aceptar()).await.unwrap().unwrap()
+    });
+    decir_que_recibe(&otra, CAP_BATERIAS);
+    assert_eq!(sus_baterias(&pc, &otra, Duration::from_secs(3)), suya);
+}
+
+#[test]
+fn la_bateria_de_la_pc_vive_lo_que_la_conexion() {
+    let (pc, cliente, sesion) = pc_de_mentira("bateria-pc");
+    assert_eq!(cliente.bateria_pc(), None);
+    let dice = |sesion: &Sesion, suyas: Vec<Bateria>| {
+        viva(sesion);
+        decir(sesion, Mensaje::Baterias(suyas));
+    };
+    // Solo la del propio equipo, venga donde venga.
+    let mouse = bateria(Aparato::Mouse, 9, false);
+    let laptop = bateria(Aparato::Equipo, 74, true);
+    dice(&sesion, vec![mouse.clone(), laptop.clone()]);
+    hasta("llega", || cliente.bateria_pc() == Some((74, true)));
+    dice(&sesion, vec![mouse]);
+    hasta("sin la suya se borra", || cliente.bateria_pc().is_none());
+    dice(&sesion, vec![laptop]);
+    hasta("vuelve", || cliente.bateria_pc().is_some());
+    // Sin noticias no se enseña; al volverse a oír, sigue.
+    esperar(&cliente, Estado::Perdida, 5);
+    assert_eq!(cliente.bateria_pc(), None);
+    viva(&sesion);
+    hasta("sigue", || cliente.bateria_pc() == Some((74, true)));
+    let servidor = pc.servidor.clone();
+    sesion.cerrar();
+    let otra = pc.entorno.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), servidor.aceptar()).await.unwrap().unwrap()
+    });
+    viva(&otra);
+    esperar(&cliente, Estado::Conectado, 5);
+    assert_eq!(cliente.bateria_pc(), None);
+}
+
+#[test]
+fn la_puerta_da_el_nombre_de_la_pc_y_lo_guarda() {
+    let mut pc = Pc::abrir("nombre-puerta");
+    let sesiones = pc_que_corta(&mut pc);
+    let (id, guardada) = puerta::emparejar(&puerta::identidad_nueva().unwrap(), &pc.qr(), "").unwrap();
+    let sesion = sesiones.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!((puerta::nombre_pc(id), puerta::pc_guardada(id)), (String::new(), guardada.clone()));
+    let suya = DeEstaPc { encendida: 9, suspension: None, nombre: "SALA1".into(), direcciones: Vec::new() };
+    decir(&sesion, Mensaje::DeEstaPc(suya));
+    hasta("llega", || puerta::nombre_pc(id) == "SALA1");
+    let huella = pc.servidor().invitar().unwrap().huella;
+    assert_eq!(puerta::pc_guardada(id), format!("{guardada}\n{huella}\nSALA1"));
+    // Conectado y con noticias, buscar no hace nada.
+    puerta::buscar(id);
+    assert_eq!(puerta::busqueda(id), 0);
+    // Antes de que se corte: preguntaría a la red.
+    puerta::cerrar(id);
+}
+
+/// Lo que ve Kotlin: la carga y, en el bit 8, si está cargando.
+#[test]
+fn la_puerta_da_las_baterias_en_numeros() {
+    let mut pc = Pc::abrir("bateria-puerta");
+    let sesiones = pc_que_corta(&mut pc);
+    let (id, _) = puerta::emparejar(&puerta::identidad_nueva().unwrap(), &pc.qr(), "").unwrap();
+    let sesion = sesiones.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!((puerta::bateria_pc(id), puerta::bateria_pc(0)), (-1, -1));
+    viva(&sesion);
+    decir(&sesion, Mensaje::Baterias(vec![bateria(Aparato::Equipo, 74, true)]));
+    hasta("cargando", || puerta::bateria_pc(id) == 74 | 1 << 8);
+    viva(&sesion);
+    decir(&sesion, Mensaje::Baterias(vec![bateria(Aparato::Equipo, 100, false)]));
+    hasta("sin cargar", || puerta::bateria_pc(id) == 100);
+    viva(&sesion);
+    decir_que_recibe(&sesion, CAP_BATERIAS);
+    let avisar = |numeros: &[i32], nombres: &[&str]| {
+        let nombres: Vec<String> = nombres.iter().map(|n| n.to_string()).collect();
+        puerta::avisar_baterias(id, numeros, &nombres);
+    };
+    let celular = [0, 55, 1, 140, 0, -1, 0, 0];
+    let audifonos = [1, 100, 0, 0, 0, 80, 1, 0];
+    let reloj = [6, 86, 1, 15, 1, -1, 0, 180];
+    avisar(&[reloj, celular, audifonos].concat(), &["Fit3", "Mi celular", "Buds"]);
+    let falta = |minutos, estimado| Some(Falta { minutos, estimado });
+    let propia = Bateria { falta: falta(140, false), ..Bateria::propia(55, true) };
+    let fit3 = Bateria { falta: falta(15, true), hace: 180, nombre: "Fit3".into(), ..bateria(Aparato::Reloj, 86, true) };
+    let estuche = Some(Estuche { carga: 80, cargando: true });
+    let buds = Bateria { estuche, nombre: "Buds".into(), ..bateria(Aparato::Audifonos, 100, false) };
+    assert_eq!(sus_baterias(&pc, &sesion, Duration::from_secs(3)), Some(vec![propia, fit3, buds]));
+
+    // Lo imposible es que no hay dato, y la propia sin carga no se manda.
+    let raro = [-7, 356, 2, 15, 1, 101, 1, i32::MAX];
+    avisar(&[raro, [0, 101, 1, 0, 0, -1, 0, 0]].concat(), &["", ""]);
+    let nada = Bateria { carga: None, hace: u16::MAX, ..bateria(Aparato::Otro, 0, false) };
+    assert_eq!(sus_baterias(&pc, &sesion, Duration::from_millis(500)), Some(vec![nada]));
+    // Un número o un nombre de más o de menos: ninguna.
+    let malos: [(&[i32], &[&str]); 3] = [(&celular[..7], &[""]), (&celular, &[]), (&celular, &["", ""])];
+    for (minutos, (numeros, nombres)) in [-1, 1441, 65_551].into_iter().zip(malos) {
+        avisar(&[1, 50, 1, minutos, 1, 256, 1, -1], &[""]);
+        let sin_tiempo = Some(vec![bateria(Aparato::Audifonos, 50, true)]);
+        assert_eq!(sus_baterias(&pc, &sesion, Duration::from_millis(500)), sin_tiempo, "{minutos}");
+        avisar(numeros, nombres);
+        assert_eq!(sus_baterias(&pc, &sesion, Duration::from_millis(500)), Some(Vec::new()), "{numeros:?}");
+    }
+    puerta::avisar_baterias(0, &celular, &[String::new()]);
+    puerta::cerrar(id);
 }

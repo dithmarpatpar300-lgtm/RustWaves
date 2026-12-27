@@ -5,8 +5,10 @@ mod acerca;
 mod actualizar;
 mod actualizar_textos;
 mod ajustes;
+mod aparatos;
 mod bajada;
 mod banda;
+mod bateria;
 mod cadena;
 mod caras;
 mod cable;
@@ -121,6 +123,7 @@ enum Momento {
     Esperando,
     Fuera,
     Perdida,
+    Mudada,
     Llamada,
     SinSalida,
     SinCable,
@@ -140,6 +143,7 @@ impl Momento {
             (_, Conexion::Esperando, _) => Momento::Esperando,
             (_, Conexion::Fuera, _) => Momento::Fuera,
             (_, Conexion::Perdida, _) => Momento::Perdida,
+            (_, Conexion::Mudada, _) => Momento::Mudada,
             (_, _, Mic::Llamada) => Momento::Llamada,
             _ if v.sin_salida => Momento::SinSalida,
             _ if !v.cable => Momento::SinCable,
@@ -161,7 +165,7 @@ impl Momento {
     fn desde(self) -> Desde {
         match self {
             Momento::Mudo | Momento::Saliendo | Momento::SinSalida => Desde::Pc,
-            Momento::Perdida | Momento::SinRed | Momento::SinEscucha => Desde::Ambos,
+            Momento::Perdida | Momento::Mudada | Momento::SinRed | Momento::SinEscucha => Desde::Ambos,
             _ => Desde::Celular,
         }
     }
@@ -180,6 +184,7 @@ impl Momento {
             Momento::Esperando => t.t_esperando,
             Momento::Fuera => t.t_fuera,
             Momento::Perdida => t.t_perdida,
+            Momento::Mudada => t.t_mudada,
             Momento::Llamada => t.t_llamada,
             Momento::SinCable => t.t_cable,
             Momento::Apagado => t.t_apagado,
@@ -197,6 +202,7 @@ impl Momento {
             Momento::Apagado => t.pista_apagado,
             Momento::Fuera => t.pista_fuera,
             Momento::Perdida => t.pista_perdida,
+            Momento::Mudada => t.pista_mudada,
             Momento::SinRed => t.pista_sin_red,
             Momento::SinEscucha => t.pista_sin_escucha,
             Momento::SinSalida => t.pista_sin_salida,
@@ -269,6 +275,7 @@ pub struct Ventana {
     prueba_desde: Option<Instant>,
     /// La guía ya se abrió sola porque faltaba el cable.
     avisado_cable: bool,
+    avisado_bateria: bateria::Avisado,
     /// Al emparejar, se está mirando qué revisar.
     no_conecta: bool,
     sitio: Sitio,
@@ -371,6 +378,7 @@ impl Ventana {
             deshacer: None,
             prueba_desde: None,
             avisado_cable: false,
+            avisado_bateria: bateria::Avisado::default(),
             no_conecta: false,
             sitio: Sitio::Voz,
             elegido: None,
@@ -802,7 +810,8 @@ impl Ventana {
                     self.lado_parlante(ui, lado, t, &vista, momento);
                 } else {
                     let pista = match (momento, vista.ocupado) {
-                        (Momento::Esperando, _) if vista.varias_redes => t.redes,
+                        (Momento::Esperando | Momento::Mudada, _) if vista.varias_redes => t.redes,
+                        (Momento::Perdida, _) if vista.la_busca_solo() => t.pista_perdida_busca,
                         (Momento::SinEscucha, Some(Ocupante::Copia(_))) => t.pista_otra_copia,
                         (Momento::SinEscucha, Some(Ocupante::Otro)) => t.pista_otro_programa,
                         _ => momento.pista(t),

@@ -9,6 +9,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use cpal::traits::DeviceTrait;
 
@@ -74,6 +75,39 @@ pub fn ahora() -> Fecha {
     let corto = |n: i32| u8::try_from(n).unwrap_or_default();
     let anio = u16::try_from(t.tm_year + 1900).unwrap_or_default();
     Fecha { anio, mes: corto(t.tm_mon + 1), dia: corto(t.tm_mday), hora: corto(t.tm_hour), minuto: corto(t.tm_min) }
+}
+
+/// Cuánto lleva encendida esta PC y cuánto de eso ha estado despierta.
+pub fn relojes() -> (Duration, Duration) {
+    let leer = |cual| {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: escribe en `t`, que vive durante la llamada.
+        unsafe { libc::clock_gettime(cual, &mut t) };
+        Duration::new(t.tv_sec.try_into().unwrap_or(0), t.tv_nsec.try_into().unwrap_or(0))
+    };
+    let despierta = leer(libc::CLOCK_MONOTONIC);
+    (leer(libc::CLOCK_BOOTTIME), despierta)
+}
+
+/// La batería de esta PC: de 0 a 100 y si se está cargando. `None` si no tiene
+/// o no se sabe.
+pub fn bateria() -> Option<(u8, bool)> {
+    std::fs::read_dir("/sys/class/power_supply").ok()?.flatten().find_map(|fuente| {
+        let dato = |que| std::fs::read_to_string(fuente.path().join(que)).unwrap_or_default();
+        de_la_fuente(&dato("type"), &dato("scope"), &dato("capacity"), &dato("status"))
+    })
+}
+
+/// Los mouse y los mandos salen en el mismo sitio, con `scope` «Device».
+fn de_la_fuente(tipo: &str, alcance: &str, carga: &str, estado: &str) -> Option<(u8, bool)> {
+    let carga = carga.trim().parse().ok().filter(|c| *c <= 100)?;
+    (tipo.trim() == "Battery" && alcance.trim() != "Device").then_some((carga, estado.trim() == "Charging"))
+}
+
+/// El nombre por el que esta PC contesta en la red; vacío si no se sabe.
+pub fn nombre_en_la_red() -> String {
+    let entero = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    entero.trim().split('.').next().unwrap_or_default().to_owned()
 }
 
 /// Las direcciones IPv4 de las interfaces con puerta de salida. Las internas
@@ -439,6 +473,19 @@ mod pruebas {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+
+    #[test]
+    fn solo_cuenta_la_bateria_de_la_propia_maquina() {
+        let de = de_la_fuente;
+        assert_eq!(de("Battery\n", "", "62\n", "Discharging\n"), Some((62, false)));
+        assert_eq!(de("Battery\n", "System\n", "100\n", "Charging\n"), Some((100, true)));
+        assert_eq!(de("Battery\n", "", "0\n", "Full\n"), Some((0, false)));
+        // El mouse, el enchufe, sin cifra y una que se pasa.
+        assert_eq!(de("Battery\n", "Device\n", "45\n", "Discharging\n"), None);
+        assert_eq!(de("Mains\n", "", "", ""), None);
+        assert_eq!(de("Battery\n", "", "", "Unknown\n"), None);
+        assert_eq!(de("Battery\n", "", "101\n", ""), None);
+    }
 
     fn temporal(nombre: &str) -> PathBuf {
         let carpeta = std::env::temp_dir().join(format!("rustwaves-{nombre}-{}", std::process::id()));

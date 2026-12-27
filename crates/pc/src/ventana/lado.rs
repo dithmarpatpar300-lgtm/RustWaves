@@ -7,7 +7,9 @@ use eframe::egui::{Align2, Color32, CornerRadius, Rect, Ui, pos2, vec2};
 use enlace::estado::Clase;
 
 use super::ajustes::Ajustes;
-use super::piezas::{self, BAJA, BUENA, Icono, MEDIA, NADA, Opcion, SUAVE, TEXTO, Tono, VOZ, letra, negrita, raya, texto};
+use super::piezas::{
+    self, BAJA, BUENA, Icono, MEDIA, NADA, Opcion, SUAVE, TEXTO, Tono, VOZ, cifra, letra, negrita, raya, texto,
+};
 use super::textos::{Idioma, Textos};
 use super::{Momento, Sitio, Ventana};
 use crate::motor::{Conexion, Orden, Vista};
@@ -47,14 +49,21 @@ impl Ventana {
         ui.painter().rect_filled(avatar, CornerRadius::same(8), Color32::from_rgba_unmultiplied(247, 76, 0, 41));
         piezas::icono(ui, Icono::Celular, avatar.center(), 18.0, VOZ);
         let nombre = nombre(v, t);
-        piezas::texto_con(
-            &ui.painter().with_clip_rect(caja.shrink(10.0)),
-            pos2(avatar.max.x + 10.0, y - 9.0),
-            Align2::LEFT_CENTER,
-            nombre,
-            negrita(14.5),
-            TEXTO,
-        );
+        let en = pos2(avatar.max.x + 10.0, y - 9.0);
+        // Su batería, solo con la conexión buena. El nombre se corta antes.
+        match v.bateria.filter(|_| v.conexion == Conexion::Conectado) {
+            Some(bateria) => {
+                let hueco = piezas::ancho_de_bateria(ui, cifra(12.5));
+                let escrito = piezas::recortado(ui, nombre, negrita(14.5), TEXTO, der - hueco - 8.0 - en.x);
+                ui.painter().galley(pos2(en.x, en.y - escrito.size().y / 2.0), escrito, TEXTO);
+                let color = Color32::from_rgb(0xcf, 0xcf, 0xcf);
+                piezas::bateria(ui.painter(), pos2(der, en.y), Align2::RIGHT_CENTER, bateria, cifra(12.5), color);
+            }
+            None => {
+                let pintor = ui.painter().with_clip_rect(caja.shrink(10.0));
+                piezas::texto_con(&pintor, en, Align2::LEFT_CENTER, nombre, negrita(14.5), TEXTO);
+            }
+        }
         if let Some(huella) = huella_corta(v) {
             let linea = format!("{} {huella}", t.emparejado);
             texto(ui, pos2(avatar.max.x + 10.0, y + 9.0), Align2::LEFT_CENTER, &linea, letra(12.0), SUAVE);

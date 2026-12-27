@@ -9,11 +9,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use enlace::aparatos::{self, Bateria, Falta, MAX_BATERIAS};
 use enlace::confianza::Confianza;
 use enlace::estado::{Clase, Equipo, Mic, Modo};
 use enlace::identidad::Huella;
 use enlace::sesion::{Corte, Servidor};
 use enlace::voz::{Campos, Voz};
+use novedad::Version;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
@@ -24,6 +26,7 @@ use crate::fichas::{self, Fecha, Fichas};
 use crate::musica;
 use crate::plataforma::Microfono;
 use crate::porapp::{PorApp, Sesiones, Turno};
+use crate::propia;
 use crate::recepcion::{Aviso, atender};
 use crate::red::{PUERTO, direccion_local, direcciones_privadas};
 use crate::salida::{abrir_musica, destino_de_musica, general, salidas_de_musica, suena_por_el_cable};
@@ -42,6 +45,10 @@ const VIGIA: Duration = Duration::from_millis(250);
 const MEDIDOR: Duration = Duration::from_millis(33);
 /// Cuántas vueltas del reloj pasan entre dos revisiones del micrófono propio.
 const REVISION: u32 = 2;
+/// Los aparatos del celular que se enseñan.
+const APARATOS: usize = MAX_BATERIAS - 1;
+/// Desde qué versión el celular busca solo a la PC que cambió de dirección.
+const BUSCA_LA_PC: Version = Version { mayor: 0, menor: 6, parche: 4 };
 
 /// Si tras revisar el micrófono propio hay que abrir la salida otra vez.
 /// `puesto` es si está y si se acaba de poner; `cable`, si la voz va a él, y
@@ -66,6 +73,8 @@ pub enum Conexion {
     Perdida,
     /// El celular se despidió.
     Fuera,
+    /// La PC cambió de dirección y el celular que estaba la busca solo.
+    Mudada,
 }
 
 /// Lo que pasa con la música del celular.
@@ -100,11 +109,19 @@ pub struct Vista {
     /// Qué versión corre el celular: `None`, aún no se sabe; `Some(None)`,
     /// una app 0.4.0 o anterior.
     pub equipo: Option<Option<Equipo>>,
+    /// La batería del celular: la carga y si está cargando; `None`, no la dijo.
+    pub bateria: Option<(u8, bool)>,
+    /// Lo que le falta para llenarse, si carga y se sabe.
+    pub falta: Option<Falta>,
+    /// Los aparatos unidos a él, sin la suya.
+    pub aparatos: Vec<Bateria>,
     /// Lo que se sabe de cada celular.
     pub fichas: Fichas,
     pub huella: Option<Huella>,
     /// Dónde escucha la PC.
     pub direccion: Option<SocketAddr>,
+    /// Esta PC dice un nombre por el que se la puede buscar en la red.
+    pub con_nombre: bool,
     /// El texto del QR y cuándo vence.
     pub invitacion: Option<(String, Instant)>,
     /// Se acaba de emparejar un celular.
@@ -176,9 +193,66 @@ impl Vista {
         self.fichas.entry(huella).or_default().visto = Some(Fecha::ahora());
     }
 
+    /// Si el celular que estaba busca esta PC por su cuenta al perderla.
+    pub(crate) fn la_busca_solo(&self) -> bool {
+        let sabe = self.equipo.flatten().is_some_and(|e| e.version >= BUSCA_LA_PC);
+        self.huella.is_some() && self.con_nombre && sabe
+    }
+
+    /// La escucha se cerró: `cambio`, porque la PC tiene otra dirección. Si no,
+    /// o si nadie la busca, es como si no hubiera estado nadie. `true` si la
+    /// ficha del celular cambió y hay que guardarla.
+    fn cerrar_escucha(&mut self, cambio: bool) -> bool {
+        let estaba = matches!(self.conexion, Conexion::Conectado | Conexion::Perdida | Conexion::Mudada);
+        (self.mic, self.invitacion, self.codigo_fallido) = (Mic::Apagado, None, None);
+        let Some(huella) = self.huella.filter(|_| cambio && estaba && self.la_busca_solo()) else {
+            self.conexion = Conexion::Esperando;
+            return false;
+        };
+        let recien = self.conexion == Conexion::Conectado;
+        self.conexion = Conexion::Mudada;
+        self.soltar();
+        if recien {
+            self.visto(huella);
+        }
+        recien
+    }
+
+    /// Lo que solo vale con el celular conectado.
+    fn soltar(&mut self) {
+        (self.mic, self.usado) = (Mic::Apagado, None);
+        (self.parlante, self.oido) = (false, false);
+        self.fijar_baterias(&[]);
+        self.cortar_llegada();
+    }
+
+    /// Las que acaba de decir el celular: la suya, si viene, y las de sus aparatos.
+    fn fijar_baterias(&mut self, dichas: &[Bateria]) {
+        let (propias, ajenas): (Vec<&Bateria>, _) =
+            dichas.iter().partition(|b| b.aparato == aparatos::Aparato::Equipo);
+        let propia = propias.first();
+        self.bateria = propia.and_then(|b| Some((b.carga?, b.cargando)));
+        self.falta = propia.and_then(|b| b.falta);
+        // Lo viejo se enseña por horas: con los minutos, la ventana se dibujaría
+        // cada minuto sin que cambie nada.
+        let por_horas = |b: &Bateria| Bateria { hace: b.hace / 60 * 60, ..b.clone() };
+        self.aparatos = ajenas.into_iter().take(APARATOS).map(por_horas).collect();
+    }
+
+    /// Del que se acaba de olvidar no queda nada, si era el que estaba.
+    fn soltar_olvidado(&mut self, huella: Huella) {
+        if self.huella == Some(huella) {
+            (self.huella, self.conexion, self.mic) = (None, Conexion::Esperando, Mic::Apagado);
+            self.llegada = Llegada::Espera;
+            self.fijar_baterias(&[]);
+        }
+    }
+
     /// Lo que cambia cuando la recepción avisa de algo.
     pub fn aplicar(&mut self, aviso: &Aviso) {
         match aviso {
+            // De la sesión que se cerró al cambiar de dirección, y llega tarde.
+            Aviso::SinNoticias | Aviso::Desconectado(..) if self.conexion == Conexion::Mudada => {}
             Aviso::Conectado(huella, por_codigo) => {
                 if !self.conocidos.contains(huella) {
                     self.conocidos.push(*huella);
@@ -193,8 +267,9 @@ impl Vista {
                 (self.conexion, self.mic, self.huella) = (Conexion::Conectado, Mic::Apagado, Some(*huella));
                 (self.codigo_fallido, self.usado) = (None, None);
                 (self.parlante, self.oido, self.sin_captura) = (false, false, false);
-                // Del celular anterior no se hereda la versión.
+                // Del celular anterior no se hereda la versión ni las baterías.
                 self.equipo = None;
+                self.fijar_baterias(&[]);
                 (self.llegada, self.fuente_musica) = (Llegada::Espera, String::new());
                 self.visto(*huella);
                 // De quien ya estaba emparejado sin ficha no se inventa la fecha.
@@ -205,7 +280,12 @@ impl Vista {
                 }
             }
             // Lo último que manda un celular recién olvidado no cuenta.
-            Aviso::Celular(..) | Aviso::Microfono(..) | Aviso::Voz(_) | Aviso::Equipo(_) | Aviso::Envio { .. }
+            Aviso::Celular(..)
+            | Aviso::Microfono(..)
+            | Aviso::Voz(_)
+            | Aviso::Equipo(_)
+            | Aviso::Baterias(_)
+            | Aviso::Envio { .. }
                 if self.huella.is_none() => {}
             Aviso::Envio { enviando: true, fuente, negada } => {
                 self.llegada = negada.clone().map_or(Llegada::Suena, Llegada::Negada);
@@ -213,6 +293,7 @@ impl Vista {
             }
             Aviso::Envio { enviando: false, .. } => self.cortar_llegada(),
             Aviso::Equipo(equipo) => self.equipo = Some(*equipo),
+            Aviso::Baterias(dichas) => self.fijar_baterias(dichas),
             Aviso::Celular(mic, nombre) => {
                 (self.conexion, self.mic) = (Conexion::Conectado, *mic);
                 if let Some(huella) = self.huella.filter(|_| !nombre.is_empty()) {
@@ -235,9 +316,7 @@ impl Vista {
             // De un celular olvidado no queda nada que mostrar.
             Aviso::Desconectado(huella, corte) if self.conocidos.contains(huella) => {
                 self.conexion = if *corte == Corte::Adios { Conexion::Fuera } else { Conexion::Perdida };
-                (self.mic, self.usado) = (Mic::Apagado, None);
-                (self.parlante, self.oido) = (false, false);
-                self.cortar_llegada();
+                self.soltar();
                 self.visto(*huella);
             }
             Aviso::Desconectado(..) => {}
@@ -597,6 +676,8 @@ impl Escucha {
         }
         let direccion = SocketAddr::new(ip, PUERTO);
         let servidor = Arc::new(Servidor::abrir(identidad, confianza, direccion).map_err(sin_puerto)?);
+        // Antes de que entre nadie; las demás las suma `anunciar`.
+        mezcla.fijar_direcciones(servidor.direccion().ip(), &[]);
         let suyo = compartido.clone();
         let sonido = mezcla.clone();
         let lista = servidor.clone();
@@ -607,7 +688,7 @@ impl Escucha {
                 Aviso::Desconectado(h, _) => suyo.decir(format!("Se desconectó: {h}")),
                 Aviso::NoSeGuardo(e) => suyo.decir(format!("No se pudo guardar el emparejamiento: {e}")),
                 Aviso::Celular(..) | Aviso::Microfono(..) | Aviso::Voz(_) | Aviso::Parlante(..) | Aviso::SinNoticias => {}
-                Aviso::Equipo(_) | Aviso::Envio { .. } => {}
+                Aviso::Equipo(_) | Aviso::Envio { .. } | Aviso::Baterias(_) => {}
             }
             // Uno que se olvidó mientras entraba ya no cuenta.
             if let Aviso::Conectado(huella, _) = &aviso
@@ -622,7 +703,8 @@ impl Escucha {
             let antes = (vista.conexion, vista.mic, vista.huella, vista.codigo_fallido);
             let usado = vista.usado.clone();
             let parlante = (vista.parlante, vista.oido, vista.sin_captura);
-            let equipo = vista.equipo;
+            let (equipo, bateria, falta) = (vista.equipo, vista.bateria, vista.falta);
+            let aparatos = vista.aparatos.clone();
             let musica = (vista.llegada.clone(), vista.fuente_musica.clone());
             let ficha = de(&vista);
             // La voz se relee con el cerrojo: la ventana pudo cambiarla después.
@@ -644,6 +726,8 @@ impl Escucha {
             let cambio = ficha != ahora
                 || usado != vista.usado
                 || equipo != vista.equipo
+                || (bateria, falta) != (vista.bateria, vista.falta)
+                || aparatos != vista.aparatos
                 || musica.0 != vista.llegada
                 || musica.1 != vista.fuente_musica
                 || parlante != (vista.parlante, vista.oido, vista.sin_captura)
@@ -653,8 +737,10 @@ impl Escucha {
                 (suyo.oyente.cambio)();
             }
         }));
+        let con_nombre = propia::se_puede_buscar(mezcla.de_esta_pc());
         compartido.cambiar(|v| {
             v.direccion = Some(servidor.direccion());
+            v.con_nombre = con_nombre;
             v.conocidos = servidor.conocidos();
         });
         Ok(Escucha { servidor, tarea })
@@ -759,9 +845,11 @@ fn anotar_volumen(mezcla: &Mezcla, ajustes: &mut musica::Ajustes, compartido: &C
     true
 }
 
-fn anunciar(escucha: &Escucha, ip_elegida: bool, compartido: &Compartido) {
+fn anunciar(escucha: &Escucha, ip_elegida: bool, mezcla: &Mezcla, compartido: &Compartido) {
     compartido.decir(format!("RustWaves escucha en {}.", escucha.servidor.direccion()));
     let privadas = direcciones_privadas();
+    // Con una elegida a mano, en las demás no se escucharía nunca.
+    mezcla.fijar_direcciones(escucha.servidor.direccion().ip(), if ip_elegida { &[] } else { &privadas });
     let varias = !ip_elegida && privadas.len() > 1;
     compartido.marcar(|v| &mut v.varias_redes, varias);
     if varias {
@@ -816,7 +904,7 @@ async fn correr(
     anotar_ocupado(&compartido, ocupado);
     compartido.marcar(|v| &mut v.sin_salida, salida.is_none());
     if let Some(e) = &escucha {
-        anunciar(e, o.ip.is_some(), &compartido);
+        anunciar(e, o.ip.is_some(), &mezcla, &compartido);
         if e.servidor.conocidos().is_empty() {
             e.invitar(&compartido);
         }
@@ -914,10 +1002,7 @@ async fn correr(
                         if guardado.is_err() {
                             v.sin_olvidar.push(huella);
                         }
-                        if v.huella == Some(huella) {
-                            (v.huella, v.conexion, v.mic) = (None, Conexion::Esperando, Mic::Apagado);
-                            v.llegada = Llegada::Espera;
-                        }
+                        v.soltar_olvidado(huella);
                     });
                     match &hecho {
                         Ok((_, Ok(()))) => {
@@ -1011,6 +1096,7 @@ async fn correr(
             }
             _ = medidor.tick(), if mezcla.mirando() => mezcla.publicar_niveles(&por_app.niveles()),
             _ = reloj.tick() => {
+                mezcla.mirar_sueno();
                 // Red: se reabre si la escucha murió o si la PC cambió de dirección.
                 let nueva = o.ip.or_else(direccion_local);
                 let muerta = escucha.as_ref().is_none_or(|e| e.tarea.is_finished());
@@ -1019,15 +1105,16 @@ async fn correr(
                     if let Some(vieja) = escucha.take() {
                         vieja.cerrar().await;
                         compartido.cambiar(|v| {
-                            (v.conexion, v.mic, v.invitacion) = (Conexion::Esperando, Mic::Apagado, None);
-                            v.codigo_fallido = None;
+                            if v.cerrar_escucha(Some(nueva) != ip) {
+                                compartido.sin_guardar.store(true, Ordering::Relaxed);
+                            }
                         });
                     }
                     match Escucha::abrir(&o.carpeta, nueva, &mezcla, &compartido) {
                         Ok(e) => {
                             ip = Some(nueva);
                             dicho_red = false;
-                            anunciar(&e, o.ip.is_some(), &compartido);
+                            anunciar(&e, o.ip.is_some(), &mezcla, &compartido);
                             if e.servidor.conocidos().is_empty() {
                                 e.invitar(&compartido);
                             }
@@ -1150,6 +1237,11 @@ mod pruebas {
         Identidad::nueva().unwrap().huella()
     }
 
+    /// Un reloj que lo dijo hace esos minutos.
+    fn reloj(hace: u16) -> Bateria {
+        Bateria { aparato: aparatos::Aparato::Reloj, hace, nombre: "Fit3".into(), ..Bateria::propia(71, false) }
+    }
+
     #[test]
     fn entrar_con_el_codigo_lo_cierra_y_reconectar_no() {
         let conocido = huella();
@@ -1194,6 +1286,93 @@ mod pruebas {
         assert_eq!((v.conexion, v.mic), (Conexion::Fuera, Mic::Apagado));
         v.aplicar(&Aviso::Desconectado(h, Corte::Otro));
         assert_eq!(v.conexion, Conexion::Perdida);
+    }
+
+    /// Con un celular de esa versión conectado, en una PC con nombre.
+    fn con_el(version: [u8; 3]) -> (Vista, Huella) {
+        let (h, [mayor, menor, parche]) = (huella(), version);
+        let mut v = Vista { con_nombre: true, ..Vista::default() };
+        v.aplicar(&Aviso::Conectado(h, false));
+        let version = Version { mayor, menor, parche };
+        v.aplicar(&Aviso::Equipo(Some(Equipo { version, capacidades: 0, android: 0 })));
+        v.aplicar(&Aviso::Celular(Mic::Encendido, "Pixel 8".into()));
+        (v, h)
+    }
+
+    #[test]
+    fn al_cambiar_de_direccion_no_se_olvida_al_celular_que_la_busca() {
+        for version in [[0, 6, 4], [0, 7, 0], [1, 0, 0]] {
+            let (mut v, h) = con_el(version);
+            v.aplicar(&Aviso::Baterias(vec![Bateria::propia(62, false), reloj(0)]));
+            v.aplicar(&Aviso::Parlante(true, true));
+            v.aplicar(&Aviso::Envio { enviando: true, fuente: String::new(), negada: None });
+            v.fichas.get_mut(&h).unwrap().visto = None;
+            assert!(v.cerrar_escucha(true), "hay que guardar cuándo se le vio");
+            assert_eq!((v.conexion, v.mic, v.huella), (Conexion::Mudada, Mic::Apagado, Some(h)), "{version:?}");
+            assert_eq!((v.nombre_de(&h), v.bateria, v.aparatos.len()), ("Pixel 8", None, 0));
+            assert!(v.fichas[&h].visto.is_some() && !v.parlante && !v.oido && !v.suena());
+            assert_eq!(v.llegada, Llegada::Cortado);
+            // Y si cambia otra vez antes de que llegue, sigue igual.
+            assert!(!v.cerrar_escucha(true));
+            assert_eq!(v.conexion, Conexion::Mudada);
+            // Al volver, todo empieza apagado.
+            v.aplicar(&Aviso::Conectado(h, false));
+            assert_eq!((v.conexion, v.mic, v.parlante), (Conexion::Conectado, Mic::Apagado, false));
+        }
+    }
+
+    #[test]
+    fn tambien_si_se_acababa_de_perder() {
+        for perder in [|_| Aviso::SinNoticias, |h| Aviso::Desconectado(h, Corte::Otro)] {
+            let (mut v, h) = con_el([0, 6, 4]);
+            v.aplicar(&perder(h));
+            assert!(v.la_busca_solo());
+            v.fichas.get_mut(&h).unwrap().visto = None;
+            // Se le vio antes, no ahora.
+            assert!(!v.cerrar_escucha(true) && v.fichas[&h].visto.is_none());
+            assert_eq!((v.conexion, v.huella), (Conexion::Mudada, Some(h)));
+        }
+    }
+
+    #[test]
+    fn si_nadie_la_busca_queda_como_siempre() {
+        let espera = |mut v: Vista, cambio, que: &str| {
+            assert!(!v.cerrar_escucha(cambio), "{que}");
+            assert_eq!((v.conexion, v.mic), (Conexion::Esperando, Mic::Apagado), "{que}");
+        };
+        espera(con_el([0, 6, 3]).0, true, "uno de antes");
+        let (mut v, _) = con_el([0, 6, 4]);
+        v.aplicar(&Aviso::Equipo(None));
+        espera(v, true, "0.4.0 o anterior");
+        espera(Vista { con_nombre: false, ..con_el([0, 6, 4]).0 }, true, "sin nombre en la red");
+        espera(Vista { con_nombre: true, ..Vista::default() }, true, "sin celular");
+        espera(con_el([0, 6, 4]).0, false, "se cayó la escucha, con la misma dirección");
+        let (mut v, h) = con_el([0, 6, 4]);
+        v.aplicar(&Aviso::Desconectado(h, Corte::Adios));
+        espera(v, true, "se había despedido");
+    }
+
+    /// La sesión vieja puede avisar su final cuando la escucha ya se cerró.
+    #[test]
+    fn lo_que_la_sesion_vieja_avisa_tarde_no_borra_que_cambio_de_direccion() {
+        let (mut v, h) = con_el([0, 6, 4]);
+        v.cerrar_escucha(true);
+        for tarde in [Aviso::SinNoticias, Aviso::Desconectado(h, Corte::Otro), Aviso::Desconectado(h, Corte::Adios)] {
+            v.aplicar(&tarde);
+            assert_eq!((v.conexion, v.huella), (Conexion::Mudada, Some(h)));
+        }
+    }
+
+    #[test]
+    fn olvidarlo_mientras_la_busca_no_deja_nada() {
+        let (mut v, h) = con_el([0, 6, 4]);
+        v.cerrar_escucha(true);
+        v.soltar_olvidado(Huella([9; 32]));
+        assert_eq!((v.conexion, v.huella), (Conexion::Mudada, Some(h)), "se olvidó a otro");
+        v.soltar_olvidado(h);
+        assert_eq!((v.conexion, v.huella, v.la_busca_solo()), (Conexion::Esperando, None, false));
+        v.cerrar_escucha(true);
+        assert_eq!(v.conexion, Conexion::Esperando);
     }
 
     #[test]
@@ -1247,6 +1426,49 @@ mod pruebas {
         assert_eq!(v.llegada, Llegada::Cortado);
         v.aplicar(&Aviso::Conectado(huella(), false));
         assert_eq!((v.llegada, v.fuente_musica.as_str()), (Llegada::Espera, ""));
+    }
+
+    #[test]
+    fn la_bateria_es_la_de_la_conexion_de_ahora() {
+        let h = huella();
+        let falta = Some(Falta { minutos: 140, estimado: false });
+        let dice = Aviso::Baterias(vec![reloj(0), Bateria { falta, ..Bateria::propia(62, true) }]);
+        let todo = |v: &Vista| (v.bateria, v.falta, v.aparatos.clone());
+        let nada = (None, None, Vec::new());
+        let mut v = Vista::default();
+        // La que llega de uno ya olvidado no cuenta.
+        v.aplicar(&dice);
+        assert_eq!(todo(&v), nada);
+        v.aplicar(&Aviso::Conectado(h, false));
+        v.aplicar(&dice);
+        assert_eq!(todo(&v), (Some((62, true)), falta, vec![reloj(0)]));
+        // Cada aviso trae la lista entera.
+        v.aplicar(&Aviso::Baterias(vec![Bateria::propia(63, true)]));
+        assert_eq!(todo(&v), (Some((63, true)), None, Vec::new()));
+        v.aplicar(&Aviso::Baterias(Vec::new()));
+        assert_eq!(todo(&v), nada);
+        // Ni la de la sesión anterior ni la de la que se acaba.
+        for fin in [Aviso::Conectado(h, false), Aviso::Desconectado(h, Corte::Otro)] {
+            v.aplicar(&dice);
+            v.aplicar(&fin);
+            assert_eq!(todo(&v), nada);
+            v.aplicar(&Aviso::Conectado(h, false));
+        }
+        v.aplicar(&dice);
+        v.soltar_olvidado(h);
+        assert_eq!(todo(&v), nada);
+    }
+
+    #[test]
+    fn de_los_aparatos_caben_cuatro_y_lo_viejo_va_por_horas() {
+        let mut v = Vista::default();
+        v.aplicar(&Aviso::Conectado(huella(), false));
+        v.aplicar(&Aviso::Baterias(vec![reloj(0), reloj(59), reloj(60), reloj(185), reloj(0)]));
+        assert_eq!(v.aparatos.iter().map(|b| b.hace).collect::<Vec<_>>(), [0, 0, 60, 180]);
+        // Pasa un minuto y la vista es la misma: no hay nada que dibujar.
+        let antes = v.aparatos.clone();
+        v.aplicar(&Aviso::Baterias(vec![reloj(1), reloj(58), reloj(61), reloj(186)]));
+        assert_eq!(v.aparatos, antes);
     }
 
     #[test]

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use novedad::Version;
 
+use crate::aparatos::{self, Bateria, DeEstaPc};
 use crate::control::Control;
 use crate::voz::{Campos, DE_SIEMPRE, TODOS, Voz};
 
@@ -29,6 +30,7 @@ const DEL_ENVIO: u8 = 11;
 const DEL_VOLUMEN: u8 = 12;
 // Del 13 al 20, en `control`.
 const DE_MEJORAR: u8 = 21;
+// El 22 y el 23, en `aparatos`.
 
 /// Lo que un equipo sabe hacer, en los bits de [`Equipo::capacidades`]. Solo
 /// se suman bits nuevos: ninguno cambia de significado.
@@ -44,6 +46,11 @@ pub const CAP_VOLUMEN: u32 = 8;
 pub const CAP_CONTROL: u32 = 16;
 /// La PC: sabe limpiar la voz y acercarla ([`Mensaje::Mejorar`]).
 pub const CAP_MEJORAS: u32 = 32;
+/// El celular: la PC puede controlar su música, si él le da permiso. Son los
+/// avisos de [`Control`], al revés.
+pub const CAP_MI_MUSICA: u32 = 64;
+/// Los dos: sabe leer [`Mensaje::Baterias`].
+pub const CAP_BATERIAS: u32 = 128;
 /// Bytes de un nombre (del celular o de su micrófono), como mucho.
 pub const MAX_NOMBRE: usize = 40;
 
@@ -154,8 +161,13 @@ pub enum Mensaje {
     /// manda (vacío, todo) y si una app no se deja copiar (vacío, no se sabe
     /// cuál).
     Envio { enviando: bool, parado: u16, fuente: String, negada: Option<String> },
-    /// Controlar la PC desde el celular.
+    /// Controlar la música del otro: la de la PC desde el celular, o al revés.
     Control(Control),
+    /// Los dos: la batería propia y las de sus aparatos. Vacío, sin dato.
+    Baterias(Vec<Bateria>),
+    /// La PC: cómo se llama y desde cuándo está encendida, para que el celular
+    /// la busque si cambia de dirección y sepa decir por qué se fue.
+    DeEstaPc(DeEstaPc),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -312,6 +324,8 @@ impl Mensaje {
                 [&cabeza[..], &medio, fuente.as_bytes(), negada.as_bytes()].concat()
             }
             Mensaje::Control(control) => control.codificar(),
+            Mensaje::Baterias(baterias) => aparatos::codificar_baterias(baterias),
+            Mensaje::DeEstaPc(pc) => pc.codificar(),
         }
     }
 
@@ -430,6 +444,8 @@ impl Mensaje {
                     negada: if *hay == 1 { Some(texto(negada)?) } else { None },
                 })
             }
+            [MARCA, aparatos::DE_LAS_BATERIAS, resto @ ..] => aparatos::leer_baterias(resto).map(Mensaje::Baterias),
+            [MARCA, aparatos::DE_ESTA_PC, resto @ ..] => DeEstaPc::leer(resto).map(Mensaje::DeEstaPc),
             _ => Control::leer(bytes).map(Mensaje::Control),
         }
     }

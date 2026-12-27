@@ -22,6 +22,7 @@ mod musica;
 mod plataforma;
 mod porapp;
 pub mod prioridad;
+mod propia;
 pub mod recepcion;
 pub mod red;
 mod reproductor;
@@ -135,6 +136,8 @@ pub struct Mezcla {
     vivos: mando::Vivos,
     /// Lo de «Por app».
     apps: Mutex<Apps>,
+    /// Lo que se le cuenta al celular de esta PC.
+    propia: Mutex<propia::Propia>,
     /// Lo último que sonó, para dibujarlo.
     pub muestras: Mutex<Muestras>,
     /// Lo que pase antes no se cuenta.
@@ -253,6 +256,7 @@ impl Mezcla {
             volumenes: Mutex::default(),
             vivos: mando::Vivos::default(),
             apps: Mutex::default(),
+            propia: Mutex::default(),
             muestras: Mutex::default(),
             calentamiento,
             cifras: Cifras::default(),
