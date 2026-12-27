@@ -9,8 +9,9 @@ use eframe::egui::{
 
 use super::textos::Textos;
 use super::{Cable, Fallo, Hecho, Motivo, Paso};
+use crate::ventana::letras::{self, Letras, Muestra};
 use crate::ventana::piezas::{
-    self, BUENA, FILO, SUAVE, TEXTO, Tono, VOZ, boton, enlace, letra, negrita, parrafo, texto, velo,
+    self, BUENA, FILO, SUAVE, TEXTO, Tono, VOZ, boton, enlace, fuerte, letra, negrita, parrafo, texto, velo,
 };
 use crate::plataforma;
 use crate::ventana::textos::Idioma;
@@ -62,7 +63,7 @@ pub struct Ventana {
 
 impl Ventana {
     pub fn nueva(cc: &eframe::CreationContext, obra: Box<dyn Obra>, idioma: Idioma) -> Ventana {
-        piezas::letras(&cc.egui_ctx);
+        letras::poner(&cc.egui_ctx, Letras::default(), Muestra::Nada);
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         cc.egui_ctx.all_styles_mut(|s| s.interaction.selectable_labels = false);
         Ventana::con(obra, idioma, plataforma::mica())
@@ -331,7 +332,7 @@ fn casilla(
 ) -> (f32, bool) {
     let x = zona.min.x + 38.0;
     let ancho = zona.max.x - 12.0 - x;
-    let galera = |que: &str, fuente, color| ui.painter().layout(que.to_string(), fuente, color, ancho);
+    let galera = |que: &str, fuente, color| piezas::galera_en(ui, que, fuente, color, ancho);
     let cabeza = galera(que, negrita(13.5), if activa { TEXTO } else { SUAVE });
     let cuerpo = detalle.map(|d| galera(d, letra(12.0), SUAVE));
     let alto = 22.0 + cabeza.size().y + cuerpo.as_ref().map_or(0.0, |c| c.size().y) + sobra;
@@ -421,7 +422,7 @@ fn pie<'a>(ui: &Ui, zona: Rect, botones: &[(&'a str, &str, Tono)]) -> Option<&'a
     let mut x = zona.max.x;
     let mut tocado = None;
     for &(id, que, tono) in botones.iter().rev() {
-        let ancho = (ui.painter().layout_no_wrap(que.to_string(), negrita(14.0), TEXTO).size().x + 32.0).max(110.0);
+        let ancho = (piezas::ancho_de(ui, que, fuerte(14.0)) + 32.0).max(110.0);
         let rect = Rect::from_min_size(pos2(x - ancho, zona.max.y - 36.0), vec2(ancho, 36.0));
         if boton(ui, id, rect, que, tono) {
             tocado = Some(id);
@@ -433,7 +434,7 @@ fn pie<'a>(ui: &Ui, zona: Rect, botones: &[(&'a str, &str, Tono)]) -> Option<&'a
 
 /// El botón que va solo, abajo a la izquierda.
 fn enlace_boton(ui: &Ui, zona: Rect, que: &str) -> bool {
-    let ancho = ui.painter().layout_no_wrap(que.to_string(), letra(14.0), TEXTO).size().x + 28.0;
+    let ancho = piezas::ancho_de(ui, que, letra(14.0)) + 28.0;
     let rect = Rect::from_min_size(pos2(zona.min.x, zona.max.y - 36.0), vec2(ancho, 36.0));
     boton(ui, "web", rect, que, Tono::Normal)
 }

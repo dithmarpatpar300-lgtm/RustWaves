@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.net.Uri
@@ -22,7 +21,6 @@ import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.SeekBar
-import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -51,15 +49,17 @@ fun Context.dp(n: Float) = n * resources.displayMetrics.density
 
 fun Context.dp(n: Int) = dp(n.toFloat()).toInt()
 
-fun Context.texto(tamano: Float, color: Int = 0xFFFFFFFF.toInt(), grueso: Boolean = false) = TextView(this).apply {
-    textSize = tamano
-    setTextColor(color)
-    if (grueso) typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-    includeFontPadding = false
-}
-
-/** Crece con la letra del celular, pero no pasa de `tope` dp: su lugar es fijo. */
-fun TextView.hasta(tope: Float) = setTextSize(TypedValue.COMPLEX_UNIT_PX, minOf(textSize, context.dp(tope)))
+/** Con `crece` en falso no lo agranda «Por partes»: su lugar es fijo. */
+fun Context.texto(
+    tamano: Float,
+    color: Int = 0xFFFFFFFF.toInt(),
+    grueso: Boolean = false,
+    parte: Parte = when {
+        grueso -> if (tamano < 16f) Parte.SUBTITULOS else Parte.TITULOS
+        else -> if (tamano < 13f) Parte.NOTAS else Parte.TEXTO
+    },
+    crece: Boolean = true,
+) = Rotulo(this, tamano, parte, grueso && parte == Parte.TEXTO, crece).apply { setTextColor(color) }
 
 fun Context.fondo(color: Int, radio: Float, borde: Int = 0, grueso: Float = 1f) = GradientDrawable().apply {
     setColor(color)
@@ -79,12 +79,13 @@ class Segmento(
     val opciones: List<String>,
     private var elegida: Int,
     private val permitida: (Int) -> Boolean = { true },
+    /** La que abre algo: se puede tocar siempre y la pieza no va a ella. */
+    private val abre: Int = -1,
     private val alElegir: (Int) -> Unit,
-) : ViewGroup(context) {
+) : ViewGroup(context), Escrito {
     private val pintura = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        textSize = context.dp(13f) * resources.configuration.fontScale
-        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+        vestir(context, Parte.TEXTO, 13f, fuerte = true)
     }
     private var lugar = elegida.toFloat()
     private var estirado = 0f
@@ -99,10 +100,16 @@ class Segmento(
             addView(View(context).apply {
                 contentDescription = opcion
                 seMarca(RadioButton::class.java) { i == elegida }
-                setOnClickListener { if (i != elegida) elegir(i) }
+                setOnClickListener { if (i == abre) alElegir(i) else if (i != elegida) elegir(i) }
                 isEnabled = permitida(i)
             })
         }
+    }
+
+    override fun vestir() {
+        pintura.vestir(context, Parte.TEXTO, 13f, fuerte = true)
+        requestLayout()
+        invalidate()
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -184,7 +191,7 @@ class Segmento(
 class Sentido(context: Context, alElegir: (enviar: Boolean) -> Unit) : LinearLayout(context) {
     private var enviar = false
     private val lados = listOf(false, true).map { suyo ->
-        context.texto(12f).apply {
+        context.texto(12f, parte = Parte.TEXTO).apply {
             background = InsetDrawable(context.fondo(0xFF3B3B3B.toInt(), 13f), 0, context.dp(11), 0, context.dp(11))
             gravity = Gravity.CENTER
             // Con letra muy grande se achica hasta caber; `isSingleLine` lo impediría.
@@ -214,7 +221,7 @@ class Sentido(context: Context, alElegir: (enviar: Boolean) -> Unit) : LinearLay
             val elegido = (i == 1) == enviar
             lado.text = nombres[i]
             lado.setTextColor(if (elegido) 0xFFFFFFFF.toInt() else 0xFFA0A0A0.toInt())
-            lado.typeface = if (elegido) Typeface.create(Typeface.DEFAULT, 600, false) else Typeface.DEFAULT
+            lado.engrosar(elegido)
             lado.background.alpha = if (elegido) 255 else 0
         }
     }

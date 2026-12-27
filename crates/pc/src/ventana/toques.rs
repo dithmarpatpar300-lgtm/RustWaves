@@ -181,7 +181,7 @@ fn la_portada_lleva_a_la_nueva_y_se_puede_omitir() {
     let (mut mesa, buscada) = Mesa::buscando(hay_una_nueva, |_| {});
     let nueva = buscada.vista.borrow().memoria.vista;
     mesa.tocar(TUERCA.0, TUERCA.1);
-    assert!(mesa.se_lee(&format!("Hay una versión nueva: {nueva}")));
+    assert!(mesa.se_lee(&format!("Versión nueva: {nueva}")));
     mesa.tocar_texto("Acerca de RustWaves");
     assert_eq!(mesa.arriba(), Some(Pagina::Acerca));
     assert!(mesa.se_lee(&format!("Hay una versión nueva: {nueva}")));
@@ -424,16 +424,28 @@ fn en_acerca_de_nada_se_monta_ni_se_sale() {
 
 /// Ningún texto pisa a otro ni se sale de la ventana.
 fn sin_montarse(mesa: &mut Mesa, donde: &str) {
+    let fallos = montados(mesa, donde);
+    assert!(fallos.is_empty(), "{}", fallos.join("\n"));
+}
+
+/// Los textos que se salen de la ventana o quedan encima de otro.
+fn montados(mesa: &mut Mesa, donde: &str) -> Vec<String> {
+    let mut fallos = Vec::new();
     // Un texto vacío no tiene caja.
     let mut escrito = mesa.escrito();
     escrito.retain(|(texto, _)| !texto.is_empty());
     for (n, (texto, caja)) in escrito.iter().enumerate() {
         let dentro = Rect::from_min_size(Pos2::ZERO, vec2(TAMANO[0], TAMANO[1])).contains_rect(*caja);
-        assert!(dentro, "{donde}: se sale «{texto}» {caja:?}");
+        if !dentro {
+            fallos.push(format!("{donde}: se sale «{texto}» {caja:?}"));
+        }
         for (otro, suya) in &escrito[n + 1..] {
-            assert!(!caja.shrink(1.0).intersects(*suya), "{donde}: «{texto}» sobre «{otro}»");
+            if caja.shrink(1.0).intersects(*suya) {
+                fallos.push(format!("{donde}: «{texto}» sobre «{otro}»"));
+            }
         }
     }
+    fallos
 }
 
 struct Mesa {
@@ -470,7 +482,7 @@ impl Mesa {
         let ordenes = Rc::new(RefCell::new(Vec::new()));
         let fuente = Anota { vista: vista.clone(), mezcla: Mezcla::nueva(Duration::ZERO), ordenes: ordenes.clone() };
         let ctx = Context::default();
-        piezas::letras(&ctx);
+        letras::poner(&ctx, Letras::default(), Muestra::Nada);
         let carpeta = std::env::temp_dir().join(format!("rustwaves-toques-{huella}"));
         let mut ventana =
             Ventana::con(Box::new(fuente), carpeta, Pestana::Voz, Ajustes::de_fabrica(Idioma::Es), false, false);
@@ -577,6 +589,20 @@ impl Mesa {
     fn tecla(&mut self, key: Key) {
         let tecla = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
         self.cuadro(vec![tecla(true), tecla(false)]);
+        self.cuadro(Vec::new());
+    }
+
+    /// Toca ese control donde se dibujó por última vez.
+    #[cfg(windows)]
+    fn tocar_caja(&mut self, id: &str) {
+        let suya = self.ctx.read_response(Id::unique(id)).unwrap_or_else(|| panic!("no está «{id}»")).rect;
+        self.tocar(suya.center().x, suya.center().y);
+    }
+
+    #[cfg(windows)]
+    fn escribir_en(&mut self, id: &str, que: &str) {
+        self.tocar_caja(id);
+        self.cuadro(vec![Event::Text(que.into())]);
         self.cuadro(Vec::new());
     }
 
@@ -1074,6 +1100,31 @@ fn muchas_salidas_se_desplazan_y_ninguna_no_abre_nada() {
     assert!(!mesa.ventana.eligiendo_salida);
 }
 
+#[test]
+fn con_mas_de_cuatro_apps_la_rueda_llega_a_la_ultima_y_se_puede_mandar() {
+    let (mut mesa, _) = Mesa::con(|v| (v.parlante, v.oido) = (true, true));
+    mesa.ventana.pestana = Pestana::Parlante;
+    let app = |id| (App { id, elegida: false, nombre: format!("Programa {id}") }, 0.5);
+    mesa.ventana.fuente.mezcla().elegir(true, &[]);
+    mesa.ventana.fuente.mezcla().publicar_apps((1..=8).map(app).collect(), Vec::new());
+    assert!(mesa.se_lee("Programa 1") && !mesa.se_lee("Programa 8"));
+    let rueda = Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0.0, -2000.0),
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    };
+    mesa.cuadro(vec![Event::PointerMoved(pos2(200.0, 250.0)), rueda]);
+    for _ in 0..40 {
+        mesa.cuadro(Vec::new());
+    }
+    assert!(mesa.se_lee("Programa 8") && !mesa.se_lee("Programa 1"));
+    let ultimo = mesa.escrito().into_iter().filter(|(t, _)| t == "Celular").map(|(_, c)| c).next_back().unwrap();
+    mesa.tocar(ultimo.center().x, ultimo.center().y);
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::ElegirApp(8, true)]));
+}
+
 /// Una PC con siete salidas y esa puesta.
 fn con_siete(puesta: usize) -> Mesa {
     mesa_del_celular(|v| {
@@ -1347,8 +1398,9 @@ fn en_celular_a_pc_ningun_texto_se_monta_ni_se_sale() {
             }
             let primera = mesa.escrito().into_iter().find(|(t, caja)| t == "Programa 0" && caja.min.x < 200.0);
             assert!(primera.is_none_or(|(_, caja)| caja.min.y > 160.0), "{donde}");
-            // Si hay más de tres, la cuarta asoma: se entiende que sigue.
-            assert!(apps < 4 || mesa.se_lee("Programa 3"), "{donde}");
+            // Caben cuatro enteras; con más, la quinta asoma por abajo.
+            let cuarta = mesa.escrito().into_iter().find(|(t, _)| t == "Programa 3").map(|(_, caja)| caja.max.y);
+            assert!(apps < 4 || cuarta.is_some_and(|y| y < 355.0), "{donde}: {cuarta:?}");
         }
     }
 }
@@ -1410,54 +1462,154 @@ fn no_conecta_dice_que_revisar_y_se_vuelve() {
 /// Las pantallas con los textos más largos, en los dos idiomas.
 #[test]
 fn ningun_texto_se_monta_ni_se_sale() {
-    for idioma in [Idioma::Es, Idioma::En] {
-        let revisar = |mesa: &mut Mesa, donde: &str| {
-            mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
-            sin_montarse(mesa, &format!("{donde} {idioma:?}"));
-        };
-        let (mut mesa, _) = Mesa::con(sin_emparejar);
-        revisar(&mut mesa, "emparejar");
-        mesa.ventana.no_conecta = true;
-        revisar(&mut mesa, "no conecta");
-        for tema in TEMAS {
-            for (n, estado) in ESTADOS.into_iter().enumerate() {
-                let (mut mesa, _) = Mesa::con(estado);
-                mesa.mirar(&[Pagina::Guia]);
-                // Cada paso se puede tocar aunque no sea el que toca.
-                for cual in [Cual::Celular, Cual::Voz, Cual::Cable, Cual::App, Cual::Sonido, Cual::Volumen, Cual::Dos] {
-                    mesa.ventana.guia.elegir_tema(tema);
-                    mesa.ventana.guia.elegir_paso(cual);
-                    mesa.asentar();
-                    revisar(&mut mesa, &format!("guía {tema:?} {cual:?} {n}"));
-                }
-            }
-        }
+    revisar_pantallas(Idioma::Es);
+}
+
+#[test]
+fn en_ingles_ningun_texto_se_monta_ni_se_sale() {
+    revisar_pantallas(Idioma::En);
+}
+
+fn revisar_pantallas(idioma: Idioma) {
+    let revisar = |mesa: &mut Mesa, donde: &str| {
+        mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+        sin_montarse(mesa, &format!("{donde} {idioma:?}"));
+    };
+    let (mut mesa, _) = Mesa::con(sin_emparejar);
+    revisar(&mut mesa, "emparejar");
+    mesa.ventana.no_conecta = true;
+    revisar(&mut mesa, "no conecta");
+    for tema in TEMAS {
         for (n, estado) in ESTADOS.into_iter().enumerate() {
-            for pagina in HOJAS.map(Pagina::Ajustes).into_iter().chain([Pagina::Conecta, Pagina::Cable]) {
-                for captura in Captura::TODAS {
-                    let (mut mesa, _) = Mesa::con(|v| {
-                        estado(v);
-                        for ficha in v.fichas.values_mut() {
-                            ficha.voz.captura = captura;
-                        }
-                    });
-                    mesa.ventana.fuente.mezcla().ajustar(AjustesVoz { captura, ..Default::default() }, voz::CAPTURA);
-                    mesa.mirar(&[pagina]);
-                    revisar(&mut mesa, &format!("{pagina:?} {n} {captura:?}"));
-                }
+            let (mut mesa, _) = Mesa::con(estado);
+            mesa.mirar(&[Pagina::Guia]);
+            // Cada paso se puede tocar aunque no sea el que toca.
+            for cual in [Cual::Celular, Cual::Voz, Cual::Cable, Cual::App, Cual::Sonido, Cual::Volumen, Cual::Dos] {
+                mesa.ventana.guia.elegir_tema(tema);
+                mesa.ventana.guia.elegir_paso(cual);
+                mesa.asentar();
+                revisar(&mut mesa, &format!("guía {tema:?} {cual:?} {n}"));
             }
         }
-        for pestana in [Pestana::Voz, Pestana::Parlante] {
-            let (mut mesa, _) = Mesa::con(|v| v.por_cable = true);
-            mesa.ventana.pestana = pestana;
-            revisar(&mut mesa, "aviso del cable");
-        }
-        let (mut mesa, _) = Mesa::con(|v| v.cable = false);
-        mesa.asentar();
-        revisar(&mut mesa, "guía sin cable");
-        mesa.mirar(&[]);
-        revisar(&mut mesa, "voz sin cable");
     }
+    for (n, estado) in ESTADOS.into_iter().enumerate() {
+        for pagina in HOJAS.map(Pagina::Ajustes).into_iter().chain([Pagina::Conecta, Pagina::Cable]) {
+            for captura in Captura::TODAS {
+                let (mut mesa, _) = Mesa::con(|v| {
+                    estado(v);
+                    for ficha in v.fichas.values_mut() {
+                        ficha.voz.captura = captura;
+                    }
+                });
+                mesa.ventana.fuente.mezcla().ajustar(AjustesVoz { captura, ..Default::default() }, voz::CAPTURA);
+                mesa.mirar(&[pagina]);
+                revisar(&mut mesa, &format!("{pagina:?} {n} {captura:?}"));
+            }
+        }
+    }
+    for pestana in [Pestana::Voz, Pestana::Parlante] {
+        let (mut mesa, _) = Mesa::con(|v| v.por_cable = true);
+        mesa.ventana.pestana = pestana;
+        revisar(&mut mesa, "aviso del cable");
+    }
+    let (mut mesa, _) = Mesa::con(|v| v.cable = false);
+    mesa.asentar();
+    revisar(&mut mesa, "guía sin cable");
+    mesa.mirar(&[]);
+    revisar(&mut mesa, "voz sin cable");
+}
+
+#[cfg(windows)]
+#[test]
+fn en_letras_se_elige_el_estilo_el_tamano_y_cada_parte() {
+    use super::letras::{Estilo, Fuente, Parte};
+    let (mut mesa, _) = Mesa::nueva();
+    mesa.mirar(&[Pagina::Ajustes(Hoja::Portada)]);
+    assert!(mesa.se_lee("Del equipo · 100 %"));
+    mesa.tocar_texto("Letras");
+    mesa.asentar();
+    mesa.tocar_texto("Con serifa");
+    assert_eq!(mesa.ventana.ajustes.letras.estilo, Estilo::Serifa);
+
+    mesa.tocar_texto("130 %");
+    mesa.asentar();
+    assert_eq!((mesa.ventana.ajustes.letras.tamano, mesa.ctx.zoom_factor()), (2, 1.3));
+    mesa.tocar_texto("100 %");
+    mesa.asentar();
+    assert_eq!(mesa.ctx.zoom_factor(), 1.0);
+
+    mesa.tocar_texto("Ajustar por partes");
+    mesa.asentar();
+    for toque in ["Notas", "Georgia", "+", "Negrita"] {
+        mesa.tocar_texto(toque);
+    }
+    let suyas = mesa.ventana.ajustes.letras;
+    assert_eq!((suyas.fuente(Parte::Notas), suyas.puntos(Parte::Notas)), (Fuente::Serifa, 14));
+    assert_eq!((suyas.peso(Parte::Notas), suyas.puntos(Parte::Texto)), (700, 14));
+
+    mesa.tocar_texto("Otra…");
+    mesa.asentar();
+    // Se busca y se toca; vale al momento y la página sigue abierta.
+    mesa.escribir_en("busca-fuente", "verd");
+    assert!(mesa.se_lee("1 de "));
+    mesa.tocar_caja("fuente Verdana");
+    assert_eq!(mesa.ventana.ajustes.letras.fuente(Parte::Notas), Fuente::Otra("Verdana"));
+    assert_eq!(mesa.arriba(), Some(Pagina::Ajustes(Hoja::OtraFuente)));
+    mesa.escribir_en("busca-fuente", "zzz");
+    assert!(mesa.se_lee("Ninguna se llama así") && mesa.se_lee("0 de "));
+    mesa.tocar_caja("borra-fuente");
+    assert!(!mesa.se_lee("Ninguna se llama así"));
+    mesa.tecla(Key::Escape);
+    mesa.asentar();
+    // Con otra ya elegida, tocarla vuelve a abrir las demás.
+    mesa.tocar_texto("Verdana");
+    mesa.asentar();
+    assert_eq!(mesa.arriba(), Some(Pagina::Ajustes(Hoja::OtraFuente)));
+    mesa.tecla(Key::Escape);
+    mesa.asentar();
+
+    mesa.tocar_texto("Volver a lo de fábrica");
+    mesa.asentar();
+    assert!(!mesa.ventana.ajustes.letras.cambiada() && !mesa.se_lee("Volver a lo de fábrica"));
+    assert_eq!(mesa.ventana.ajustes.letras.estilo, Estilo::Serifa);
+}
+
+/// Lo que cambia solo (niveles, tiempos) o al mover una barra no debe temblar.
+#[cfg(windows)]
+#[test]
+fn todas_las_cifras_miden_lo_mismo() {
+    let (mesa, _) = Mesa::nueva();
+    for fuente in [piezas::cifra(18.0), piezas::cifra(12.5), piezas::codigo(14.0)] {
+        let anchos: Vec<f32> = mesa.ctx.fonts_mut(|f| ('0'..='9').map(|c| f.glyph_width(&fuente, c)).collect());
+        assert!(anchos.iter().all(|a| (a - anchos[0]).abs() < 0.01), "{fuente:?}: {anchos:?}");
+    }
+}
+
+/// Cualquier letra que se elija cabe donde estaba la de fábrica.
+#[test]
+fn con_cualquier_letra_nada_se_monta_ni_se_sale() {
+    let de_fabrica = Letras::default();
+    let mut casos = vec![("serifa", de_fabrica.con_estilo(letras::Estilo::Serifa))];
+    let mas = |l: Letras, p| l.paso(p, 2).expect("de fábrica se puede subir dos");
+    casos.push(("todo +2", letras::Parte::TODAS.into_iter().fold(de_fabrica, mas)));
+    let anchas = std::env::var("RW_FUENTES").unwrap_or_else(|_| "Verdana,DejaVu Sans".into());
+    for ancha in letras::instaladas().into_iter().filter(|n| anchas.split(',').any(|a| a == *n)) {
+        let otra = |l: Letras, p| l.con_fuente(p, letras::Fuente::Otra(ancha)).con_peso(p, 700).con_cursiva(p, true);
+        casos.push((ancha, letras::Parte::TODAS.into_iter().fold(de_fabrica, otra)));
+    }
+    assert!(casos.len() > 2, "no hay ninguna ancha con que probar");
+    let mut fallos = Vec::new();
+    for idioma in [Idioma::Es, Idioma::En] {
+        for (nombre, letras) in &casos {
+            for pagina in HOJAS.map(Pagina::Ajustes).into_iter().chain([Pagina::Guia, Pagina::Conecta, Pagina::Acerca]) {
+                let (mut mesa, _) = Mesa::nueva();
+                mesa.ventana.ajustes = Ajustes { letras: *letras, ..Ajustes::de_fabrica(idioma) };
+                mesa.mirar(&[pagina]);
+                fallos.extend(montados(&mut mesa, &format!("{nombre} {pagina:?} {idioma:?}")));
+            }
+        }
+    }
+    assert!(fallos.is_empty(), "{}", fallos.join("\n"));
 }
 
 /// Todo lo que se puede abrir en Linux, en los dos idiomas.
@@ -1528,7 +1680,7 @@ fn la_guia_cambia_con_lo_que_se_quiere_hacer() {
 
 const TUERCA: (f32, f32) = (668.0, 24.0);
 const INTERROGANTE: (f32, f32) = (638.0, 24.0);
-const HOJAS: [Hoja; 8] = [
+const HOJAS: [Hoja; 11] = [
     Hoja::Portada,
     Hoja::Voz,
     Hoja::Ruido,
@@ -1537,6 +1689,9 @@ const HOJAS: [Hoja; 8] = [
     Hoja::Conexion,
     Hoja::Ventana,
     Hoja::Atajo,
+    Hoja::Letras,
+    Hoja::Partes,
+    Hoja::OtraFuente,
 ];
 const TEMAS: [Tema; 4] =
     [Tema::Microfono, Tema::Parlante { del_celular: false }, Tema::Parlante { del_celular: true }, Tema::Dos];
@@ -1567,6 +1722,8 @@ fn caminos() -> Vec<Vec<Pagina>> {
         [Hoja::Voz, Hoja::Ruido, Hoja::Efectos, Hoja::Conexion, Hoja::Ventana, Hoja::Atajo]
             .map(|h| de(&[Hoja::Portada, h])),
     );
+    let letras = [Hoja::Portada, Hoja::Letras, Hoja::Partes, Hoja::OtraFuente];
+    todos.extend((2..=letras.len()).map(|n| de(&letras[..n])));
     todos.push(vec![Pagina::Ajustes(Hoja::Portada), Pagina::Acerca]);
     todos
 }

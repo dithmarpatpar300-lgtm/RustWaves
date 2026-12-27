@@ -12,7 +12,7 @@ use super::actualizar_textos::TextosActualizar;
 use super::bajada::{self, Ritmo};
 use super::celulares::cuando;
 use super::guia::{DESCARGAS, abrir_web};
-use super::piezas::{self, Icono, MEDIA, SUAVE, TEXTO, letra, negrita, raya, texto};
+use super::piezas::{self, Icono, MEDIA, SUAVE, TEXTO, codigo, fuerte, letra, negrita, raya, texto};
 use super::textos::{Idioma, Textos};
 use crate::actualizar::{Cambio, Copia, Vista as Busqueda, ahora};
 use crate::fichas::Fecha;
@@ -302,13 +302,16 @@ impl Ventana {
             clase.map(|clase| (n.tipo, clase.to_string())),
         ];
         let cuantas = filas.iter().flatten().count() as f32;
-        let nota = vieja.then(|| ui.painter().layout(n.actualiza_app.into(), letra(11.5), MEDIA, der - izq));
+        let nota = vieja.then(|| piezas::galera_en(ui, n.actualiza_app, letra(11.5), MEDIA, der - izq));
 
         let mut y = caja.max.y - 9.0 - DATO * cuantas;
         for (nombre, valor) in filas.into_iter().flatten() {
             let medio = y + DATO / 2.0;
             texto(ui, pos2(izq, medio), Align2::LEFT_CENTER, nombre, letra(12.5), TEXTO);
-            texto(ui, pos2(der, medio), Align2::RIGHT_CENTER, &valor, letra(12.5), SUAVE);
+            // Una versión va como código; «Instalada», no.
+            let version = valor.starts_with(|c: char| c.is_ascii_digit());
+            let fuente = if version { codigo(13.0) } else { letra(12.5) };
+            texto(ui, pos2(der, medio), Align2::RIGHT_CENTER, &valor, fuente, SUAVE);
             y += DATO;
         }
         let mut arriba = caja.max.y - 17.0 - DATO * cuantas;
@@ -375,7 +378,7 @@ fn dibujar_escena(
     let (izq, ancho) = (sitio.min.x + 16.0, sitio.width() - 32.0);
     let (que, color) = escena.sello;
     let filas = |que: &str, tam: f32, ancho: f32| {
-        if que.is_empty() { 0.0 } else { ui.painter().layout(que.into(), letra(tam), TEXTO, ancho).rows.len() as f32 }
+        if que.is_empty() { 0.0 } else { piezas::galera_en(ui, que, letra(tam), TEXTO, ancho).rows.len() as f32 }
     };
 
     let mut y;
@@ -410,7 +413,7 @@ fn dibujar_escena(
     let anchos: Vec<f32> = escena
         .botones
         .iter()
-        .map(|(que, claro, _)| piezas::ancho_de(ui, que, if *claro { negrita(13.0) } else { letra(13.0) }) + 26.0)
+        .map(|(que, claro, _)| piezas::ancho_de(ui, que, if *claro { fuerte(13.0) } else { letra(13.0) }) + 26.0)
         .collect();
     let todo = anchos.iter().sum::<f32>() + 8.0 * anchos.len().saturating_sub(1) as f32;
     // Si no caben juntos, uno bajo otro.

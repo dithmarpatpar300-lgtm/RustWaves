@@ -382,7 +382,7 @@ class Envio : Service() {
         // Sin conexión ninguna apenas un instante es normal; si dura, se corta.
         sinCliente = if (estado == Nativo.SIN_CLIENTE) sinCliente + 1 else 0
         if (estado == Nativo.SIN_PC || estado == Nativo.REEMPLAZADO || estado == Nativo.OLVIDADO ||
-            estado == Nativo.PC_CERRADA || sinCliente > VUELTAS_SIN_CLIENTE || Enlace.hayLlamada(this)
+            estado == Nativo.PC_CERRADA || sinCliente > VUELTAS_SIN_CLIENTE
         ) {
             cortar()
             return false

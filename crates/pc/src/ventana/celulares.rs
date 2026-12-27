@@ -10,7 +10,9 @@ use eframe::egui::{
 use enlace::estado::Escucha;
 use enlace::identidad::Huella;
 
-use super::piezas::{self, BUENA, Icono, MEDIA, NADA, SUAVE, TEXTO, VOZ, letra, negrita, parrafo, raya, texto, velo};
+use super::piezas::{
+    self, BUENA, Icono, MEDIA, NADA, SUAVE, TEXTO, VOZ, codigo, fuerte, letra, negrita, normal, parrafo, raya, texto, velo,
+};
 use super::senal::{PUNTOS, Voz};
 use super::textos::Textos;
 use super::voz::{linea, luz_enlace, recuadro, trazar};
@@ -56,7 +58,7 @@ fn boton(ui: &Ui, id: &str, rect: Rect, que: &str, estilo: Estilo, redondez: u8)
     };
     let borde = Stroke::new(1.0, if estilo == Estilo::Suave { piezas::FILO } else { velo(0.09) });
     ui.painter().rect(rect, CornerRadius::same(redondez), fondo, borde, StrokeKind::Inside);
-    let fuente = if estilo == Estilo::Suave { letra(12.5) } else { negrita(12.5) };
+    let fuente = if estilo == Estilo::Suave { normal(12.5) } else { fuerte(12.5) };
     texto(ui, rect.center(), Align2::CENTER_CENTER, que, fuente, color);
     tocado
 }
@@ -134,7 +136,8 @@ impl Ventana {
 
         let x = rect.center().x;
         let nombre = v.nombre_de(&elegido);
-        ui.painter().with_clip_rect(rect.shrink2(vec2(20.0, 0.0))).text(
+        piezas::texto_con(
+            &ui.painter().with_clip_rect(rect.shrink2(vec2(20.0, 0.0))),
             pos2(x, rect.min.y + 36.0),
             Align2::CENTER_CENTER,
             nombre,
@@ -152,7 +155,7 @@ impl Ventana {
             },
             otro => otro.titulo(t),
         };
-        let galera = ui.painter().layout_no_wrap(dicho.to_string(), letra(12.5), SUAVE);
+        let galera = piezas::galera(ui, dicho, letra(12.5), SUAVE);
         let izq = x - (galera.size().x + 17.0) / 2.0;
         let y = rect.min.y + 66.0;
         piezas::punto(ui, pos2(izq + 4.5, y), if en_linea { BUENA } else { NADA });
@@ -242,14 +245,14 @@ impl Ventana {
                         piezas::icono(ui, Icono::Mando, pos2(fila.max.x - 21.0, y), 18.0, SUAVE);
                     }
                     let pintor = ui.painter().with_clip_rect(hueco.intersect(ui.clip_rect()));
-                    pintor.text(pos2(x, y - 9.0), Align2::LEFT_CENTER, v.nombre_de(huella), negrita(14.0), TEXTO);
+                    piezas::texto_con(&pintor, pos2(x, y - 9.0), Align2::LEFT_CENTER, v.nombre_de(huella), negrita(14.0), TEXTO);
                     let linea = if conectado {
                         t.conectado.to_string()
                     } else {
                         let visto = v.fichas.get(huella).and_then(|f| f.visto);
                         format!("{}: {}", t.ultima_vez, cuando(visto, hoy, t, true).to_lowercase())
                     };
-                    pintor.text(pos2(x, y + 9.0), Align2::LEFT_CENTER, linea, letra(12.5), SUAVE);
+                    piezas::texto_con(&pintor, pos2(x, y + 9.0), Align2::LEFT_CENTER, &linea, letra(12.5), SUAVE);
                 }
             });
         });
@@ -283,7 +286,8 @@ impl Ventana {
                         raya(ui, dentro.min.x..=dentro.max.x, y - 12.0);
                     }
                     texto(ui, pos2(dentro.min.x, y), Align2::LEFT_CENTER, nombre, letra(12.0), SUAVE);
-                    texto(ui, pos2(dentro.max.x, y), Align2::RIGHT_CENTER, valor, negrita(12.5), TEXTO);
+                    let fuente = if i == 2 { codigo(13.0) } else { fuerte(12.5) };
+                    texto(ui, pos2(dentro.max.x, y), Align2::RIGHT_CENTER, valor, fuente, TEXTO);
                 }
                 if MANDO {
                     let en = pos2(dentro.min.x, dentro.min.y + 24.0 * datos.len() as f32);

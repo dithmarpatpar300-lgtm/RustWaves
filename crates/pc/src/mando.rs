@@ -19,6 +19,8 @@ use crate::porapp::{BAJADO, Mezclador, RECIENTE, Sesion};
 use crate::{Mezcla, cerrojo};
 
 mod baile;
+#[cfg(windows)]
+mod foobar;
 mod salida;
 #[cfg(windows)]
 mod windows;

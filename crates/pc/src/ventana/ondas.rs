@@ -5,12 +5,10 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use eframe::egui::{Pos2, Rect, vec2};
 
-/// Lo que se aparta como mucho la orilla de un recuadro.
-pub(super) const VAIVEN: f32 = 4.5;
-/// Cada banda con su largo en la orilla de un recuadro: lóbulos largos los
-/// graves y cortos los agudos. Se divide la distancia por esto.
-const EN_ORILLA: [f32; 3] = [24.0, 9.0, 3.5];
-/// Lo que avanza la orilla por segundo. La vibración real no se puede ver.
+/// Cada banda con su largo en un aro: lóbulos largos los graves y cortos los
+/// agudos. Se divide la distancia por esto.
+const EN_ARO: [f32; 3] = [13.0, 6.0, 3.0];
+/// Lo que avanza el aro por segundo. La vibración real no se puede ver.
 const PASO: f32 = 7.0;
 /// Las vueltas de cada banda en el borde de un botón.
 const EN_BOTON: [f32; 3] = [3.0, 7.0, 15.0];
@@ -63,18 +61,9 @@ pub(super) fn en_boton(bandas: [f32; 3], u: f32, fase: f32) -> f32 {
     empuje(bandas, EN_BOTON.map(|vueltas| 1.0 / (TAU * vueltas)), u, -fase)
 }
 
-/// Cómo se mueve la orilla de un recuadro.
-#[derive(Clone, Copy)]
-pub(super) enum Orilla {
-    /// Solo se sabe lo fuerte que suena: se abre lisa.
-    Lisa(f32),
-    /// Se sabe cómo suena: baila según sus bandas, en el instante dado.
-    Baila([f32; 3], f32),
-}
-
-/// El contorno de un recuadro de esquinas `radio` que no se mueve, salvo su
-/// orilla.
-pub(super) fn orilla(rect: Rect, radio: f32, como: Orilla) -> Vec<Pos2> {
+/// El contorno de un recuadro de esquinas `radio` que baila según sus bandas en
+/// el instante `t`, sin apartarse más de `vaiven`.
+pub(super) fn aro(rect: Rect, radio: f32, bandas: [f32; 3], vaiven: f32, t: f32) -> Vec<Pos2> {
     // Cada punto con su salida hacia fuera: lados rectos y cuartos de vuelta.
     let dentro = rect.shrink(radio);
     let mut contorno = Vec::new();
@@ -100,11 +89,7 @@ pub(super) fn orilla(rect: Rect, radio: f32, como: Orilla) -> Vec<Pos2> {
             let en = base + fuera * radio;
             recorrido += en.distance(antes);
             antes = en;
-            let empuje = match como {
-                Orilla::Lisa(nivel) => nivel.clamp(0.0, 1.0),
-                Orilla::Baila(bandas, t) => empuje(bandas, EN_ORILLA, recorrido, t * PASO),
-            };
-            en + fuera * empuje * VAIVEN
+            en + fuera * empuje(bandas, EN_ARO, recorrido, t * PASO) * vaiven
         })
         .collect()
 }
@@ -113,7 +98,7 @@ pub(super) fn orilla(rect: Rect, radio: f32, como: Orilla) -> Vec<Pos2> {
 mod pruebas {
     use eframe::egui::{Rect, pos2, vec2};
 
-    use super::{Orilla, VAIVEN, hilo, orilla, suavizar};
+    use super::{aro, hilo, suavizar};
 
     fn caja() -> Rect {
         Rect::from_min_size(pos2(10.0, 20.0), vec2(400.0, 60.0))
@@ -131,25 +116,19 @@ mod pruebas {
     }
 
     #[test]
-    fn sin_sonido_la_orilla_es_el_recuadro() {
-        for quieta in [Orilla::Lisa(0.0), Orilla::Baila([0.0; 3], 1.7)] {
-            assert!(cerca(marco(&orilla(caja(), 12.0, quieta)), caja()));
+    fn sin_sonido_el_aro_es_el_recuadro() {
+        assert!(cerca(marco(&aro(caja(), 12.0, [0.0; 3], 2.5, 1.7)), caja()));
+    }
+
+    #[test]
+    fn el_aro_baila_sin_salirse_de_su_vaiven() {
+        let quieto = aro(caja(), 12.0, [0.0; 3], 2.5, 0.0);
+        for t in 0..200 {
+            let baila = aro(caja(), 12.0, [1.0; 3], 2.5, t as f32 * 0.05);
+            assert!(caja().expand(2.51).contains_rect(marco(&baila)));
+            let lo_mas = quieto.iter().zip(&baila).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+            assert!(lo_mas > 1.0, "{lo_mas}");
         }
-    }
-
-    #[test]
-    fn la_orilla_lisa_se_abre_lo_que_suena() {
-        let abierta = marco(&orilla(caja(), 12.0, Orilla::Lisa(1.0)));
-        assert!(cerca(abierta, caja().expand(VAIVEN)), "{abierta:?}");
-    }
-
-    #[test]
-    fn la_orilla_que_baila_se_mueve_sin_salirse() {
-        let quieta = orilla(caja(), 12.0, Orilla::Baila([0.0; 3], 0.0));
-        let baila = orilla(caja(), 12.0, Orilla::Baila([0.9, 0.9, 0.9], 0.0));
-        assert!(caja().expand(VAIVEN + 0.01).contains_rect(marco(&baila)));
-        let lo_mas = quieta.iter().zip(&baila).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
-        assert!(lo_mas > 2.0, "{lo_mas}");
     }
 
     #[test]

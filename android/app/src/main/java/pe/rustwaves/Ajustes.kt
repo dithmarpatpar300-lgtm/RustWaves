@@ -22,6 +22,8 @@ object Ajustes {
         val deSiempre = datos.getInt("voz", Voz.DE_FABRICA.empacar().toInt()).toLong() and 0xFFFFFFFFL
         voz = Voz.desempacar(deSiempre or (datos.getInt("mejoras", 0).toLong() shl 32))
         volumenes = leerVolumenes()
+        TusFuentes.preparar(context.applicationContext)
+        letras = Letras.leer(datos.getString("letras", "").orEmpty())
     }
 
     /** En memoria: se consulta en cada texto. */
@@ -29,6 +31,13 @@ object Ajustes {
         set(valor) {
             field = valor
             datos.edit().putBoolean("ingles", valor).apply()
+        }
+
+    /** En memoria: se consulta en cada texto. */
+    var letras = Letras()
+        set(valor) {
+            field = valor
+            datos.edit().putString("letras", valor.escribir()).apply()
         }
 
     /** Lo último que dijo la PC. En memoria: la captura lo mira a menudo. */

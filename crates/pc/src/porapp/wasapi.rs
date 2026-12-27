@@ -107,7 +107,8 @@ fn raiz(mut pid: u32, procesos: &HashMap<u32, (u32, String)>) -> u32 {
     pid
 }
 
-fn ruta(pid: u32) -> Option<String> {
+/// El archivo de un programa abierto.
+pub fn ruta(pid: u32) -> Option<String> {
     let mut texto = [0u16; 1024];
     let mut largo = texto.len() as u32;
     // SAFETY: `texto` tiene el tamaño que dice `largo`; el proceso se cierra aquí.
@@ -152,6 +153,16 @@ fn descripcion(ruta: &str) -> Option<String> {
     }
 }
 
+/// Lo que ponen en su sesión los programas que solo escuchan a otros, como
+/// Radixdot: Windows los cuenta como si sonaran, y con el mismo nivel que lo que
+/// escuchan. La otra mitad del acuerdo está en su `oido.rs`.
+const SOLO_ESCUCHA: &str = "%b{52574156-4553-4C49-5354-454E00000001}";
+
+fn solo_escucha(guarda: &str) -> bool {
+    let desde = guarda.len().saturating_sub(SOLO_ESCUCHA.len());
+    guarda.get(desde..).is_some_and(|fin| fin.eq_ignore_ascii_case(SOLO_ESCUCHA))
+}
+
 impl Mezclador for Sesiones {
     fn sesiones(&self) -> Vec<Sesion> {
         let Some(abiertas) = abiertas() else { return Vec::new() };
@@ -192,6 +203,9 @@ impl Mezclador for Sesiones {
                 let id = copiado(unsafe { control.GetSessionInstanceIdentifier() }.ok()?)?;
                 // SAFETY: la interfaz es válida.
                 let guarda = copiado(unsafe { control.GetSessionIdentifier() }.ok()?)?;
+                if solo_escucha(&guarda) {
+                    return None;
+                }
                 let medidor = control.cast::<IAudioMeterInformation>().ok();
                 let (raiz, nivel) = (raiz(pid, &procesos), medidor.as_ref().map_or(0.0, pico));
                 controles.insert(id.clone(), (volumen, medidor));
@@ -309,6 +323,16 @@ mod pruebas {
         assert!((quiere * 0.8..quiere * 1.25).contains(&cima), "cima {cima}, esperada {quiere}");
     }
 
+    #[test]
+    fn el_que_solo_escucha_no_cuenta_y_el_mismo_programa_sonando_si() {
+        let programa = r"{0.0.0.00000000}.{73c560f0}|\Device\HarddiskVolume5\radixdot.exe";
+        assert!(solo_escucha(&format!("{programa}%b{{52574156-4553-4C49-5354-454E00000001}}")));
+        assert!(solo_escucha(&format!("{programa}%b{{52574156-4553-4c49-5354-454e00000001}}")));
+        for suena in [format!("{programa}%b{{00000000-0000-0000-0000-000000000000}}"), "ñ".into(), String::new()] {
+            assert!(!solo_escucha(&suena), "{suena}");
+        }
+    }
+
     /// Con el mezclador de verdad: solo a mano (`--ignored`). No cambia nada.
     #[test]
     #[ignore = "lee el mezclador de esta PC"]
@@ -316,6 +340,7 @@ mod pruebas {
         let sesiones = Sesiones::default().sesiones();
         for s in &sesiones {
             println!("{} | raíz {} | sonando {} | {:.2} | mudo {}", s.nombre, s.raiz, s.sonando, s.volumen, s.mudo);
+            println!("    pico {}", s.nivel);
             println!("    guarda {}", s.guarda);
         }
         assert!(sesiones.iter().all(|s| !s.id.is_empty() && !s.nombre.is_empty()));

@@ -4,7 +4,33 @@
 
 Qué cambió en cada versión de [RustWaves](README.es.md), qué se midió y qué sigue sin probar. La más nueva va primero.
 
-Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, y la 0.6.0 y la 0.6.1 dos días después. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, la 0.6.0 y la 0.6.1 dos días después, y la 0.6.2 tres. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+
+## 0.6.2 · 2026-12-27
+
+La app se escribe con la letra que tú quieras, y una llamada ya no corta el sonido de la PC.
+
+**Nuevo**
+
+- **Letras,** en Ajustes de la PC y del celular: elige la letra de tu equipo, que es la de fábrica, o una con serifa. **Por partes** cambias la fuente, el tamaño, el grosor y la cursiva de los títulos, el texto, las notas y lo demás. En la PC también se agranda la ventana entera, hasta el 150 %.
+- **Tus fuentes, en la PC:** en **Por partes → Otra…** están las que tienes instaladas, cada una escrita con su propia letra, con un buscador. Las de símbolos y las que no tienen ñ no salen.
+- **Tus fuentes, en el celular:** abre un archivo .ttf u .otf y úsalo. La app guarda su copia y no pide ningún permiso.
+
+**Mejor**
+
+- **Sigues oyendo la PC durante una llamada,** sea de Discord, de WhatsApp o por número. Antes, al entrar en una sala desde el celular, la PC dejaba de sonar en tus audífonos. Nos lo contó un usuario, y tenía razón. Se calla solo mientras timbra, y con un toque la apagas.
+- Tampoco se corta lo que envías del celular a la PC.
+- El micrófono hacia la PC se apaga y queda bloqueado durante la llamada, como antes: es de la llamada. Cuando acabe, tócalo para volver.
+- **Si se oye peor por el Bluetooth, la app lo dice.** Toca **¿Por qué?** y te cuenta qué pasa y cómo recuperar la calidad. Necesita Android 12 o más nuevo.
+- **Por app, en la PC, es más tranquila:** una sola lista sin borde en cada app, así que ya no chocan entre sí. Solo baila el icono de lo que va al celular. Caben cuatro apps enteras; con más, el borde se oscurece donde la lista sigue, y se baja con la rueda o con la barra.
+- **foobar2000 ya tiene su barra de avance** en el celular, y se puede mover. No le dice a Windows por dónde va la canción, así que RustWaves lo lee de su ventana, también minimizada. Necesita a la vista su barra de estado y su barra de avance.
+
+**Todavía no**
+
+- La voz de una llamada no se puede enviar a la PC: Android no se la da a ninguna app. Para oír a tus amigos en la PC, entra en la sala desde la PC y usa el celular como micrófono.
+- Probado en un emulador, con llamadas por número y con una imitación de la llamada de una app. Con Discord de verdad, en un Galaxy S26 Ultra con audífonos de cable y Bluetooth, la PC siguió sonando. En un celular de verdad falta probarlo con WhatsApp y con una llamada por número.
+- **Con audífonos Bluetooth,** todo se oye peor durante una llamada si esta usa su micrófono: el Bluetooth pasa a su modo de llamada, para todas las apps. RustWaves no puede evitarlo. Para conservar la calidad, entra en la sala desde la PC y habla con el micrófono del celular: probado con Discord y unos Galaxy Buds. Con audífonos de cable la calidad casi no cambia: solo baja un poco el volumen.
+- Tus fuentes no viajan entre la PC y el celular: cada uno tiene las suyas.
 
 ## 0.6.1 · 2026-12-26
 

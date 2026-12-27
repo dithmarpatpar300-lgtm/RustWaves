@@ -2,7 +2,6 @@
 
 use std::time::{Duration, Instant};
 
-use eframe::egui::text::LayoutJob;
 use eframe::egui::{Align, Align2, Color32, CornerRadius, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use qrcode::{Color, QrCode};
 
@@ -90,7 +89,7 @@ pub(super) fn codigo(ui: &Ui, caja: Rect, contenido: &str) {
 pub(super) fn sin_codigo(ui: &Ui, caja: Rect, que: &str) {
     let esquinas = [caja.left_top(), caja.right_top(), caja.right_bottom(), caja.left_bottom(), caja.left_top()];
     ui.painter().extend(Shape::dashed_line(&esquinas, Stroke::new(1.0, velo(0.25)), 5.0, 4.0));
-    let mut trabajo = LayoutJob::simple(que.to_string(), letra(13.0), MEDIA, 176.0);
+    let mut trabajo = piezas::trabajo(que, letra(13.0), MEDIA, 176.0);
     trabajo.halign = Align::Center;
     let galera = ui.painter().layout_job(trabajo);
     ui.painter().galley(pos2(caja.center().x, caja.center().y - galera.size().y / 2.0), galera, MEDIA);
@@ -213,7 +212,7 @@ impl Ventana {
                 std::cmp::Ordering::Greater => (SUAVE, letra(12.0)),
             };
             let que = if i < aqui { nombre.to_string() } else { format!("{} {nombre}", i + 1) };
-            let galera = ui.painter().layout_no_wrap(que, fuente, color);
+            let galera = piezas::galera(ui, &que, fuente, color);
             let marca = if i < aqui { 16.0 } else { 0.0 };
             let caja = Rect::from_min_size(pos2(x, medio - 12.0), vec2(galera.size().x + marca + 20.0, 24.0));
             if i == aqui {

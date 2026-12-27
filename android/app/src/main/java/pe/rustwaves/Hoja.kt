@@ -1,10 +1,13 @@
 package pe.rustwaves
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -25,6 +28,8 @@ class Hoja(context: Context, private val acciones: Acciones) :
         fun otraPc()
         fun cambioIdioma()
         fun cambioAjustes()
+        fun cambioLetras()
+        fun abrirFuente()
     }
 
     /** Cuándo se preguntó por olvidar; 0 si no se está preguntando. */
@@ -38,6 +43,14 @@ class Hoja(context: Context, private val acciones: Acciones) :
 
     /** El bloque de «Ajuste fino», para dejarlo a la vista al desplegarlo. */
     private var suBloque: View? = null
+
+    /** La parte abierta en «Por partes», y la que acaba de abrirse o cerrarse. */
+    private var abierta: Parte? = Parte.TITULOS
+    private var girada: Parte? = null
+
+    /** Para qué parte se eligen «Tus fuentes», y si lo último que se abrió no sirve. */
+    private var suParte = Parte.TITULOS
+    private var mala = false
     private val deshacer = Deshacer()
     private val barras = mutableListOf<Deslizante>()
     private val acerca = Acerca(context) { crecer { rehacer() } }
@@ -56,7 +69,8 @@ class Hoja(context: Context, private val acciones: Acciones) :
     } else {
         listOf(
             Ajustes.voz, conectado(), Enlace.mejora, Enlace.pc, Ajustes.ingles, Ajustes.luz, pregunta != 0L, fino, porBluetooth(),
-            deshacer.hay, Actualizar.nueva, Ajustes.botonPuesto, conTarjeta(),
+            deshacer.hay, Actualizar.nueva, Ajustes.botonPuesto, conTarjeta(), Ajustes.letras, abierta,
+            TusFuentes.todas, mala,
         )
     }
 
@@ -98,6 +112,9 @@ class Hoja(context: Context, private val acciones: Acciones) :
             Pagina.EFECTOS -> efectos(voz)
             Pagina.CONEXION -> conexion(voz)
             Pagina.PANTALLA -> pantalla()
+            Pagina.LETRAS -> letras()
+            Pagina.PARTES -> partes()
+            Pagina.TUYAS -> tusFuentes()
             Pagina.ACERCA -> acerca.contenido()
             else -> portada(voz)
         }
@@ -150,6 +167,7 @@ class Hoja(context: Context, private val acciones: Acciones) :
                         if (Ajustes.luz) tx("con luz al hablar", "glow while talking") else tx("sin luz al hablar", "no glow"),
                     ancha = true,
                 ),
+                ficha(Pagina.LETRAS, R.drawable.ic_letras, nombreLetras(), comoLetras(), ancha = true),
                 botonRapido(),
                 if (conTarjeta()) tarjeta() else null,
                 ficha(
@@ -567,7 +585,7 @@ class Hoja(context: Context, private val acciones: Acciones) :
         }
         val estado = if (conectado()) tx("conectada", "connected") else tx("buscándola", "looking for it")
         return listOf(
-            context.fila(tx("PC emparejada", "Paired PC"), "$direccion · $estado", mando = olvidar),
+            context.fila(tx("PC emparejada", "Paired PC"), context.codigo(direccion, " · $estado"), mando = olvidar),
             context.fila(
                 tx("Emparejar otra PC", "Pair another PC"),
                 tx("Apaga el micrófono y el sonido.", "Turns off the microphone and the sound."),
@@ -618,6 +636,172 @@ class Hoja(context: Context, private val acciones: Acciones) :
         return Contenido(nombrePantalla(), listOf(context.bloque(piezas, Alcance.PROPIO)))
     }
 
+    private fun poner(letras: Letras) {
+        Ajustes.letras = letras
+        acciones.cambioLetras()
+    }
+
+    private fun comoLetras(): String {
+        val estilo = estilos()[if (Ajustes.letras.serifa) 1 else 0].first
+        return if (Ajustes.letras.cambiada) "$estilo · " + tx("con cambios", "with changes") else estilo
+    }
+
+    private fun letras(): Contenido {
+        // Otro estilo empieza sin cambios.
+        val aros = Aros(context, estilos(), if (Ajustes.letras.serifa) 1 else 0) { poner(Letras(serifa = it == 1)) }
+        val cambiar = context.botonCorto(tx("Cambiarlo", "Change it")) {
+            try {
+                context.startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+            } catch (_: ActivityNotFoundException) {
+                // Sin esos ajustes no hay a dónde ir.
+            }
+        }
+        val como = if (Ajustes.letras.cambiada) {
+            tx("Con cambios tuyos", "With your changes")
+        } else {
+            tx("Fuente, tamaño, grosor y cursiva", "Font, size, weight and italics")
+        }
+        val porPartes = context.fila(
+            tx("Ajustar por partes", "Adjust by part"), como, mando = context.icono(R.drawable.ic_siguiente, 18, SUAVE),
+        ) { ir(Pagina.PARTES) }
+        porPartes.tag = Pagina.PARTES
+        val tamano = context.fila(
+            tx("Tamaño", "Size"), tx("Sigue al de tu celular.", "Follows your phone's setting."), mando = cambiar,
+        )
+        return Contenido(
+            nombreLetras(),
+            listOf(context.bloque(aros.filas, Alcance.PROPIO), context.bloque(listOf(tamano, porPartes))),
+        )
+    }
+
+    private fun partes(): Contenido {
+        val deFabrica = context.boton(tx("Volver a lo de fábrica", "Reset to defaults")) {
+            poner(Letras(Ajustes.letras.serifa))
+        }
+        return Contenido(
+            tx("Por partes", "By part"),
+            Parte.entries.map { context.bloque(parte(it)) } + if (Ajustes.letras.cambiada) listOf(deFabrica) else emptyList(),
+        )
+    }
+
+    /** Una parte: su nombre y cómo está y, abierta, cómo se ve y lo que se le puede cambiar. */
+    private fun parte(cual: Parte): List<View> {
+        val letras = Ajustes.letras
+        val (nombre, ejemplo) = when (cual) {
+            Parte.TITULOS -> tx("Títulos", "Titles") to tx("Micrófono", "Microphone")
+            Parte.SUBTITULOS -> tx("Subtítulos", "Subtitles") to tx("Cómo suena tu voz", "How your voice sounds")
+            Parte.TEXTO -> tx("Texto", "Body") to tx("Volumen", "Volume")
+            Parte.NOTAS -> tx("Notas", "Notes") to tx("Si la voz se rompe, bájalo.", "If it breaks up, lower it.")
+            Parte.CODIGOS -> tx("Códigos", "Codes") to "192.168.1.20"
+        }
+        val suya = letras.fuente(cual)
+        val como = when (suya) {
+            Fuente.CELULAR -> tx("Del celular", "Phone font")
+            Fuente.SERIFA -> tx("Con serifa", "Serif")
+            Fuente.FIJA -> tx("Fija", "Fixed")
+            else -> suya.nombre
+        }
+        val plegable = context.fila(
+            nombre, "$como · ${cual.base + letras.mas(cual)}", mando = context.flecha(abierta == cual, girada == cual),
+        ) {
+            abierta = if (abierta == cual) null else cual
+            girada = cual
+            crecer { rehacer() }
+            girada = null
+        }
+        if (abierta != cual) return listOf(plegable)
+
+        val muestra = context.texto(cual.base.toFloat(), parte = cual).apply {
+            text = ejemplo
+            setPadding(0, context.dp(8), 0, context.dp(12))
+        }
+        val fuentes = if (cual == Parte.CODIGOS) listOf(Fuente.FIJA, Fuente.CELULAR) else listOf(Fuente.CELULAR, Fuente.SERIFA)
+        val nombres = fuentes.map {
+            when (it) {
+                Fuente.CELULAR -> tx("Celular", "Phone")
+                Fuente.SERIFA -> tx("Serifa", "Serif")
+                else -> tx("Fija", "Fixed")
+            }
+        } + if (suya.propia) corto(suya.nombre) else tx("Otra…", "Other…")
+        val otra = fuentes.size
+        val fuente = context.grupo(tx("Fuente", "Font"), nombres, if (suya.propia) otra else fuentes.indexOf(suya), abre = otra) {
+            if (it < otra) {
+                poner(Ajustes.letras.conFuente(cual, fuentes[it]))
+            } else {
+                suParte = cual
+                mala = false
+                ir(Pagina.TUYAS)
+            }
+        }
+        val tamano = context.grupo(
+            tx("Tamaño", "Size"), listOf("−1", "0", "+1", "+2"), letras.mas(cual) - Letras.PASOS.first,
+        ) { poner(Ajustes.letras.conMas(cual, it + Letras.PASOS.first)) }
+        val rotulos = grosores()
+        // Con un solo grosor no hay nada que elegir.
+        val grosor = if (suya.pesos.size < 2) null else context.grupo(
+            tx("Grosor", "Weight"), suya.pesos.map(rotulos::getValue), suya.pesos.indexOf(letras.peso(cual)),
+        ) { poner(Ajustes.letras.conPeso(cual, suya.pesos[it])) }
+        val cursiva = context.filaLlave(
+            tx("Cursiva", "Italics"),
+            tx("En textos largos cansa más la vista.", "Harder to read in long texts."),
+            letras.cursiva(cual),
+        ) { poner(Ajustes.letras.conCursiva(cual, it)) }
+        return listOfNotNull(plegable, muestra, fuente, tamano, grosor, cursiva)
+    }
+
+    private fun grosores() = mapOf(400 to tx("Normal", "Regular"), 600 to tx("Semi", "Semi"), 700 to tx("Negrita", "Bold"))
+
+    private fun corto(nombre: String) = if (nombre.length > 11) nombre.take(10).trim() + "…" else nombre
+
+    /** Las que la persona abrió, para la parte de la que se viene. */
+    private fun tusFuentes(): Contenido {
+        val todas = TusFuentes.todas
+        val puesta = Ajustes.letras.fuente(suParte)
+        val abrir = context.boton(tx("Abrir un archivo", "Open a file")) {
+            mala = false
+            acciones.abrirFuente()
+        }
+        val cuerpo = mutableListOf<View>()
+        if (mala) {
+            cuerpo += context.bloque(listOf(context.fila(
+                tx("Ese archivo no sirve", "That file won't work"),
+                tx("Tiene que ser una fuente .ttf u .otf.", "It has to be a .ttf or .otf font."),
+            )))
+        }
+        if (todas.isNotEmpty()) {
+            val filas = todas.map {
+                it.nombre to if (it.pesos.size > 1) tx("Normal y negrita", "Regular and bold") else grosores().getValue(it.pesos[0])
+            }
+            val aros = Aros(context, filas, todas.indexOf(puesta), todas.map { it.tipo(it.peso(400)) }) {
+                poner(Ajustes.letras.conFuente(suParte, todas[it]))
+            }
+            cuerpo += context.bloque(aros.filas, Alcance.PROPIO)
+        } else if (!mala) {
+            cuerpo += context.bloque(listOf(context.fila(
+                tx("Todavía no abriste ninguna", "You haven't opened any yet"),
+                tx(
+                    "Elige un archivo .ttf u .otf de tu celular. Si tiene normal y negrita por separado, marca los dos.",
+                    "Pick a .ttf or .otf file on your phone. If regular and bold are separate files, select both.",
+                ),
+            )))
+        }
+        cuerpo += abrir
+        if (puesta in todas) {
+            cuerpo += context.boton(tx("Quitar ${puesta.nombre}", "Remove ${puesta.nombre}"), Tono.PLANO) {
+                poner(Ajustes.letras.sin(puesta))
+                TusFuentes.quitar(puesta.nombre)
+            }
+        }
+        return Contenido(tx("Tus fuentes", "Your fonts"), cuerpo)
+    }
+
+    /** Lo que se acaba de abrir se usa ya; `null`, no sirve. */
+    fun abierta(fuente: Fuente?) {
+        mala = fuente == null
+        // Otra parte pudo tener la de antes, con otros grosores.
+        if (fuente != null) poner(Letras.leer(Ajustes.letras.escribir()).conFuente(suParte, fuente))
+    }
+
     // --- Las piezas. ---
 
     /** El motivo, arriba y no al pie: sin la PC, lo de la voz no se puede cambiar. */
@@ -658,6 +842,13 @@ class Hoja(context: Context, private val acciones: Acciones) :
     private fun nombreConexion() = tx("Conexión", "Connection")
 
     private fun nombrePantalla() = tx("Idioma y pantalla", "Language and screen")
+
+    private fun nombreLetras() = tx("Letras", "Text")
+
+    private fun estilos() = listOf(
+        tx("Del equipo", "System") to tx("La letra de tu celular.", "Your phone's own font."),
+        tx("Con serifa", "Serif") to tx("Títulos con remates.", "Titles with serifs."),
+    )
 
     private fun perfiles() = listOf(
         tx("Llamada", "Call") to

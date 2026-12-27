@@ -171,10 +171,11 @@ The island can never turn the microphone on. The two apps talk inside your PC, w
 | ⌨️ **Shortcut** | Ctrl + Alt + M mutes you from any Windows program; change it or turn it off |
 | ⚡ **Quick button** | Turns the microphone on from Android's quick settings, without looking for the app |
 | 🩺 **Why won't it connect?** | Checks the network, the firewall and the virtual cable, fixes what it can and copies a report to ask for help |
-| 📞 **Calls** | Muted and locked while a phone call lasts |
+| 📞 **Calls** | You keep hearing the PC; your microphone toward it turns off and stays locked. When the call ends, tap it to come back |
 | 🎛️ **Sound** | Volume, capture, voice levelling (also from far away) and three profiles |
 | 🧹 **Filters and effects** | Clean up while you talk; low and high cut, noise; anti-howl on natural or raw capture; radio, deep voice, high voice and echo |
 | 📶 **Link** | Pick quality and response |
+| 🔤 **Text** | Font, size, weight and italics to your taste, also with the fonts you have |
 | 🌐 **Languages** | English and Spanish, on the PC and the phone |
 
 ## How it works
@@ -267,6 +268,13 @@ RustWaves tells you when there is a newer version, and nothing is downloaded or 
 <details><summary><b>Can I use a Bluetooth headset?</b></summary>
 
 Yes: tap the pill above the microphone. Over Bluetooth the voice has call quality.
+
+</details>
+
+<details><summary><b>I'm in a Discord room, how do I use it?</b></summary>
+
+- **With Discord on the phone,** you keep hearing the PC in your headphones, along with the room.
+- **To hear your friends on the PC,** join the room from Discord on the PC and pick **CABLE Output** as the microphone (on Linux, **RustWaves**). If it is missing, install VB-CABLE. This way they play on the PC and you talk through the phone. The voice of a call on the phone cannot be sent to the PC, because Android gives it to no app.
 
 </details>
 

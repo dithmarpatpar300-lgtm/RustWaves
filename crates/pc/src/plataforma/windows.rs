@@ -2,6 +2,8 @@
 //! direcciones; proteger la clave; el fondo translúcido de la ventana, abrirse
 //! al iniciar sesión, el portapapeles y avisar de un fallo sin consola.
 
+mod fuentes;
+
 use std::ffi::OsString;
 use std::fs::File;
 use std::net::{IpAddr, ToSocketAddrs};
@@ -42,6 +44,8 @@ use cpal::traits::DeviceTrait;
 
 use crate::fichas::Fecha;
 use crate::ventana::ESCONDIDO;
+
+pub use self::fuentes::*;
 
 /// El icono que Windows enseña para ese programa: su lado y sus puntos en RGBA.
 pub fn icono_de(ruta: &str) -> Option<(usize, Vec<u8>)> {

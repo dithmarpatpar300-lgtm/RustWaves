@@ -215,7 +215,8 @@ fn letras(texto: &str, escala: f32) -> Option<(Vec<u8>, usize, usize)> {
         let dc = CreateCompatibleDC(None);
         let letra = CreateFontW(
             -(14.0 * escala).round() as i32, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI"),
+            // Con «Segoe UI» a secas, Windows engorda la normal.
+            CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI Semibold"),
         );
         SelectObject(dc, letra.into());
         let mut mide = SIZE::default();

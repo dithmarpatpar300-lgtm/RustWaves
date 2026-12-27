@@ -5,7 +5,7 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Stroke, StrokeKind
 
 use super::ajustes::Ajustes;
 use super::hojas::{ANCHO, ARRIBA, MITAD, Mesa};
-use super::piezas::{self, MEDIA, SUAVE, TEXTO, ancho_de, letra, negrita, texto, velo};
+use super::piezas::{self, MEDIA, SUAVE, TEXTO, ancho_de, codigo, letra, negrita, texto, velo};
 use super::sitios::{Hoja, Pagina};
 use super::{CUADRO, Momento, Ventana};
 use crate::atajo::{self, Cartel, Rechazo, Teclas};
@@ -172,7 +172,7 @@ impl Ventana {
 
 /// Las teclas dibujadas, con «+» entre ellas, acabando en `fin`.
 fn dibujar_teclas(m: &Mesa, teclas: Teclas, fin: egui::Pos2) {
-    let fuente = negrita(12.0);
+    let fuente = codigo(12.0);
     let mut x = fin.x;
     for (i, nombre) in teclas.nombres().iter().rev().enumerate() {
         if i > 0 {

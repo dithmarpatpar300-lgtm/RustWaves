@@ -23,7 +23,7 @@ fun Context.abrirRecorrido() = abrirWeb(if (Ajustes.ingles) RECORRIDO_EN else RE
 @SuppressLint("ViewConstructor")
 class PrimerosPasos(context: Context, alLeer: () -> Unit) : LinearLayout(context) {
     private val dentro = LinearLayout(context).apply { orientation = VERTICAL }
-    private val leer = context.texto(16f, 0xFF000000.toInt(), grueso = true).apply {
+    private val leer = context.texto(16f, 0xFF000000.toInt(), grueso = true, parte = Parte.TEXTO).apply {
         gravity = Gravity.CENTER
         background = context.fondo(0xFFFFFFFF.toInt(), 28f)
         // Ningún toque vale con otra app dibujada encima.

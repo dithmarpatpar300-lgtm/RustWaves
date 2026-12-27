@@ -14,6 +14,9 @@ use cpal::traits::DeviceTrait;
 
 use crate::fichas::Fecha;
 
+mod fuentes;
+pub use self::fuentes::*;
+
 /// La salida muda donde suena el celular: es la que el programa abre.
 pub const CABLE: &str = "rustwaves_interno";
 

@@ -6,9 +6,12 @@ use std::sync::Arc;
 use eframe::egui::epaint::{CubicBezierShape, PathShape, PathStroke};
 use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
 use eframe::egui::{
-    Align, Align2,Color32, Context, CornerRadius, CursorIcon, Event, EventFilter, FontData, FontDefinitions, FontFamily, FontId, Galley, Id,
-    Key, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Align, Align2, Color32, Context, CornerRadius, CursorIcon, Event, EventFilter, FontId, Galley, Id, Key, Painter, Pos2,
+    Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
+
+use super::letras;
+pub use super::letras::{cifra, codigo, fuerte, letra, marca, negrita, normal};
 
 pub const TEXTO: Color32 = Color32::WHITE;
 pub const SUAVE: Color32 = Color32::from_rgb(0xa3, 0xa3, 0xa3);
@@ -29,36 +32,41 @@ pub fn con_alfa(color: Color32, alfa: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, (alfa.clamp(0.0, 1.0) * 255.0) as u8)
 }
 
-/// La letra de Windows; si no está, queda la de egui.
-pub fn letras(ui: &eframe::egui::Context) {
-    let mut fuentes = FontDefinitions::default();
-    let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
-    let normal = fuentes.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    let mut negrita = normal.clone();
-    for (nombre, archivo) in [("segoe", "segoeui.ttf"), ("segoe-sb", "seguisb.ttf")] {
-        let Ok(datos) = std::fs::read(format!("{windir}\\Fonts\\{archivo}")) else { continue };
-        fuentes.font_data.insert(nombre.into(), FontData::from_owned(datos).into());
-        if nombre == "segoe" {
-            fuentes.families.entry(FontFamily::Proportional).or_default().insert(0, nombre.into());
-        } else {
-            negrita.insert(0, nombre.into());
-        }
-    }
-    fuentes.families.insert(FontFamily::Name("negrita".into()), negrita);
-    ui.set_fonts(fuentes);
+/// Cómo va lo escrito con esa letra. Todo pasa por aquí: la cursiva no se le
+/// puede pedir a la letra sola.
+pub fn formato(fuente: FontId, color: Color32) -> TextFormat {
+    TextFormat { italics: letras::inclinada(&fuente), font_id: fuente, color, ..Default::default() }
 }
 
-pub fn letra(tam: f32) -> FontId {
-    FontId::proportional(tam)
+/// Un texto que pasa de línea al llegar a `ancho`.
+pub fn trabajo(que: &str, fuente: FontId, color: Color32, ancho: f32) -> LayoutJob {
+    let mut trabajo = LayoutJob::default();
+    trabajo.wrap.max_width = ancho;
+    trabajo.append(que, 0.0, formato(fuente, color));
+    trabajo
 }
 
-pub fn negrita(tam: f32) -> FontId {
-    FontId::new(tam, FontFamily::Name("negrita".into()))
+/// Una línea lista para escribir.
+pub fn galera(ui: &Ui, que: &str, fuente: FontId, color: Color32) -> Arc<Galley> {
+    ui.painter().layout_job(trabajo(que, fuente, color, f32::INFINITY))
+}
+
+/// Lo mismo, en los renglones que pida `ancho`.
+pub fn galera_en(ui: &Ui, que: &str, fuente: FontId, color: Color32, ancho: f32) -> Arc<Galley> {
+    ui.painter().layout_job(trabajo(que, fuente, color, ancho))
 }
 
 /// Escribe una línea y devuelve lo que ocupó.
 pub fn texto(ui: &Ui, en: Pos2, ancla: Align2, que: &str, fuente: FontId, color: Color32) -> Rect {
-    ui.painter().text(en, ancla, que, fuente, color)
+    texto_con(ui.painter(), en, ancla, que, fuente, color)
+}
+
+/// Lo mismo, con un pintor que recorta.
+pub fn texto_con(pintor: &Painter, en: Pos2, ancla: Align2, que: &str, fuente: FontId, color: Color32) -> Rect {
+    let galera = pintor.layout_job(trabajo(que, fuente, color, f32::INFINITY));
+    let caja = ancla.anchor_size(en, galera.size());
+    pintor.galley(caja.min, galera, color);
+    caja
 }
 
 /// Un párrafo con su fuente y alto de línea, desde lo alto de `en`. Con
@@ -74,7 +82,9 @@ pub fn lineas(ui: &Ui, en: Pos2, ancho: f32, que: &str, (fuente, alto): (FontId,
 fn en_lineas(ui: &Ui, que: &str, (fuente, alto): (FontId, f32), color: Color32, ancho: f32, lado: Align) -> Arc<Galley> {
     let mut trabajo = LayoutJob { halign: lado, ..Default::default() };
     trabajo.wrap.max_width = ancho;
-    let formato = TextFormat { font_id: fuente, color, line_height: Some(alto), valign: Align::Center, ..Default::default() };
+    // Una letra agrandada necesita más aire entre renglones.
+    let alto = alto.max(fuente.size * 1.23);
+    let formato = TextFormat { line_height: Some(alto), valign: Align::Center, ..formato(fuente, color) };
     trabajo.append(que, 0.0, formato);
     ui.painter().layout_job(trabajo)
 }
@@ -94,14 +104,15 @@ pub fn equilibrado(ui: &Ui, en: Pos2, ancho: f32, que: &str, fuente: (FontId, f3
 /// Una línea lista para escribir: lo que no quepa en `ancho` acaba en puntos
 /// suspensivos.
 pub fn recortado(ui: &Ui, que: &str, fuente: FontId, color: Color32, ancho: f32) -> Arc<Galley> {
-    let mut trabajo = LayoutJob::simple_singleline(que.to_string(), fuente, color);
+    let mut trabajo = trabajo(que, fuente, color, ancho);
+    trabajo.break_on_newline = false;
     trabajo.wrap = TextWrapping::truncate_at_width(ancho);
     ui.painter().layout_job(trabajo)
 }
 
 /// Texto que puede pasar de línea, sin salirse de `ancho`. Devuelve su alto.
 pub fn parrafo(ui: &Ui, en: Pos2, ancho: f32, que: &str, fuente: FontId, color: Color32) -> f32 {
-    let galera = ui.painter().layout(que.to_string(), fuente, color, ancho);
+    let galera = galera_en(ui, que, fuente, color, ancho);
     let alto = galera.size().y;
     ui.painter().galley(en, galera, color);
     alto
@@ -142,9 +153,45 @@ pub fn raya(ui: &Ui, x: std::ops::RangeInclusive<f32>, y: f32) {
     ui.painter().hline(x, y, Stroke::new(1.0, velo(0.09)));
 }
 
+/// El fondo de algo que se elige. Devuelve si se tocó.
+pub fn opcion(ui: &Ui, id: &str, caja: Rect, elegida: bool) -> bool {
+    let (tocado, encima) = zona(ui, id, caja);
+    let (fondo, borde) = if elegida {
+        (velo(0.1), Color32::from_rgb(0x8a, 0x8a, 0x8a))
+    } else {
+        (velo(if encima { 0.09 } else { 0.045 }), FILO)
+    };
+    ui.painter().rect(caja, CornerRadius::same(8), fondo, Stroke::new(1.0, borde), StrokeKind::Inside);
+    aro(ui, id, caja, 8);
+    tocado && !elegida
+}
+
+pub fn radio(ui: &Ui, en: Pos2, elegida: bool) {
+    let (radio, trazo) = if elegida {
+        (3.0, Stroke::new(5.0, Color32::from_rgb(0xf2, 0xf2, 0xf2)))
+    } else {
+        (6.5, Stroke::new(1.5, Color32::from_rgb(0x66, 0x66, 0x66)))
+    };
+    ui.painter().circle_stroke(en, radio, trazo);
+}
+
+/// Un nombre que pone la persona o su equipo, con puntos suspensivos si no cabe.
+pub fn acortado(ui: &Ui, que: &str, fuente: &FontId, ancho: f32) -> String {
+    let cabe = |que: &str| galera(ui, que, fuente.clone(), TEXTO).size().x <= ancho;
+    let mut corto = que.to_string();
+    while !cabe(&corto) {
+        let queda = corto.chars().count().saturating_sub(2);
+        corto = que.chars().take(queda).collect::<String>().trim_end().to_string() + "…";
+        if queda == 0 {
+            break;
+        }
+    }
+    corto
+}
+
 /// Un texto naranja que hace algo.
 pub fn enlace(ui: &Ui, id: &str, en: Pos2, ancla: Align2, que: &str) -> bool {
-    let galera = ui.painter().layout_no_wrap(que.to_string(), letra(13.0), ENLACE);
+    let galera = galera(ui, que, letra(13.0), ENLACE);
     let rect = ancla.anchor_size(en, galera.size());
     let (tocado, encima) = zona(ui, id, rect.expand(4.0));
     ui.painter().galley(rect.min, galera, ENLACE);
@@ -169,7 +216,7 @@ pub fn boton(ui: &Ui, id: &str, rect: Rect, que: &str, tono: Tono) -> bool {
     };
     let borde = Stroke::new(1.0, if matches!(tono, Tono::Normal) { FILO } else { velo(0.09) });
     ui.painter().rect(rect, CornerRadius::same(6), fondo, borde, StrokeKind::Inside);
-    let fuente = if matches!(tono, Tono::Normal) { letra(14.0) } else { negrita(14.0) };
+    let fuente = if matches!(tono, Tono::Normal) { letra(14.0) } else { fuerte(14.0) };
     texto(ui, rect.center(), Align2::CENTER_CENTER, que, fuente, color);
     tocado
 }
@@ -184,7 +231,7 @@ pub fn boton_chico(ui: &Ui, id: &str, rect: Rect, que: &str, claro: bool, dibujo
         (velo(if encima { 0.09 } else { 0.045 }), FILO, TEXTO)
     };
     ui.painter().rect(rect, CornerRadius::same(redondez), fondo, Stroke::new(1.0, borde), StrokeKind::Inside);
-    let galera = ui.painter().layout_no_wrap(que.into(), if claro { negrita(13.0) } else { letra(13.0) }, color);
+    let galera = galera(ui, que, if claro { fuerte(13.0) } else { letra(13.0) }, color);
     let hueco = if dibujo.is_some() { 24.0 } else { 0.0 };
     let izq = rect.center().x - (galera.size().x + hueco) / 2.0;
     if let Some(dibujo) = dibujo {
@@ -197,7 +244,7 @@ pub fn boton_chico(ui: &Ui, id: &str, rect: Rect, que: &str, claro: bool, dibujo
 
 /// Lo que ocupa a lo ancho una línea.
 pub fn ancho_de(ui: &Ui, que: &str, fuente: FontId) -> f32 {
-    ui.painter().layout_no_wrap(que.into(), fuente, TEXTO).size().x
+    galera(ui, que, fuente, TEXTO).size().x
 }
 
 /// Lo puesto se ve claro y neutro: el naranja es solo la voz.
@@ -317,8 +364,8 @@ pub fn selector_de(
         };
         let color = con_alfa(color, apagado);
         let tam = if rect.height() < 34.0 { 12.0 } else { 13.5 };
-        let fuente = if esta { negrita(tam) } else { letra(tam) };
-        let galera = pintor.layout_no_wrap(o.texto.to_string(), fuente, color);
+        let fuente = if esta { fuerte(tam) } else { normal(tam) };
+        let galera = galera(ui, o.texto, fuente, color);
         // El punto ocupa menos que un dibujo.
         let (hueco, medio) = match o.icono {
             Some(Icono::Punto(_)) => (12.0, 3.0),
@@ -378,6 +425,8 @@ pub enum Icono {
     Conexion,
     Idioma,
     Teclado,
+    /// «Aa».
+    Letras,
     /// Los del menú junto al reloj: una ventana, los ajustes y apagar.
     Programa,
     Perillas,
@@ -619,6 +668,12 @@ pub fn icono(ui: &Ui, que: Icono, centro: Pos2, lado: f32, color: Color32) {
                 };
                 linea(&(0..=16).map(punto).collect::<Vec<_>>());
             }
+        }
+        Icono::Letras => {
+            linea(&[(2.0, 18.0), (7.2, 5.5), (12.4, 18.0)]);
+            linea(&[(3.9, 13.6), (10.5, 13.6)]);
+            pintor.circle_stroke(p(18.0, 14.6), 3.3 * e, trazo);
+            linea(&[(21.3, 10.8), (21.3, 18.2)]);
         }
         Icono::Punto(propio) => {
             pintor.circle_filled(centro, 3.0, propio);

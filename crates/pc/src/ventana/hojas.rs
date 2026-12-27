@@ -1,7 +1,7 @@
 //! «Ajustes»: la onda arriba y, debajo, la portada o una de sus páginas. Aquí
 //! va la portada y lo que las páginas tienen en común.
 
-use eframe::egui::{Align, Align2, Color32, CornerRadius, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{Align, Align2, Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use enlace::identidad::Huella;
 use enlace::voz::{Campos, Efecto, Voz as AjustesVoz};
 use novedad::Version;
@@ -68,7 +68,7 @@ impl Mesa<'_> {
     pub(super) fn nivel(&self, id: &str, caja: Rect, nombre: &str, valor: u8, nota: &str) -> Option<u8> {
         self.nombre(caja, 25.5, nombre);
         let en = pos2(caja.max.x - 16.0, caja.min.y + 26.0);
-        texto(self.ui, en, Align2::RIGHT_CENTER, &format!("{valor}%"), letra(12.0), SUAVE);
+        texto(self.ui, en, Align2::RIGHT_CENTER, &format!("{valor}%"), piezas::cifra(12.5), SUAVE);
         self.nota(caja, 16.0, 71.0, caja.width() - 32.0, nota);
         let via = Rect::from_min_size(caja.min + vec2(16.0, 38.0), vec2(caja.width() - 32.0, 18.0));
         piezas::deslizante(self.ui, id, via, valor, true)
@@ -113,33 +113,41 @@ impl Mesa<'_> {
         self.rotulo(168.0, que, Icono::Compartido, &alcance)
     }
 
-    pub(super) fn rotulo_de_pc(&self, y: f32, que: &str) {
-        self.rotulo(y, que, Icono::Pantalla, self.t.solo_pc);
+    pub(super) fn rotulo_de_pc(&self, y: f32, que: &str) -> (f32, f32) {
+        self.rotulo(y, que, Icono::Pantalla, self.t.solo_pc)
     }
 
-    /// Una opción con su explicación. Devuelve si se tocó.
-    pub(super) fn opcion(&self, id: &str, caja: Rect, (nombre, nota): Paso, elegida: bool, dibujo: bool) -> bool {
+    /// El fondo de algo que se elige. Devuelve si se tocó.
+    pub(super) fn ficha_de_opcion(&self, id: &str, caja: Rect, elegida: bool) -> bool {
+        piezas::opcion(self.ui, id, caja, elegida)
+    }
+
+    pub(super) fn radio(&self, en: Pos2, elegida: bool) {
+        piezas::radio(self.ui, en, elegida);
+    }
+
+    /// Una fila que lleva a otra página, con su nombre y cómo está.
+    pub(super) fn entrada(&self, id: &str, caja: Rect, nombre: &str, como: &str) -> bool {
+        let tocado = self.ficha_de_opcion(id, caja, false);
+        texto(self.ui, caja.min + vec2(16.0, 22.5), Align2::LEFT_CENTER, nombre, negrita(14.0), TEXTO);
+        self.nota(caja, 16.0, 43.5, caja.width() - 56.0, como);
+        let gris = Color32::from_rgb(0x8a, 0x8a, 0x8a);
+        piezas::icono(self.ui, Icono::Seguir, pos2(caja.max.x - 23.0, caja.center().y), 16.0, gris);
+        tocado
+    }
+
+    /// Una opción con su explicación, con el nombre a `baja` de lo alto. Devuelve
+    /// si se tocó.
+    pub(super) fn opcion(&self, id: &str, caja: Rect, (nombre, nota): Paso, elegida: bool, baja: f32) -> bool {
         let ui = self.ui;
-        let (tocado, encima) = piezas::zona(ui, id, caja);
-        let (fondo, borde) = if elegida {
-            (velo(0.1), Color32::from_rgb(0x8a, 0x8a, 0x8a))
-        } else {
-            (velo(if encima { 0.09 } else { 0.045 }), piezas::FILO)
-        };
-        ui.painter().rect(caja, CornerRadius::same(8), fondo, Stroke::new(1.0, borde), StrokeKind::Inside);
-        piezas::aro(ui, id, caja, 8);
-        let y = caja.min.y + if dibujo { 151.0 } else { 26.5 };
+        let tocado = self.ficha_de_opcion(id, caja, elegida);
+        let y = caja.min.y + baja;
         texto(ui, pos2(caja.min.x + 16.0, y), Align2::LEFT_CENTER, nombre, negrita(14.0), TEXTO);
-        let aro = pos2(caja.max.x - 24.0, y);
-        if elegida {
-            ui.painter().circle_stroke(aro, 3.0, Stroke::new(5.0, Color32::from_rgb(0xf2, 0xf2, 0xf2)));
-        } else {
-            ui.painter().circle_stroke(aro, 6.5, Stroke::new(1.5, Color32::from_rgb(0x66, 0x66, 0x66)));
-        }
+        self.radio(pos2(caja.max.x - 24.0, y), elegida);
         let color = if elegida { NOTA_ELEGIDA } else { SUAVE };
         let en = pos2(caja.min.x + 16.0, y + 18.0);
         piezas::lineas(ui, en, caja.width() - 32.0, nota, (letra(12.5), 17.0), color, Align::Min);
-        tocado && !elegida
+        tocado
     }
 
     /// Tres opciones a lo ancho.
@@ -148,7 +156,7 @@ impl Mesa<'_> {
         let mut tocada = None;
         for (i, que) in lista.into_iter().enumerate() {
             let caja = self.en((ancho + 8.0) * i as f32, ARRIBA, ancho, 114.0);
-            if self.opcion(&format!("{id}{i}"), caja, que, i == elegida, false) {
+            if self.opcion(&format!("{id}{i}"), caja, que, i == elegida, 26.5) {
                 tocada = Some(i);
             }
         }
@@ -192,7 +200,7 @@ impl Ventana {
         ui.multiply_opacity(self.transito.pagina(ui.ctx()));
         let mesa = Mesa { ui: &ui, cuerpo, t, v, voz, elegido, en_linea };
         // Sin celular no hay de quién guardar ajustes de voz.
-        let de_voz = !matches!(hoja, Hoja::Portada | Hoja::Ventana | Hoja::Atajo);
+        let de_voz = matches!(hoja, Hoja::Voz | Hoja::Ruido | Hoja::Fino | Hoja::Efectos | Hoja::Conexion);
         if de_voz && elegido.is_none() {
             let caja = mesa.tarjeta(0.0, 168.0, ANCHO, 264.0);
             texto(&ui, caja.center(), Align2::CENTER_CENTER, t.sin_cel, letra(13.0), SUAVE);
@@ -214,6 +222,18 @@ impl Ventana {
             }
             Hoja::Atajo => {
                 self.hoja_atajo(&mesa);
+                None
+            }
+            Hoja::Letras => {
+                self.hoja_letras(&mesa);
+                None
+            }
+            Hoja::Partes => {
+                self.hoja_partes(&mesa);
+                None
+            }
+            Hoja::OtraFuente => {
+                self.hoja_otra(&mut ui, cuerpo, t);
                 None
             }
         };
@@ -243,7 +263,7 @@ impl Ventana {
         ];
         let mut abrir = None;
         for (i, (hoja, icono, como)) in estados.into_iter().enumerate() {
-            let caja = m.en(190.0 * i as f32, ARRIBA, 182.0, 116.0);
+            let caja = m.en(190.0 * i as f32, ARRIBA, 182.0, FICHA);
             // Sin celular no hay nada que contar.
             let como = if m.elegido.is_some() { como.as_str() } else { "—" };
             let vuelve = self.transito.vuelve(m.ui.ctx(), hoja);
@@ -253,38 +273,34 @@ impl Ventana {
             self.transito.anotar_ficha(hoja, caja);
         }
 
-        m.rotulo_de_pc(328.0, "RustWaves");
-        // En Windows son tres: en medio va el atajo, y las demás se estrechan.
-        let atajo = cfg!(windows);
-        let ancho = if atajo { (ANCHO - 16.0) / 3.0 } else { MITAD };
-        let caja = m.en(0.0, 356.0, ancho, 76.0);
-        let como = if atajo {
-            h.lengua.to_string()
+        m.rotulo_de_pc(308.0, "RustWaves");
+        let teclas = if self.ajustes.atajo && !self.atajo_ocupado {
+            self.ajustes.teclas.nombres().join(" + ")
         } else {
-            format!("{} · {}", h.lengua, h.se_abre[usize::from(!self.inicio)])
+            h.apagado.into()
         };
-        let vuelve = self.transito.vuelve(m.ui.ctx(), Hoja::Ventana);
-        if ficha(m.ui, caja, Icono::Idioma, h.nombre(Hoja::Ventana), (&como, false), vuelve) {
-            abrir = Some(Pagina::Ajustes(Hoja::Ventana));
+        let mut suyas = vec![
+            (Hoja::Ventana, Icono::Idioma, h.lengua.to_string()),
+            (Hoja::Letras, Icono::Letras, m.letras_ahora(self.ajustes.letras)),
+        ];
+        // Solo en Windows hay atajo.
+        if cfg!(windows) {
+            suyas.insert(1, (Hoja::Atajo, Icono::Teclado, teclas));
         }
-        self.transito.anotar_ficha(Hoja::Ventana, caja);
-        if atajo {
-            let caja = m.en(ancho + 8.0, 356.0, ancho, 76.0);
-            let como = if self.ajustes.atajo && !self.atajo_ocupado {
-                self.ajustes.teclas.nombres().join(" + ")
-            } else {
-                h.apagado.into()
-            };
-            let vuelve = self.transito.vuelve(m.ui.ctx(), Hoja::Atajo);
-            if ficha(m.ui, caja, Icono::Teclado, h.nombre(Hoja::Atajo), (&como, false), vuelve) {
-                abrir = Some(Pagina::Ajustes(Hoja::Atajo));
+        let cuantas = suyas.len() as f32 + 1.0;
+        let ancho = (ANCHO - 8.0 * (cuantas - 1.0)) / cuantas;
+        for (i, (hoja, icono, como)) in suyas.into_iter().enumerate() {
+            let caja = m.en((ancho + 8.0) * i as f32, 336.0, ancho, FICHA);
+            let vuelve = self.transito.vuelve(m.ui.ctx(), hoja);
+            if ficha(m.ui, caja, icono, h.nombre(hoja), (&como, false), vuelve) {
+                abrir = Some(Pagina::Ajustes(hoja));
             }
-            self.transito.anotar_ficha(Hoja::Atajo, caja);
+            self.transito.anotar_ficha(hoja, caja);
         }
-        let caja = m.en(ANCHO - ancho, 356.0, ancho, 76.0);
+        let caja = m.en(ANCHO - ancho, 336.0, ancho, FICHA);
         let nueva = self.version_nueva();
         let como = match nueva {
-            Some(version) => format!("{} {version}", t.novedad.hay),
+            Some(version) => format!("{} {version}", h.nueva),
             None => format!("{} {}", t.version, Version::ESTA),
         };
         if ficha(m.ui, caja, Icono::Info, t.guia.acerca, (&como, nueva.is_some()), 0.0) {
@@ -296,26 +312,33 @@ impl Ventana {
     }
 }
 
-/// Una entrada de la portada: alta, con el dibujo encima, o ancha, con él al
-/// lado. Con `nuevo` lleva el punto naranja. Devuelve si se tocó.
+/// Lo alto de una entrada de la portada.
+const FICHA: f32 = 96.0;
+
+/// Una entrada de la portada, con el dibujo encima. Con `nuevo` lleva el punto
+/// naranja. Devuelve si se tocó.
 fn ficha(ui: &Ui, caja: Rect, icono: Icono, nombre: &str, (como, nuevo): (&str, bool), vuelve: f32) -> bool {
     let (tocado, encima) = piezas::zona(ui, nombre, caja);
-    let ancha = caja.width() > 200.0;
     let fondo = velo((if encima { 0.09f32 } else { 0.045 }).max(0.045 + 0.09 * vuelve));
     let borde = Stroke::new(1.0, piezas::FILO);
     ui.painter().rect(caja, CornerRadius::same(8), fondo, borde, StrokeKind::Inside);
     piezas::aro(ui, nombre, caja, 8);
     let en = |x: f32, y: f32| caja.min + vec2(x, y);
-    let (dibujo, x, y, sigue) = if ancha { (38.0, 56.0, 28.0, 38.0) } else { (28.0, 16.0, 71.5, 25.5) };
-    piezas::icono(ui, icono, en(28.0, dibujo), 24.0, NOMBRE);
-    piezas::icono(ui, Icono::Seguir, pos2(caja.max.x - 23.0, caja.min.y + sigue), 16.0, Color32::from_rgb(0x8a, 0x8a, 0x8a));
-    texto(ui, en(x, y), Align2::LEFT_CENTER, nombre, negrita(14.0), TEXTO);
+    let (x, y) = (16.0, 54.0);
+    piezas::icono(ui, icono, en(28.0, 25.0), 24.0, NOMBRE);
+    piezas::icono(ui, Icono::Seguir, pos2(caja.max.x - 23.0, caja.min.y + 23.0), 16.0, Color32::from_rgb(0x8a, 0x8a, 0x8a));
+    // Con una letra más grande, lo que no cabe se recorta dentro de la ficha.
+    let linea = |x: f32, y: f32, que: &str, fuente, color| {
+        let escrito = piezas::recortado(ui, que, fuente, color, caja.width() - x - 12.0);
+        ui.painter().galley(en(x, y - escrito.size().y / 2.0), escrito, color);
+    };
+    linea(x, y, nombre, negrita(14.0), TEXTO);
     let (x, color) = if nuevo {
-        ui.painter().circle_filled(en(x + 3.5, y + 22.0), 3.5, VOZ);
+        ui.painter().circle_filled(en(x + 3.5, y + 21.0), 3.5, VOZ);
         (x + 14.0, TEXTO)
     } else {
         (x, SUAVE)
     };
-    texto(ui, en(x, y + 22.0), Align2::LEFT_CENTER, como, letra(12.0), color);
+    linea(x, y + 21.0, como, letra(12.0), color);
     tocado
 }

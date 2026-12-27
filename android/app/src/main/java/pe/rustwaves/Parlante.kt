@@ -21,6 +21,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -36,9 +37,29 @@ class Parlante : Service() {
     /** Hasta qué «escuchar» de [pedidos] llegó a este servicio. */
     private var atendido = 0
 
-    /** Otra app pidió el sonido un momento (una llamada, un aviso hablado). */
+    /** Otra app tiene el sonido y la PC espera callada. */
     @Volatile private var pausa = false
+
+    /**
+     * Android calla, un instante después de empezar la llamada, lo que ya sonaba:
+     * hace falta una pista nueva, una vez en cada una, también si llega encima de otra.
+     */
+    @Volatile private var renovar = false
+    private var renovada = false
+
+    /** El modo de la última mirada, y desde cuándo está así o es de otra app el sonido. */
+    private var modoVisto = AudioManager.MODE_NORMAL
+    private var cambio = 0L
     private var foco: AudioFocusRequest? = null
+
+    /** Quién tiene el sonido (0 aquí, 1 lo devolverá, 2 otra app) y desde cuándo. */
+    private var duenio = 0
+    private var quitado = 0L
+
+    /** En la última mirada había una llamada y el sonido era suyo. */
+    private var venia = false
+    private val reloj = Handler(Looper.getMainLooper())
+    private val vigia = Runnable { decidir() }
     private var despierto: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
 
@@ -79,6 +100,7 @@ class Parlante : Service() {
 
     override fun onDestroy() {
         seguir.set(false)
+        reloj.removeCallbacks(vigia)
         // Un «escuchar» pedido después es de otro servicio: no se deshace.
         if (atendido == pedidos) {
             Enlace.oyendo = false
@@ -108,14 +130,15 @@ class Parlante : Service() {
             .setOnAudioFocusChangeListener { cambio ->
                 // Ya apagado, quien le quita el foco puede ser el siguiente parlante.
                 if (sigue.get()) when (cambio) {
-                    // Otra app se queda con el sonido: se apaga, no se pelea.
-                    AudioManager.AUDIOFOCUS_LOSS -> callar(this)
-                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> pausa = true
-                    AudioManager.AUDIOFOCUS_GAIN -> pausa = false
+                    AudioManager.AUDIOFOCUS_LOSS -> pasa(2)
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> pasa(1)
+                    AudioManager.AUDIOFOCUS_GAIN -> pasa(0)
                 }
             }
             .build()
-        val pista = if (audio.requestAudioFocus(pedido) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) pista() else null
+        val dado = audio.requestAudioFocus(pedido) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        // En una llamada Android no lo da, y aun así se puede sonar.
+        val pista = if (dado || Enlace.hayLlamada(this)) pista() else null
         if (pista == null) {
             Enlace.aviso = Aviso.PARLANTE
             Enlace.oir(false)
@@ -129,12 +152,51 @@ class Parlante : Service() {
         wifi = getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "rustwaves:parlante")
             .apply { acquire() }
-        pausa = false
         seguir = sigue
         Enlace.oyendo = true
+        pasa(if (dado) 0 else 2)
         val suyo = inicio
         // Suena cuando acabe el anterior: dos hilos a la vez se quitarían las tramas.
         hilo = Thread({ tocar(pista, sigue, suyo) }, "parlante").also { Enlace.sonido.execute(it::start) }
+    }
+
+    private fun pasa(a: Int) {
+        duenio = a
+        renovada = false
+        quitado = SystemClock.elapsedRealtime()
+        cambio = quitado
+        decidir()
+    }
+
+    /** Suena, espera o se apaga. Mientras el sonido sea de otra app, se vuelve a mirar. */
+    private fun decidir() {
+        reloj.removeCallbacks(vigia)
+        val ahora = SystemClock.elapsedRealtime()
+        val modo = audio.mode
+        if (modo != modoVisto) {
+            modoVisto = modo
+            cambio = ahora
+            renovada = false
+        }
+        when (Nativo.enLlamada(modo, duenio, venia, ahora - quitado)) {
+            0 -> {
+                if (duenio != 0 && !renovada && ahora - cambio >= CALLA_MS) {
+                    renovar = true
+                    renovada = true
+                }
+                pausa = false
+            }
+            1 -> pausa = true
+            // Otra app se queda con el sonido: se apaga, no se pelea.
+            2 -> return callar(this)
+            else -> {
+                duenio = if (foco?.let(audio::requestAudioFocus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) 0 else 2
+                quitado = ahora
+                pausa = duenio != 0
+            }
+        }
+        venia = duenio != 0 && modo != AudioManager.MODE_NORMAL
+        if (duenio != 0) reloj.postDelayed(vigia, 250)
     }
 
     /** `null` si el sistema no la abre. */
@@ -157,19 +219,24 @@ class Parlante : Service() {
         }.getOrNull()
     }
 
-    private fun tocar(pista: AudioTrack, sigue: AtomicBoolean, suyo: Int) {
+    private fun tocar(primera: AudioTrack, sigue: AtomicBoolean, suyo: Int) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
         // Cabe la trama más larga que entrega el reloj.
         val trama = ShortArray(1200)
         val silencio = ShortArray(TRAMA)
+        var pista = primera
         try {
-            // Se empieza con la pista llena de silencio: desde aquí ella marca el
-            // paso y se pide una trama por cada una que suena.
-            val lleno = ShortArray(pista.bufferSizeInFrames * 2)
-            pista.write(lleno, 0, lleno.size, AudioTrack.WRITE_NON_BLOCKING)
-            pista.play()
+            arrancar(pista)
             // La PC o un corte lo apagan: se deja de tocar.
             while (sigue.get() && Enlace.parlante == 1) {
+                if (renovar) {
+                    renovar = false
+                    pista()?.let { nueva ->
+                        pista.release()
+                        pista = nueva
+                        arrancar(nueva)
+                    }
+                }
                 val salen = if (pausa) 0 else Nativo.sonido(Enlace.id, trama)
                 val escritas = if (salen > 0) pista.write(trama, 0, salen) else pista.write(silencio, 0, TRAMA)
                 if (escritas < 0) {
@@ -187,6 +254,16 @@ class Parlante : Service() {
         }
         // Con el número de arranque, un «escuchar» recién llegado no se pierde.
         if (sigue.get()) Handler(Looper.getMainLooper()).post { stopSelfResult(suyo) }
+    }
+
+    /**
+     * Con la pista llena de silencio: desde aquí ella marca el paso y se pide una
+     * trama por cada una que suena.
+     */
+    private fun arrancar(pista: AudioTrack) {
+        val lleno = ShortArray(pista.bufferSizeInFrames * 2)
+        pista.write(lleno, 0, lleno.size, AudioTrack.WRITE_NON_BLOCKING)
+        pista.play()
     }
 
     private fun notificacion(): Notification {
@@ -218,6 +295,9 @@ class Parlante : Service() {
 
         /** 10 ms de dos lados. */
         private const val TRAMA = 960
+
+        /** Más de lo que Android tarda en callar lo que ya sonaba. */
+        private const val CALLA_MS = 500L
         private const val TOPE_MS = 12 * 60 * 60 * 1000L
 
         /** Cuántas veces se pidió escuchar. Solo en el hilo principal. */

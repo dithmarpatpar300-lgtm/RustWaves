@@ -1,6 +1,6 @@
 //! Lo que se lee, en español y en inglés.
 
-use super::{actualizar_textos, cable_textos, conecta_textos, guia_textos, hojas_textos, menu};
+use super::{actualizar_textos, cable_textos, conecta_textos, guia_textos, hojas_textos, letras_textos, menu};
 
 /// El texto de cada sistema: en Linux no se habla de lo que es de Windows.
 pub(super) const fn aqui<T: Copy>(windows: T, linux: T) -> T {
@@ -19,6 +19,7 @@ pub struct Textos {
     pub cable: &'static cable_textos::TextosCable,
     pub hojas: &'static hojas_textos::TextosHojas,
     pub novedad: &'static actualizar_textos::TextosActualizar,
+    pub letras: &'static letras_textos::TextosLetras,
     pub menu: &'static menu::TextosMenu,
     pub parlante: &'static str,
     pub t_par_no: &'static str,
@@ -49,6 +50,8 @@ pub struct Textos {
     pub pie_apps: &'static str,
     /// Cómo está una app: sonando o no.
     pub app_estado: [&'static str; 2],
+    /// «A, B y 2 más».
+    pub y_mas: [&'static str; 2],
     /// En la columna de la derecha, sin ninguna y detrás de «2», «3»…
     pub ninguna_app: &'static str,
     pub apps: &'static str,
@@ -209,6 +212,7 @@ const ES: Textos = Textos {
     cable: &cable_textos::ES,
     hojas: &hojas_textos::ES,
     novedad: &actualizar_textos::ES,
+    letras: &letras_textos::ES,
     menu: &menu::ES,
     parlante: "Parlante",
     t_par_no: "El celular no está escuchando",
@@ -233,6 +237,7 @@ const ES: Textos = Textos {
     nada_suena: "Nada está sonando en la PC.\nPon algo y aparecerá aquí.",
     pie_apps: "Al apagar, cada app recupera su volumen.",
     app_estado: ["Sonando", "Sin sonido"],
+    y_mas: ["y", "más"],
     ninguna_app: "Ninguna app",
     apps: "apps",
     sentidos: ["PC → celular", "Celular → PC"],
@@ -375,6 +380,7 @@ const EN: Textos = Textos {
     cable: &cable_textos::EN,
     hojas: &hojas_textos::EN,
     novedad: &actualizar_textos::EN,
+    letras: &letras_textos::EN,
     menu: &menu::EN,
     parlante: "Speaker",
     t_par_no: "The phone isn't listening",
@@ -399,6 +405,7 @@ const EN: Textos = Textos {
     nada_suena: "Nothing is playing on the PC.\nPlay something and it will show up here.",
     pie_apps: "When you turn this off, each app gets its volume back.",
     app_estado: ["Playing", "Quiet"],
+    y_mas: ["and", "more"],
     ninguna_app: "No app",
     apps: "apps",
     sentidos: ["PC → phone", "Phone → PC"],

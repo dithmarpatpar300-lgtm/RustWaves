@@ -19,6 +19,7 @@ mod deshacer;
 mod guia;
 mod guia_textos;
 mod hoja_atajo;
+mod hoja_letras;
 mod hoja_opciones;
 mod hoja_ruido;
 mod hoja_ventana;
@@ -28,6 +29,8 @@ mod hojas_textos;
 mod informe;
 mod isla;
 mod lado;
+pub(crate) mod letras;
+mod letras_textos;
 mod llegada;
 mod menu;
 mod ondas;
@@ -41,6 +44,7 @@ pub(crate) mod textos;
 #[cfg(test)]
 mod toques;
 mod transicion;
+mod tus_fuentes;
 mod voz;
 
 use std::collections::BTreeMap;
@@ -60,7 +64,8 @@ use self::ajustes::Ajustes;
 use self::celulares::{DESPEDIDA, Tarjeta};
 use self::deshacer::Deshacer;
 use self::pasos::Mirando;
-use self::piezas::{Icono, SUAVE, TEXTO, VOZ, letra, texto, velo};
+use self::letras::{Letras, Muestra, Parte as ParteDeLetras};
+use self::piezas::{Icono, SUAVE, TEXTO, VOZ, marca, texto, velo};
 use self::senal::{Desde, Medida, Voz, analizar};
 use self::sitios::{Pagina, Parte, Pila};
 use self::textos::Textos;
@@ -302,14 +307,25 @@ pub struct Ventana {
     /// Si una dirección es la del internet que comparte un celular por USB.
     es_usb: fn(IpAddr) -> bool,
     cable: cable::Cable,
+    /// Las letras que ya tiene egui, y cuál se ajusta en «Por partes».
+    letras_puestas: (Letras, Muestra),
+    parte: ParteDeLetras,
+    /// «Tus fuentes», mientras se mira.
+    tus_fuentes: Option<tus_fuentes::TusFuentes>,
+    /// El tamaño que ya tiene la ventana, de `TAMANOS`, y a dónde va al cambiarlo.
+    agrandada: usize,
+    lugar_nuevo: Option<egui::Pos2>,
 }
 
 impl Ventana {
     pub fn nueva(cc: &eframe::CreationContext, fuente: Box<dyn Fuente>, carpeta: PathBuf, pestana: Pestana) -> Ventana {
-        piezas::letras(&cc.egui_ctx);
+        let ajustes = Ajustes::cargar(&carpeta);
+        letras::poner(&cc.egui_ctx, ajustes.letras, Muestra::Nada);
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         cc.egui_ctx.all_styles_mut(|s| s.interaction.selectable_labels = false);
-        let ajustes = Ajustes::cargar(&carpeta);
+        // El tamaño se elige en «Letras»; con las teclas, lo dibujado no cabría.
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        cc.egui_ctx.set_zoom_factor(f32::from(letras::TAMANOS[ajustes.letras.tamano]) / 100.0);
         Ventana::con(fuente, carpeta, pestana, ajustes, plataforma::mica(), plataforma::inicia_con_la_sesion())
     }
 
@@ -322,6 +338,11 @@ impl Ventana {
         inicio: bool,
     ) -> Ventana {
         Ventana {
+            letras_puestas: (ajustes.letras, Muestra::Nada),
+            parte: ParteDeLetras::Titulos,
+            tus_fuentes: None,
+            agrandada: 0,
+            lugar_nuevo: None,
             fuente,
             ajustes,
             carpeta,
@@ -429,6 +450,8 @@ impl Ventana {
         let camino: &[Hoja] = match hoja {
             Hoja::Portada => &[Hoja::Portada],
             Hoja::Fino => &[Hoja::Portada, Hoja::Ruido, Hoja::Fino],
+            Hoja::Partes => &[Hoja::Portada, Hoja::Letras, Hoja::Partes],
+            Hoja::OtraFuente => &[Hoja::Portada, Hoja::Letras, Hoja::Partes, Hoja::OtraFuente],
             _ => &[Hoja::Portada, hoja],
         };
         self.pila = Pila::con(&camino.iter().map(|&h| Pagina::Ajustes(h)).collect::<Vec<_>>());
@@ -488,6 +511,7 @@ impl Ventana {
 
     /// Lo que se atiende en cada pase, se vea o no la ventana.
     fn seguir(&mut self, ctx: &egui::Context) {
+        self.agrandar(ctx);
         let mut salir = self.atender_menu(ctx);
         while let Some(evento) = self.reloj.as_ref().and_then(|r| r.evento()) {
             match evento {
@@ -598,7 +622,7 @@ impl Ventana {
         }
         let medio = rect.center().y;
         piezas::hilo_min(ui, pos2(rect.min.x + 22.0, medio), 16.0, VOZ);
-        texto(ui, pos2(rect.min.x + 38.0, medio), Align2::LEFT_CENTER, "RustWaves", letra(12.0), TEXTO);
+        texto(ui, pos2(rect.min.x + 38.0, medio), Align2::LEFT_CENTER, "RustWaves", marca(13.0), TEXTO);
         match self.pila.arriba() {
             Some(pagina) => self.volver_y_titulo(ui, rect, t, pagina),
             None if self.emparejando => self.momentos(ui, rect.min.x + 200.0, medio, t, v),
@@ -706,6 +730,7 @@ impl Ventana {
     fn dibujar(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         piezas::seguir_teclado(&ctx);
+        self.seguir_letras(&ctx);
         let vista = self.fuente.vista();
         let t = self.ajustes.idioma.textos();
         let momento = Momento::de(&vista, self.fuente.mezcla().modo(), self.saliendo.is_some());
@@ -849,6 +874,9 @@ pub fn abrir(mut opciones: Opciones) -> Result<(), String> {
         return Ok(());
     }
     let mut como = como_abrir();
+    let tamano = Ajustes::cargar(&carpeta).letras.tamano;
+    let mide = egui::Vec2::from(TAMANO) * f32::from(letras::TAMANOS[tamano]) / 100.0;
+    como.viewport = como.viewport.with_inner_size(mide).with_min_inner_size(mide).with_max_inner_size(mide);
     // Al iniciar sesión no se le quita el teclado a nadie.
     como.viewport.active = Some(!opciones.escondida);
     eframe::run_native(

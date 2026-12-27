@@ -7,7 +7,7 @@ use jni::errors::{Error, ThrowRuntimeExAndDefault};
 use jni::objects::{JByteArray, JObject, JShortArray, JString};
 use jni::sys::{jboolean, jint, jlong};
 
-use crate::{envio, microfono, novedades, puerta};
+use crate::{envio, letra, llamada, microfono, novedades, puerta};
 
 fn fallo(e: enlace::Error) -> Error {
     Error::ParseFailed(e.to_string())
@@ -103,6 +103,32 @@ pub extern "system" fn Java_pe_rustwaves_Nativo_control<'a>(
 ) -> JString<'a> {
     env.with_env(|env| -> Result<_, Error> { JString::from_str(env, puerta::control(id)) })
         .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Lo que dice de sí un archivo de fuente; vacío, no sirve.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_leerFuente<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    datos: JByteArray<'a>,
+) -> JString<'a> {
+    env.with_env(|env| -> Result<_, Error> {
+        let datos = env.convert_byte_array(&datos)?;
+        JString::from_str(env, letra::en_renglones(&datos))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_enLlamada<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    modo: jint,
+    foco: jint,
+    venia: jboolean,
+    desde_ms: jlong,
+) -> jint {
+    llamada::en_numeros(modo, foco, venia, desde_ms)
 }
 
 /// `null` si esa carátula no está.

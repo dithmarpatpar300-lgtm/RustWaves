@@ -13,7 +13,7 @@ use eframe::egui::{Align, Align2, Color32, CornerRadius, Pos2, Rect, Stroke, Str
 use super::conecta::{AJUSTE_RED, dos_lineas, sello};
 use super::configurar::derecha;
 use super::guia::{abrir_web, codigo, sin_codigo};
-use super::piezas::{self, BUENA, Icono, SUAVE, TEXTO, VOZ, ancho_de, boton_chico, letra, negrita, texto, velo};
+use super::piezas::{self, BUENA, Icono, SUAVE, TEXTO, VOZ, ancho_de, boton_chico, fuerte, letra, negrita, texto, velo};
 use super::textos::Textos;
 use super::Ventana;
 use crate::conecta::{self, Categoria, Sello};
@@ -71,7 +71,7 @@ impl Ventana {
             if publica && n == 2 {
                 sello(ui, en, Sello::Mal);
                 let que = t.conecta.cambiar;
-                let largo = ancho_de(ui, que, negrita(13.0)) + 32.0;
+                let largo = ancho_de(ui, que, fuerte(13.0)) + 32.0;
                 let zona = Rect::from_min_size(pos2(izq.max.x - 16.0 - largo, medio - 16.0), vec2(largo, 32.0));
                 if boton_chico(ui, "cable-red", zona, que, true, None, 8) {
                     abrir_web(AJUSTE_RED);
@@ -171,7 +171,7 @@ impl Ventana {
                 linea(ui, pos2(centro, der.min.y + 276.0), c.ultimo, negrita(16.0), TEXTO);
                 linea(ui, pos2(centro, der.min.y + 301.0), c.lee, letra(12.5), SUAVE);
                 let vence = format!("{} {}:{:02}.", c.vence, s / 60, s % 60);
-                linea(ui, pos2(centro, der.min.y + 319.0), &vence, letra(12.5), SUAVE);
+                linea(ui, pos2(centro, der.min.y + 319.0), &vence, piezas::cifra(12.5), SUAVE);
             }
             _ => {
                 let que = match v.codigo_fallido {
@@ -215,8 +215,8 @@ fn si_no_aparece(ui: &Ui, der: Rect, t: &Textos) {
     let ancho = der.width() - 68.0;
     let mut y = der.min.y + 64.0;
     for (i, (nombre, dice)) in c.ayudas.into_iter().enumerate() {
-        let filas = ui.painter().layout(dice.to_string(), letra(12.5), SUAVE, ancho).rows.len();
-        let nombres = ui.painter().layout(nombre.to_string(), negrita(13.5), TEXTO, ancho).rows.len();
+        let filas = piezas::galera_en(ui, dice, letra(12.5), SUAVE, ancho).rows.len();
+        let nombres = piezas::galera_en(ui, nombre, negrita(13.5), TEXTO, ancho).rows.len();
         let alto = 20.0 * nombres as f32 + 18.0 * filas as f32;
         let en = pos2(x + 12.0, y + alto / 2.0);
         ui.painter().circle_filled(en, 12.0, velo(0.07));

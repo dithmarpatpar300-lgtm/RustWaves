@@ -28,6 +28,7 @@ use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInst
 use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
 use windows::core::{HSTRING, Result as Hecho};
 
+use super::foobar;
 use super::{Barras, Encargo, Pedido, Pedir, Sonando, al_celular, cabe, escoger, legible, mover_programa};
 use crate::cerrojo;
 use crate::porapp::{Mezclador, Sesiones, copiado};
@@ -36,6 +37,8 @@ use crate::porapp::{Mezclador, Sesiones, copiado};
 const SALTO_VALE: Duration = Duration::from_secs(10);
 /// Cada cuánto se miran los volúmenes, y si algo suena.
 const VOLUMENES: Duration = Duration::from_millis(250);
+/// Cada cuánto se mira por dónde va foobar2000, que no avisa.
+const FOOBAR: Duration = Duration::from_secs(1);
 /// Lo que se espera a que Windows entregue sus controles, y una carátula.
 const PLAZO: Duration = Duration::from_secs(2);
 /// Una carátula que tarda más que esto se quedó colgada en el programa: las
@@ -143,6 +146,8 @@ struct Oido {
     /// A dónde se le hizo saltar, y cuándo: hay programas que tardan en decirlo.
     salto: Option<(u32, Instant)>,
     reproductor: Reproductor,
+    /// Solo en foobar2000: por dónde va, sacado de su ventana.
+    reloj: Option<foobar::Reloj>,
     avisos: [Option<i64>; 3],
 }
 
@@ -167,7 +172,8 @@ impl Oido {
         ]
         .map(Result::ok);
         pedir_datos(id, &reproductor, a);
-        Oido { id, aumid, nombre, datos, salto: None, reproductor, avisos }
+        let reloj = foobar::es_foobar(&aumid).then(foobar::Reloj::default);
+        Oido { id, aumid, nombre, datos, salto: None, reproductor, reloj, avisos }
     }
 
     fn suena(&self) -> bool {
@@ -183,7 +189,8 @@ impl Oido {
         let info = self.reproductor.GetPlaybackInfo().ok()?;
         let suena = info.PlaybackStatus().ok()? == Marcha::Playing;
         let botones = info.Controls().ok()?;
-        let (va, dura, edad) = self.linea().unwrap_or_default();
+        let (de_windows, de_su_ventana) = (self.linea(), self.de_su_ventana(ahora));
+        let (va, dura, edad) = de_su_ventana.or(de_windows).unwrap_or_default();
         let marca = ahora.checked_sub(edad);
         let (va, marca) = match self.salto {
             Some((ms, cuando)) if marca < Some(cuando) && ahora < cuando + SALTO_VALE => (ms, Some(cuando)),
@@ -195,7 +202,7 @@ impl Oido {
             pausa: if suena { botones.IsPauseEnabled() } else { botones.IsPlayEnabled() }.unwrap_or(false),
             anterior: botones.IsPreviousEnabled().unwrap_or(false),
             siguiente: botones.IsNextEnabled().unwrap_or(false),
-            salta: dura != 0 && botones.IsPlaybackPositionEnabled().unwrap_or(false),
+            salta: dura != 0 && (de_su_ventana.is_some() || botones.IsPlaybackPositionEnabled().unwrap_or(false)),
             caratula,
             va,
             dura,
@@ -204,6 +211,16 @@ impl Oido {
             artista: self.datos.artista.clone(),
         };
         Some(Sonando { medio, marca })
+    }
+
+    /// Como `linea`, si el programa no se lo dice a Windows y se sabe leer.
+    fn de_su_ventana(&self, ahora: Instant) -> Option<(u32, u32, Duration)> {
+        let reloj = self.reloj.as_ref()?;
+        // Con un complemento sí lo dice, y mejor.
+        if self.linea().is_some_and(|(_, dura, _)| dura != 0) {
+            return None;
+        }
+        reloj.leer(ahora)
     }
 
     /// Lo que hay que pedirle a Windows para ir a `ms`, si el programa deja; no
@@ -418,7 +435,7 @@ impl Mirador {
             aviso.notify_one();
         };
         let suyo = if programa == 0 { self.actual() } else { self.oidos.iter().find(|o| o.id == programa) };
-        let (mut pedido, cuando) = (None, Instant::now());
+        let (mut pedido, mut a_mano, cuando) = (None, false, Instant::now());
         if let Some(oido) = suyo.filter(|_| cuando < limite) {
             self.encargo.mezcla.si_puede(&self.encargo.par, || {
                 pedido = match orden {
@@ -426,6 +443,10 @@ impl Mirador {
                     Orden::Seguir => oido.reproductor.TryPlayAsync().ok(),
                     Orden::Anterior => oido.reproductor.TrySkipPreviousAsync().ok(),
                     Orden::Siguiente => oido.reproductor.TrySkipNextAsync().ok(),
+                    Orden::IrA(ms) if oido.de_su_ventana(cuando).is_some() => {
+                        a_mano = foobar::ir_a(ms);
+                        None
+                    }
                     Orden::IrA(ms) => {
                         oido.sitio(ms).and_then(|s| oido.reproductor.TryChangePlaybackPositionAsync(s).ok())
                     }
@@ -443,7 +464,12 @@ impl Mirador {
                 }
                 contestar(hecho);
             })),
-            None => contestar(false),
+            None => {
+                if let Some((id, ms)) = salto.filter(|_| a_mano) {
+                    let _ = self.avisan.send(Suceso::Salto(id, ms, cuando));
+                }
+                contestar(a_mano);
+            }
         }
     }
 
@@ -502,7 +528,8 @@ impl Mirador {
 
     fn mirar_volumenes(&mut self, ahora: Instant) {
         if !(self.hoja || self.medir) {
-            self.proxima = None;
+            let sin_avisos = self.actual().is_some_and(|o| o.reloj.is_some());
+            self.proxima = sin_avisos.then(|| ahora + FOOBAR);
             return;
         }
         if self.proxima.is_some_and(|t| t > ahora) {

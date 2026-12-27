@@ -3,6 +3,7 @@ package pe.rustwaves
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.Gravity
@@ -46,7 +47,7 @@ fun Context.icono(recurso: Int, lado: Int, color: Int? = null) = ImageView(this)
 }
 
 /** La línea de explicación. */
-fun Context.nota(dicho: String, color: Int = SUAVE, tamano: Float = 12f) = texto(tamano, color).apply {
+fun Context.nota(dicho: CharSequence, color: Int = SUAVE, tamano: Float = 12f) = texto(tamano, color, parte = Parte.NOTAS).apply {
     text = dicho
     setLineSpacing(0f, 1.1f)
 }
@@ -100,10 +101,11 @@ fun View.apagar() {
 /** Una fila: qué es, su nota y, a la derecha, un valor o un mando. Con `al`, se toca entera. */
 fun Context.fila(
     titulo: String,
-    nota: String? = null,
+    nota: CharSequence? = null,
     valor: String? = null,
     mando: View? = null,
     punto: Boolean = false,
+    letra: Typeface? = null,
     al: (() -> Unit)? = null,
 ) = LinearLayout(this).apply {
     gravity = Gravity.CENTER_VERTICAL
@@ -111,7 +113,11 @@ fun Context.fila(
     setPadding(0, dp(7), 0, dp(7))
     if (punto) addView(puntoDeNueva(), LinearLayout.LayoutParams(dp(10), dp(10)).apply { setMargins(dp(6), 0, dp(16), 0) })
     val textos = columna().apply {
-        addView(texto(14f).apply { text = titulo }, MATCH_PARENT, WRAP_CONTENT)
+        val nombre = texto(14f).apply {
+            text = titulo
+            suya = letra
+        }
+        addView(nombre, MATCH_PARENT, WRAP_CONTENT)
         if (nota != null) {
             addView(nota(nota), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(3) })
         }
@@ -166,12 +172,18 @@ fun Context.filaLlave(titulo: String, nota: String, puesta: Boolean, alCambiar: 
 }
 
 /** Una de varias, cada una en su fila con para qué es. */
-class Aros(context: Context, opciones: List<Pair<String, String>>, private var elegida: Int, alElegir: (Int) -> Unit) {
+class Aros(
+    context: Context,
+    opciones: List<Pair<String, String>>,
+    private var elegida: Int,
+    letras: List<Typeface?> = emptyList(),
+    alElegir: (Int) -> Unit,
+) {
     private val aros = opciones.map {
         View(context).apply { layoutParams = LinearLayout.LayoutParams(context.dp(20), context.dp(20)) }
     }
     val filas: List<View> = opciones.mapIndexed { i, (titulo, nota) ->
-        context.fila(titulo, nota, mando = aros[i]).apply {
+        context.fila(titulo, nota, mando = aros[i], letra = letras.getOrNull(i)).apply {
             background = context.alTocar(0f)
             seMarca(RadioButton::class.java) { elegida == i }
             setOnClickListener {
@@ -213,12 +225,13 @@ fun Context.grupo(
     permitida: (Int) -> Boolean = { true },
     lado: String = "",
     notas: ((Int) -> String)? = null,
+    abre: Int = -1,
     alElegir: (Int) -> Unit,
 ): LinearLayout = columna().apply {
     setPadding(0, dp(10), 0, dp(10))
     addView(renglon(titulo, texto(12f, SUAVE).apply { text = lado }), MATCH_PARENT, WRAP_CONTENT)
     val dicha = notas?.let { nota(it(elegida)) }
-    val selector = Segmento(context, opciones, elegida, permitida) {
+    val selector = Segmento(context, opciones, elegida, permitida, abre) {
         if (notas != null) dicha?.text = notas(it)
         alElegir(it)
     }
@@ -243,7 +256,7 @@ enum class Tono { BLANCO, SUAVE, PLANO, ROJO }
 
 /** Un botón a lo ancho, de 48 dp o más si la letra crece. */
 fun Context.boton(dicho: String, tono: Tono = Tono.SUAVE, accion: () -> Unit) =
-    texto(14f, if (tono == Tono.BLANCO) 0xFF000000.toInt() else 0xFFFFFFFF.toInt(), grueso = tono != Tono.PLANO).apply {
+    texto(14f, if (tono == Tono.BLANCO) 0xFF000000.toInt() else 0xFFFFFFFF.toInt(), grueso = tono != Tono.PLANO, parte = Parte.TEXTO).apply {
         text = dicho
         gravity = Gravity.CENTER
         minHeight = dp(48)
@@ -261,7 +274,7 @@ fun Context.boton(dicho: String, tono: Tono = Tono.SUAVE, accion: () -> Unit) =
     }
 
 /** Un botón dentro de una fila: se dibuja de 36 dp y se toca en 48. */
-fun Context.botonCorto(dicho: String, accion: () -> Unit) = texto(13f, grueso = true).apply {
+fun Context.botonCorto(dicho: String, accion: () -> Unit) = texto(13f, grueso = true, parte = Parte.TEXTO).apply {
     text = dicho
     gravity = Gravity.CENTER
     minHeight = dp(48)

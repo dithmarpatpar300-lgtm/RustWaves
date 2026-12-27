@@ -10,7 +10,7 @@ use eframe::egui::{
 use enlace::estado::CAP_MUSICA_A_PC;
 
 use super::parlante::titular;
-use super::piezas::{self, Icono, SUAVE, TEXTO, letra, negrita, recortado, texto, velo};
+use super::piezas::{self, Icono, SUAVE, TEXTO, fuerte, letra, recortado, texto, velo};
 use super::textos::Textos;
 use super::{Momento, Ventana};
 use crate::motor::{Conexion, Llegada, Orden, Vista};
@@ -131,7 +131,7 @@ impl Ventana {
         let barra = Rect::from_center_size(pos2(izq + 127.0, y), vec2(190.0, 32.0));
         let nuevo = piezas::deslizante(ui, "volumen-celular", barra, valor, true);
         let cifra = format!("{}{}", nuevo.unwrap_or(valor), t.por_ciento);
-        texto(ui, pos2(izq + 230.0, y), Align2::LEFT_CENTER, &cifra, letra(12.5), SUAVE);
+        texto(ui, pos2(izq + 230.0, y), Align2::LEFT_CENTER, &cifra, piezas::cifra(12.5), SUAVE);
         if let Some(nuevo) = nuevo {
             self.volumen_pedido = Some((nuevo, Instant::now()));
             self.fuente.ordenar(Orden::VolumenMusica(nuevo));
@@ -140,7 +140,7 @@ impl Ventana {
 
     /// Al pie: por dónde suena y «Parar».
     fn salida_y_parar(&mut self, ui: &mut Ui, rect: Rect, t: &Textos, v: &Vista) {
-        let parar = ui.painter().layout_no_wrap(t.parar.into(), letra(13.0), TEXTO);
+        let parar = piezas::galera(ui, t.parar, letra(13.0), TEXTO);
         let ancho_parar = parar.size().x + 56.0;
         // Lo que no cabe del nombre acaba en puntos suspensivos.
         let hueco = rect.width() - 32.0 - 8.0 - ancho_parar - 80.0;
@@ -217,7 +217,7 @@ impl Ventana {
                         if esta {
                             piezas::icono(ui, Icono::Bien, pos2(fila.min.x + 18.0, fila.center().y), 16.0, TEXTO);
                         }
-                        let fuente = if esta { negrita(13.0) } else { letra(13.0) };
+                        let fuente = if esta { fuerte(13.0) } else { letra(13.0) };
                         let galera = recortado(ui, &aparato.nombre, fuente, TEXTO, fila.width() - 52.0);
                         let en = pos2(fila.min.x + 36.0, fila.center().y - galera.size().y / 2.0);
                         ui.painter().galley(en, galera, TEXTO);

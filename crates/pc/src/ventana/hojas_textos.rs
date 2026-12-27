@@ -6,7 +6,7 @@ use super::textos::aqui;
 
 pub struct TextosHojas {
     pub ajustes: &'static str,
-    nombres: [&'static str; 7],
+    nombres: [&'static str; 10],
     /// «Atajo de teclado». `choca`, `escribe` («{}» es el carácter) y `sola`
     /// dicen por qué no se puede.
     pub callarte: &'static str,
@@ -21,6 +21,8 @@ pub struct TextosHojas {
     pub en_pantalla: Paso,
     pub con_tono: Paso,
     pub apagado: &'static str,
+    /// Delante de la versión nueva, en su ficha.
+    pub nueva: &'static str,
     /// El cartelito: en silencio, ya te oyen y el micrófono apagado.
     pub cartel: [&'static str; 3],
     pub si_no_conecta: &'static str,
@@ -105,6 +107,9 @@ impl TextosHojas {
             Hoja::Conexion => self.nombres[4],
             Hoja::Ventana => self.nombres[5],
             Hoja::Atajo => self.nombres[6],
+            Hoja::Letras => self.nombres[7],
+            Hoja::Partes => self.nombres[8],
+            Hoja::OtraFuente => self.nombres[9],
         }
     }
 }
@@ -119,6 +124,9 @@ pub const ES: TextosHojas = TextosHojas {
         "Conexión",
         "Idioma y ventana",
         "Atajo de teclado",
+        "Letras",
+        "Por partes",
+        "Otra fuente",
     ],
     callarte: "Callarte sin buscar la ventana",
     silenciar: ("Silenciar y volver a hablar", "Funciona en cualquier programa."),
@@ -132,6 +140,7 @@ pub const ES: TextosHojas = TextosHojas {
     en_pantalla: ("Avisarme en pantalla", "Un cartelito corto, abajo al centro."),
     con_tono: ("Avisarme con un tono", "Solo lo oyes tú."),
     apagado: "Apagado",
+    nueva: "Versión nueva:",
     cartel: ["Micrófono en silencio", "Ya te oyen", "Enciéndelo en tu celular"],
     si_no_conecta: "Ayuda › ¿No conecta?",
     rayas: "Las rayas son el límite: lo que suena más bajo, se quita.",
@@ -234,6 +243,9 @@ pub const EN: TextosHojas = TextosHojas {
         "Connection",
         "Language and window",
         "Keyboard shortcut",
+        "Text",
+        "By part",
+        "Other font",
     ],
     callarte: "Mute yourself without finding the window",
     silenciar: ("Mute and talk again", "Works in any program."),
@@ -247,6 +259,7 @@ pub const EN: TextosHojas = TextosHojas {
     en_pantalla: ("Tell me on screen", "A short notice, bottom center."),
     con_tono: ("Tell me with a tone", "Only you hear it."),
     apagado: "Off",
+    nueva: "New version:",
     cartel: ["Microphone muted", "They hear you", "Turn on your phone's mic"],
     si_no_conecta: "Help › Not connecting?",
     rayas: "The dashes are the limit: anything quieter is removed.",

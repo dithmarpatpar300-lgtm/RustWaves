@@ -171,10 +171,11 @@ La isla nunca puede encender el micrófono. Los dos programas se hablan dentro d
 | ⌨️ **Atajo** | Ctrl + Alt + M te silencia desde cualquier programa de Windows; se cambia o se apaga |
 | ⚡ **Botón rápido** | Enciende el micrófono desde la barra de Android, sin buscar la app |
 | 🩺 **¿Por qué no conecta?** | Revisa la red, el firewall y el cable virtual, arregla lo que puede y copia un informe para pedir ayuda |
-| 📞 **Llamadas** | Mientras dura una llamada, queda silenciado y bloqueado |
+| 📞 **Llamadas** | Sigues oyendo la PC; tu micrófono hacia ella se apaga y queda bloqueado. Cuando acabe, tócalo para volver |
 | 🎛️ **Sonido** | Volumen, captura, igualar la voz (también si hablas lejos) y tres perfiles |
 | 🧹 **Filtros y efectos** | Limpiar mientras hablas; corte de graves y agudos, ruido; anti-pitido en captura natural o sin tratar; radio, voz grave, voz aguda y eco |
 | 📶 **Enlace** | Calidad y respuesta a elegir |
+| 🔤 **Letras** | Fuente, tamaño, grosor y cursiva a tu gusto, también con las fuentes que tengas |
 | 🌐 **Idiomas** | Español e inglés, en la PC y en el celular |
 
 ## Cómo funciona
@@ -267,6 +268,13 @@ RustWaves avisa cuando hay una versión nueva, y nada se baja ni se instala sin 
 <details><summary><b>¿Puedo usar audífonos Bluetooth?</b></summary>
 
 Sí: toca la pastilla que está sobre el micrófono. Por Bluetooth la voz tiene calidad de llamada.
+
+</details>
+
+<details><summary><b>Estoy en una sala de Discord, ¿cómo lo uso?</b></summary>
+
+- **Con Discord en el celular,** sigues oyendo la PC en tus audífonos, junto con la sala.
+- **Para oír a tus amigos en la PC,** entra en la sala desde Discord en la PC y elige **CABLE Output** como micrófono (en Linux, **RustWaves**). Si no aparece, instala VB-CABLE. Así ellos suenan en la PC y tú hablas por el celular. La voz de una llamada del celular no se puede enviar a la PC, porque Android no se la da a ninguna app.
 
 </details>
 

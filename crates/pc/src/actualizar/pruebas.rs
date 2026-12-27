@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -8,6 +8,7 @@ use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
 use super::*;
+use crate::carpeta_de_prueba::Carpeta;
 
 const DIA: u64 = 24 * 60 * 60;
 const AHORA: u64 = 1_800_000_000;
@@ -59,7 +60,7 @@ impl Red for Falsa {
 const INSTALADOR: &[u8] = b"instalador de mentira";
 
 /// Un núcleo que ya sabe de la 0.4.2 con su instalador, y lo que le llegará.
-fn con_oferta(nombre: &str, llega: Result<Vec<u8>, SinRed>) -> (Nucleo<Falsa>, PathBuf) {
+fn con_oferta(nombre: &str, llega: Result<Vec<u8>, SinRed>) -> (Nucleo<Falsa>, Carpeta) {
     let firmante = Firmante::nuevo();
     let huella: String = ring::digest::digest(&ring::digest::SHA256, INSTALADOR)
         .as_ref()
@@ -117,7 +118,7 @@ fn cancelar_en_el_ultimo_instante_tambien_cancela() {
 
 #[test]
 fn volver_a_pedir_justo_tras_cancelar_no_se_pierde() {
-    let (mut n, _) = con_oferta("repide", Ok(INSTALADOR.to_vec()));
+    let (mut n, _c) = con_oferta("repide", Ok(INSTALADOR.to_vec()));
     n.red.cancela = Some(n.comun.clone());
     n.red.repide = true;
     n.actualizar(&mut |_| panic!("ese pedido se canceló"));
@@ -226,7 +227,7 @@ fn sin_permiso_o_cancelado_todo_sigue_igual() {
     n.red.cancela = None;
 
     // Cancelada antes de que el hilo la tomara: ni siquiera sale a la red.
-    let (n, _) = con_oferta("cancelada-antes", Ok(INSTALADOR.to_vec()));
+    let (n, _c) = con_oferta("cancelada-antes", Ok(INSTALADOR.to_vec()));
     n.comun.cancelar();
     n.actualizar(&mut |_| panic!("no se pide permiso"));
     assert!(n.red.pedidas.borrow().is_empty());
@@ -347,11 +348,8 @@ impl Firmante {
     }
 }
 
-fn carpeta(nombre: &str) -> PathBuf {
-    let carpeta = std::env::temp_dir().join(format!("rustwaves-actualizar-{nombre}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&carpeta);
-    std::fs::create_dir_all(&carpeta).unwrap();
-    carpeta
+fn carpeta(nombre: &str) -> Carpeta {
+    Carpeta::nueva(&format!("actualizar-{nombre}"))
 }
 
 fn nucleo(red: Falsa, claves: [[u8; 32]; 2], carpeta: &Path) -> Nucleo<Falsa> {
@@ -377,7 +375,6 @@ fn sola_busca_una_vez_al_dia_y_en_la_direccion_fija() {
     let otra = nucleo(Falsa::con(Err(SinRed)), [[1; 32], [2; 32]], &carpeta);
     otra.sola(AHORA + DIA + 1);
     assert!(otra.red.pedidas.borrow().is_empty());
-    std::fs::remove_dir_all(&carpeta).unwrap();
 }
 
 #[test]
@@ -389,7 +386,6 @@ fn a_mano_sin_red_se_dice_y_no_cuenta_como_buscada() {
     assert!(v.sin_red && !v.buscando);
     assert_eq!((v.memoria.ultima, v.memoria.intento), (0, AHORA));
     assert_eq!(v.aviso, None);
-    std::fs::remove_dir_all(&carpeta).unwrap();
 }
 
 #[test]
@@ -401,7 +397,6 @@ fn la_pagina_de_un_portal_de_wifi_no_ofrece_nada() {
     let v = vista(&n);
     assert_eq!(v.aviso, Some(Aviso::NoValida));
     assert_eq!(v.nueva(n.instalada), None);
-    std::fs::remove_dir_all(&carpeta).unwrap();
 }
 
 #[test]
@@ -423,7 +418,6 @@ fn una_nueva_se_recuerda_al_volver_a_abrir_y_se_puede_omitir() {
     // Lo guardado se vuelve a comprobar: con otras claves no se cree.
     let ajena = nucleo(Falsa::con(Err(SinRed)), Firmante::nuevo().claves(), &carpeta);
     assert_eq!(vista(&ajena).aviso, None);
-    std::fs::remove_dir_all(&carpeta).unwrap();
 }
 
 #[test]
@@ -439,7 +433,6 @@ fn lo_que_llega_despues_de_cancelar_no_se_ensena() {
     n.a_mano(AHORA, n.comun.pedir());
     assert_eq!(vista(&n).aviso, None);
     assert!(vista(&n).buscando, "se sigue esperando la nueva");
-    std::fs::remove_dir_all(&carpeta).unwrap();
 }
 
 #[test]
@@ -453,7 +446,6 @@ fn la_diaria_no_se_lleva_la_respuesta_que_espera_la_persona() {
     *n.red.contesta.borrow_mut() = Ok(firmante.anuncia("0.5.0"));
     n.a_mano(AHORA, turno);
     assert!(matches!(vista(&n).aviso, Some(Aviso::Hay { .. })));
-    std::fs::remove_dir_all(&donde).unwrap();
 }
 
 #[test]
@@ -467,5 +459,4 @@ fn un_pedido_cancelado_o_repetido_no_sale_a_la_red() {
     assert!(n.red.pedidas.borrow().is_empty() && vista(&n).buscando);
     n.a_mano(AHORA, segundo);
     assert_eq!(n.red.pedidas.borrow().len(), 1);
-    std::fs::remove_dir_all(&donde).unwrap();
 }

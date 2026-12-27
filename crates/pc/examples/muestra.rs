@@ -12,7 +12,8 @@
 //! ya conectado). `porcable`, `porcablecodigo`, `porcablepublica` y
 //! `porcablelisto`, «Conectar por cable». Los estados `celulares`,
 //! `preguntar`, `noguardo` y `ninguno` abren la lista de celulares; `portada`,
-//! `comosuena`, `ruido`, `fino`, `efectos`, `conexion`, `ventana` y `atajo`, los ajustes
+//! `comosuena`, `ruido`, `fino`, `efectos`, `conexion`, `ventana`, `atajo`, `letras`, `partes` y `otrafuente`,
+//! los ajustes (`letrasserifa`, `letrasgrande` y `partescambiada`, con otra letra)
 //! (`portadanueva`, con una versión nueva). Con
 //! `cruda`, el celular captura «Sin tratar»; con `limpia` y `lejos`, lo que dicen. `cablemic`, `bluetooth` y
 //! `respaldo` cambian el micrófono que dice usar. `acerca`, `nueva`, `aldia`,
@@ -22,7 +23,7 @@
 //! Con `parlante`, lo que llega del celular: `llegaespera`, `llega`,
 //! `llegaapps`, `llegavieja`, `negada`, `negadauna`, `cortado`,
 //! `llegasinsalida` y `llegamuchas`, con siete salidas. Lo que no cabe en «Por
-//! app», con `porappmas`. Con `dejadeoir` y `dejadellegar` suena 3 s y se
+//! app», con `porappmas`; cuatro, todas elegidas, con `porappcuatro`. Con `dejadeoir` y `dejadellegar` suena 3 s y se
 //! corta, para ver cómo se limpia la onda.
 //!
 //! El menú de junto al reloj (solo en Windows), abierto en medio de la pantalla
@@ -276,17 +277,25 @@ fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
         "menuoye" => (v.parlante, v.oido, v.mic) = (true, true, Mic::Apagado),
         "abre" => (v.parlante, v.mic) = (true, Mic::Apagado),
         // «Por app»: con una elegida, sin elegir y sin nada sonando.
-        "porapp" | "porappsin" | "porappnada" | "porappmas" => {
+        "porapp" | "porappsin" | "porappnada" | "porappmas" | "porappcuatro" => {
             (v.parlante, v.oido) = (true, true);
             let app = |id, nombre: &str, nivel| (App { id, elegida: false, nombre: nombre.into() }, nivel);
             let mut apps = vec![app(1, "foobar2000", 0.4), app(2, "Google Chrome", 0.15), app(3, "Discord", 0.0)];
             if estado == "porappmas" {
-                apps.extend([app(4, "Spotify", 0.3), app(5, "VLC", 0.0)]);
+                apps.extend([app(4, "Spotify", 0.3), app(5, "VLC", 0.0), app(6, "Steam", 0.2)]);
+            }
+            if estado == "porappcuatro" {
+                apps.push(app(4, "Spotify", 0.3));
             }
             let programas = [r"C:\Windows\explorer.exe", r"C:\Program Files\Google\Chrome\Application\chrome.exe"];
             mezcla.publicar_rutas((1..).zip(programas.map(String::from)).collect());
             mezcla.publicar_apps(if estado == "porappnada" { Vec::new() } else { apps }, Vec::new());
-            mezcla.elegir(true, if ["porapp", "porappmas"].contains(&estado) { &[2] } else { &[] });
+            let elegidas: &[u16] = match estado {
+                "porapp" | "porappmas" => &[2],
+                "porappcuatro" => &[1, 2, 3, 4],
+                _ => &[],
+            };
+            mezcla.elegir(true, elegidas);
         }
         // Lo que llega del celular.
         "llegaespera" | "llega" | "llegaapps" | "llegavieja" | "negada" | "negadauna" | "cortado" | "llegasinsalida"
@@ -332,9 +341,9 @@ fn sonar(mezcla: &Mezcla) {
             fuerza * ((140.0 * TAU * s).sin() + 0.5 * (420.0 * TAU * s).sin() + 0.2 * (2600.0 * TAU * s).sin())
         });
         n += 480;
-        // Las ondas del parlante, medidas de este mismo sonido; la app 2 es la elegida.
+        // Las ondas del parlante, medidas de este mismo sonido, y las de las apps.
         let medida = bandas.medir(trozo);
-        mezcla.anotar_ondas(medida, bandas.ritmos(), &[(2, medida)]);
+        mezcla.anotar_ondas(medida, bandas.ritmos(), &[1, 2, 3, 4].map(|app| (app, medida)));
         cerrojo(&mezcla.muestras).anotar(&trozo, audio::FRECUENCIA);
         thread::sleep(Duration::from_millis(10));
     }
@@ -391,10 +400,16 @@ fn main() -> Result<(), eframe::Error> {
         return instalador(cual, &idioma);
     }
 
+    let letras = match estado.as_str() {
+        "partescambiada" => "estilo=serifa\nparte=titulos,,1,,cursiva\nparte=notas,Arial,1,700,cursiva\n",
+        "letrasgrande" => "tamano=130\n",
+        "letrasserifa" => "estilo=serifa\n",
+        _ => "",
+    };
     // Ajustes aparte, para no tocar los de la persona.
     let carpeta = std::env::temp_dir().join("rustwaves-muestra");
     let _ = std::fs::create_dir_all(&carpeta);
-    let _ = std::fs::write(carpeta.join("ajustes.txt"), format!("idioma={idioma}\n"));
+    let _ = std::fs::write(carpeta.join("ajustes.txt"), format!("idioma={idioma}\n{letras}"));
 
     let salidas = if idioma == "en" { SALIDAS_EN } else { SALIDAS };
     let huella = Identidad::nueva().expect("identidad").huella();
@@ -431,6 +446,9 @@ fn main() -> Result<(), eframe::Error> {
         "conexion" => Some(Hoja::Conexion),
         "ventana" => Some(Hoja::Ventana),
         "atajo" => Some(Hoja::Atajo),
+        "letras" | "letrasgrande" | "letrasserifa" => Some(Hoja::Letras),
+        "partes" | "partescambiada" => Some(Hoja::Partes),
+        "otrafuente" => Some(Hoja::OtraFuente),
         _ => None,
     };
     let novedad = buscada(&estado);

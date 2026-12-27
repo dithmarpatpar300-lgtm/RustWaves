@@ -97,7 +97,7 @@ class Acerca(private val context: Context, private val repintar: () -> Unit) {
         val signo = context.icono(R.drawable.ic_hilo, 56)
         addView(signo)
         renglon(context.texto(20f, grueso = true).apply { text = "RustWaves" }, 7)
-        renglon(context.nota(tx("Versión", "Version") + " $propia", tamano = 13f))
+        renglon(context.nota(context.codigo(propia, antes = tx("Versión", "Version") + " "), tamano = 13f))
         renglon(
             context.nota(
                 tx("Gratis y de código abierto · Licencia MIT", "Free and open source · MIT License"),

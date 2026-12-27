@@ -3,7 +3,6 @@
 
 use std::time::{Duration, Instant};
 
-use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{Align2, Color32, CornerRadius, Rect, Ui, pos2, vec2};
 use enlace::estado::Clase;
 
@@ -48,7 +47,8 @@ impl Ventana {
         ui.painter().rect_filled(avatar, CornerRadius::same(8), Color32::from_rgba_unmultiplied(247, 76, 0, 41));
         piezas::icono(ui, Icono::Celular, avatar.center(), 18.0, VOZ);
         let nombre = nombre(v, t);
-        ui.painter().with_clip_rect(caja.shrink(10.0)).text(
+        piezas::texto_con(
+            &ui.painter().with_clip_rect(caja.shrink(10.0)),
             pos2(avatar.max.x + 10.0, y - 9.0),
             Align2::LEFT_CENTER,
             nombre,
@@ -108,9 +108,7 @@ impl Ventana {
                 Clase::Bluetooth => bluetooth,
             };
             // Un nombre largo se corta con puntos.
-            let mut trabajo = LayoutJob::simple_singleline(cual.into(), letra(12.5), TEXTO);
-            trabajo.wrap = TextWrapping::truncate_at_width(fin - titulo.max.x - 10.0);
-            let escrito = ui.painter().layout_job(trabajo);
+            let escrito = piezas::recortado(ui, cual, letra(12.5), TEXTO, fin - titulo.max.x - 10.0);
             let lugar = pos2(fin - escrito.size().x, y - escrito.size().y / 2.0);
             ui.painter().galley(lugar, escrito, TEXTO);
         }
@@ -155,7 +153,7 @@ impl Ventana {
     pub(super) fn aviso_cable(&mut self, ui: &mut Ui, rect: Rect, arriba: f32, t: &Textos) -> Rect {
         let (titulo, explica, boton) = t.por_cable;
         let ancho = rect.width() - 24.0;
-        let galera = ui.painter().layout(explica.into(), letra(12.0), MEDIA, ancho);
+        let galera = piezas::galera_en(ui, explica, letra(12.0), MEDIA, ancho);
         let caja = Rect::from_min_size(pos2(rect.min.x, arriba), vec2(rect.width(), galera.size().y + 76.0));
         piezas::tarjeta(ui, caja);
         let izq = caja.min.x + 12.0;

@@ -4,6 +4,8 @@ mod cliente;
 pub mod envio;
 #[cfg(target_os = "android")]
 mod jni_android;
+pub mod letra;
+pub mod llamada;
 mod mando;
 pub mod microfono;
 mod musica;

@@ -47,7 +47,7 @@ impl Mesa {
         let ordenes = Rc::new(RefCell::new(Vec::new()));
         let obra = Anota { estado: estado.clone(), ordenes: ordenes.clone(), cable };
         let ctx = Context::default();
-        piezas::letras(&ctx);
+        letras::poner(&ctx, Letras::default(), Muestra::Nada);
         let ventana = Ventana::con(Box::new(obra), Idioma::Es, false);
         let mut mesa = Mesa { ctx, ventana, estado, ordenes, reloj: 0.0, pedido: Vec::new(), formas: Vec::new() };
         mesa.cuadro(Vec::new(), false);

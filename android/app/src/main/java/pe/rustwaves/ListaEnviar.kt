@@ -39,7 +39,7 @@ abstract class HojaEnvio(context: Context, titulo: String, cerrar: () -> Unit) :
     }
 
     protected fun boton(dicho: String, principal: Boolean, accion: () -> Unit) {
-        val boton = context.texto(14f, if (principal) 0xFF000000.toInt() else SUAVE, grueso = principal).apply {
+        val boton = context.texto(14f, if (principal) 0xFF000000.toInt() else SUAVE, grueso = principal, parte = Parte.TEXTO).apply {
             text = dicho
             gravity = Gravity.CENTER
             if (principal) background = context.fondo(0xFFF2F2F2.toInt(), 24f)

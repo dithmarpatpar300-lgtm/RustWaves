@@ -31,7 +31,7 @@ impl Mesa<'_> {
         for (i, (efecto, que)) in Efecto::TODOS.into_iter().zip(h.efectos).enumerate() {
             let caja = self.en(152.0 * i as f32, ARRIBA, 144.0, 236.0);
             let elegido = self.voz.efecto == efecto;
-            if self.opcion(&format!("efecto{i}"), caja, que, elegido, true) {
+            if self.opcion(&format!("efecto{i}"), caja, que, elegido, 151.0) {
                 cambio = Some((AjustesVoz { efecto, ..self.voz }, EFECTO));
             }
             let color = if elegido { TEXTO } else { Color32::from_rgb(0x6e, 0x6e, 0x6e) };

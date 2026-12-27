@@ -6,6 +6,8 @@ pub mod atajo;
 #[cfg(windows)]
 pub mod bandeja;
 pub mod captura;
+#[cfg(test)]
+mod carpeta_de_prueba;
 pub mod clave;
 pub mod conecta;
 pub mod consola;

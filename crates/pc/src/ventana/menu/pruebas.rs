@@ -4,6 +4,7 @@ use enlace::estado::Mic;
 use super::*;
 use crate::motor::Llegada;
 use crate::ventana::Idioma;
+use crate::ventana::letras::{self, Letras, Muestra};
 
 fn conectado() -> Vista {
     Vista { conexion: Conexion::Conectado, mic: Mic::Encendido, cable: true, ..Vista::default() }
@@ -125,7 +126,7 @@ impl Tocado {
     fn con(v: &Vista, modo: Modo) -> Tocado {
         let (t, momento) = (Idioma::Es.textos(), Momento::de(v, modo, false));
         let ctx = Context::default();
-        piezas::letras(&ctx);
+        letras::poner(&ctx, Letras::default(), Muestra::Nada);
         let dentro = Dentro {
             cabecera: cabecera(v, momento, 3, t),
             filas: filas(v, momento, modo, true, None, t),

@@ -11,7 +11,7 @@ use super::informe::Informe;
 use super::guia::{RECORRIDO, abrir_web};
 use super::pasos::{Cual, Tema};
 use super::sitios::Pagina;
-use super::piezas::{self, BUENA, Icono, MEDIA, SUAVE, TEXTO, ancho_de, boton_chico, letra, negrita, texto, velo};
+use super::piezas::{self, BUENA, Icono, MEDIA, SUAVE, TEXTO, ancho_de, boton_chico, fuerte, letra, negrita, texto, velo};
 use super::textos::Textos;
 use crate::conecta::{self, Boton, Datos, Dice, Fila, Punto, Sello};
 use crate::fichas::Fecha;
@@ -73,7 +73,7 @@ impl Ventana {
                     Boton::Cerrar(_) => (c.cerrar, true),
                     Boton::Instalar => (c.instalar, false),
                 };
-                let ancho = ancho_de(ui, que, negrita(13.0)) + 32.0;
+                let ancho = ancho_de(ui, que, fuerte(13.0)) + 32.0;
                 let zona = Rect::from_min_size(pos2(hasta - ancho, medio - 16.0), vec2(ancho, 32.0));
                 if boton_chico(ui, &format!("arreglo-{:?}", fila.punto), zona, que, claro, None, 8) {
                     tocado = Some(boton);
@@ -168,7 +168,7 @@ impl Ventana {
         let galera = piezas::recortado(ui, dice, letra(12.5), SUAVE, der.width() - 24.0);
         ui.painter().galley(pos2(centro, marco.max.y + 53.0) - galera.size() / 2.0, galera, SUAVE);
         if conectado {
-            let ancho = ancho_de(ui, p.seguir, negrita(13.0)) + 32.0;
+            let ancho = ancho_de(ui, p.seguir, fuerte(13.0)) + 32.0;
             let zona = Rect::from_center_size(pos2(centro, marco.max.y + 98.0), vec2(ancho, 32.0));
             if boton_chico(ui, "seguir-guia", zona, p.seguir, false, None, 8) {
                 self.subir();
@@ -237,7 +237,7 @@ pub(super) fn dos_lineas(ui: &Ui, medio: eframe::egui::Pos2, ancho: f32, nombre:
 }
 
 fn alto_de(ui: &Ui, que: &str, ancho: f32) -> f32 {
-    18.0 * ui.painter().layout(que.to_string(), letra(12.5), SUAVE, ancho).rows.len() as f32
+    18.0 * piezas::galera_en(ui, que, letra(12.5), SUAVE, ancho).rows.len() as f32
 }
 
 /// «Falta mirar esto»: lo que la PC no puede comprobar.

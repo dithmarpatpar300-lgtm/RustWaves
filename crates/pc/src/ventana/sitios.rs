@@ -21,6 +21,9 @@ pub enum Hoja {
     Ventana,
     /// Solo en Windows.
     Atajo,
+    Letras,
+    Partes,
+    OtraFuente,
 }
 
 /// Lo que se abre encima de la ventana de siempre.

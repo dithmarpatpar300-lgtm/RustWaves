@@ -113,12 +113,13 @@ impl Ventana {
             Some(_) if !d.v.cable => h.sin_cable.into(),
             Some(_) => t.habla.into(),
         };
-        let galera = piezas::recortado(ui, &pista, letra(12.5), CLARO, 340.0);
-        ui.painter().galley(pos2(x, banda.min.y + 48.0 - galera.size().y / 2.0), galera, CLARO);
-
         let que = queda.map_or_else(|| t.escucharme.to_string(), |s| format!("{} · {s} s", h.parar));
         let ancho = piezas::ancho_de(ui, &que, letra(13.0)) + 62.0;
         let pastilla = Rect::from_min_size(pos2(banda.max.x - 16.0 - ancho, banda.min.y + 13.5), vec2(ancho, 32.0));
+        // Con una fuente ancha, lo de la derecha empieza antes.
+        let cabe = (pastilla.min.x - 252.0 - x).min(340.0);
+        let galera = piezas::recortado(ui, &pista, letra(12.5), CLARO, cabe);
+        ui.painter().galley(pos2(x, banda.min.y + 48.0 - galera.size().y / 2.0), galera, CLARO);
         let (tocado, encima) = if activo { piezas::zona(ui, "escucharme", pastilla) } else { (false, false) };
         let apagado = if activo { 1.0 } else { 0.4 };
         let (fondo, color) = if queda.is_some() {

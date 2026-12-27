@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use super::letras::Letras;
 use super::senal::Reaccion;
 use super::textos::Idioma;
 use crate::atajo::Teclas;
@@ -22,6 +23,7 @@ pub struct Ajustes {
     pub teclas: Teclas,
     pub cartel: bool,
     pub tono: bool,
+    pub letras: Letras,
 }
 
 impl Ajustes {
@@ -37,6 +39,7 @@ impl Ajustes {
             teclas: Teclas::DE_FABRICA,
             cartel: true,
             tono: false,
+            letras: Letras::default(),
         }
     }
 
@@ -59,6 +62,7 @@ impl Ajustes {
                     if let Some(teclas) = otra.strip_prefix("teclas=").and_then(Teclas::de_texto) {
                         a.teclas = teclas;
                     }
+                    a.letras.leer(otra);
                 }
             }
         }
@@ -83,7 +87,8 @@ impl Ajustes {
         let (atajo, cartel, tono) = (u8::from(self.atajo), u8::from(self.cartel), u8::from(self.tono));
         let teclas = self.teclas.a_texto();
         let atajo = format!("atajo={atajo}\nteclas={teclas}\ncartel={cartel}\ntono={tono}\n");
-        format!("{idioma}luz={luz}\nreaccion={reaccion}\nbordes={bordes}\n{avisado}{atajo}")
+        let letras = self.letras.a_texto();
+        format!("{idioma}luz={luz}\nreaccion={reaccion}\nbordes={bordes}\n{avisado}{atajo}{letras}")
     }
 
     pub fn cargar(carpeta: &Path) -> Ajustes {
@@ -114,6 +119,7 @@ mod pruebas {
                 teclas: Teclas { shift: true, tecla: 0x2E, ..Teclas::DE_FABRICA },
                 cartel: false,
                 tono: true,
+                letras: Letras::default().con_tamano(1),
             };
             assert_eq!(Ajustes::de_texto(&a.a_texto(sistema), sistema), a);
             let fabrica = Ajustes::de_fabrica(sistema);

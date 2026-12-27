@@ -13,7 +13,7 @@ use novedad::Version;
 
 use super::isla::{ParaIsla, Pide};
 use super::lado::nombre;
-use super::piezas::{self, BUENA, ENLACE, Icono, MEDIA, TEXTO, VOZ, con_alfa, letra, negrita, recortado, texto, velo};
+use super::piezas::{self, BUENA, ENLACE, Icono, MEDIA, TEXTO, VOZ, con_alfa, fuerte, letra, negrita, recortado, texto, velo};
 use super::sitios::{Pagina, Parte};
 use super::textos::Textos;
 use super::{Momento, Ventana, llegada};
@@ -387,7 +387,7 @@ fn fila(ui: &Ui, rect: Rect, fila: &Fila, marcada: bool) {
     let color = if nueva { ENLACE } else { Color32::from_rgb(0xcf, 0xcf, 0xcf) };
     piezas::icono(ui, dibujo, pos2(rect.min.x + 20.0, y), lado, con_alfa(color, alfa));
     let color = con_alfa(if nueva { ENLACE } else { TEXTO }, alfa);
-    let fuente = if fila.que == Que::Abrir { negrita(14.0) } else { letra(14.0) };
+    let fuente = if fila.que == Que::Abrir { fuerte(14.0) } else { letra(14.0) };
     texto(ui, pos2(rect.min.x + 40.0, y), Align2::LEFT_CENTER, &fila.texto, fuente, color);
     if let Some(puesta) = fila.llave {
         let llave = Rect::from_min_size(pos2(rect.max.x - 48.0, y - 10.0), vec2(36.0, 20.0));
@@ -486,7 +486,8 @@ impl Ventana {
     pub(super) fn abrir_menu(&mut self, ctx: &egui::Context, lugar: Lugar) {
         self.cerrar_menu(ctx);
         if self.saliendo.is_none() {
-            self.poner_menu(lugar);
+            // Crece con la ventana.
+            self.poner_menu(Lugar { escala: lugar.escala * ctx.zoom_factor(), ..lugar });
             Ventana::pedir_cuadro(ctx);
         }
     }

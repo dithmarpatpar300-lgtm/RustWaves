@@ -500,7 +500,7 @@ private class BarraVolumen(context: Context, private val alMover: (Int) -> Unit)
     private val cifra = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = SUAVE
         textAlign = Paint.Align.RIGHT
-        textSize = context.texto(12.5f).textSize
+        vestir(context, Parte.NOTAS, 12.5f)
     }
     private val roce = ViewConfiguration.get(context).scaledTouchSlop
     private val bola = context.dp(BOLA)

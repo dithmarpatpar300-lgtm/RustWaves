@@ -1,6 +1,7 @@
 package pe.rustwaves
 
 import android.content.Context
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
@@ -305,6 +306,13 @@ object Enlace {
      */
     fun hayLlamada(context: Context) =
         context.getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL
+
+    /**
+     * La llamada va por el Bluetooth de siempre, que con el micrófono abierto baja
+     * la calidad de todo. Antes de Android 12 no se puede saber.
+     */
+    fun porBluetooth(context: Context) = Build.VERSION.SDK_INT >= 31 &&
+        context.getSystemService(AudioManager::class.java).communicationDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
 
     val estado: Int
         get() = if (id == 0L) Nativo.SIN_CLIENTE else Nativo.estado(id)

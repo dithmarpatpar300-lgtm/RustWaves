@@ -19,7 +19,7 @@ import kotlin.math.roundToInt
 // Lo que comparten la hoja «Tu PC» y el disco de la portada.
 
 /** La inicial de un programa, donde no hay dibujo que enseñar. Su lugar es fijo: no crece con la letra. */
-fun Context.inicial(nombre: String, tamano: Float) = texto(tamano, 0xFFB5B5B5.toInt(), grueso = true).apply {
+fun Context.inicial(nombre: String, tamano: Float) = texto(tamano, 0xFFB5B5B5.toInt(), grueso = true, crece = false).apply {
     text = nombre.trim().takeIf { it.isNotEmpty() }?.let { String(Character.toChars(it.codePointAt(0))) }.orEmpty()
     hasta(tamano)
     gravity = Gravity.CENTER

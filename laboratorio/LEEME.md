@@ -3,6 +3,7 @@
 Aquí se prueba antes de construir. Nada de esta carpeta es parte del producto.
 
 - `experimentos/<fecha>-<tema>/`: pruebas desechables, cada una con un `LEEME.md` que dice qué pregunta responde y qué salió.
+- `banco/`: mide el camino del sonido sin celular; lo usa `scripts\comparar-versiones.ps1`.
 - `mediciones/`: cifras de latencia, cortes y consumo, con cómo se midieron. Sin audio.
 
 Para promover algo de aquí al producto hace falta diseño aprobado; se reescribe, no se mueve.

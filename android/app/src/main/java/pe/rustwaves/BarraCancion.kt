@@ -38,10 +38,11 @@ class BarraCancion(context: Context, private val baile: Baile) : View(context) {
     }
     private val relleno = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = -1 }
     private val cifras = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = context.texto(12.5f).textSize
+        vestir(context, Parte.NOTAS, 12.5f)
         fontFeatureSettings = "tnum"
     }
-    private val fuerte = Typeface.create(Typeface.DEFAULT, 600, false)
+    private val normal: Typeface = cifras.typeface
+    private val fuerte = Ajustes.letras.tipo(Parte.NOTAS, fuerte = true)
     private val altoCifras = max(16 * d, cifras.fontSpacing)
     private val camino = Path()
     private val roce = ViewConfiguration.get(context).scaledTouchSlop
@@ -130,11 +131,11 @@ class BarraCancion(context: Context, private val baile: Baile) : View(context) {
         val base = CIFRAS * d + (altoCifras - cifras.ascent() - cifras.descent()) / 2
         cifras.textAlign = Paint.Align.LEFT
         cifras.color = if (sujeta) -1 else SUAVE
-        cifras.typeface = if (sujeta) fuerte else Typeface.DEFAULT
+        cifras.typeface = if (sujeta) fuerte else normal
         canvas.drawText(reloj(va), de, base, cifras)
         cifras.textAlign = Paint.Align.RIGHT
         cifras.color = SUAVE
-        cifras.typeface = Typeface.DEFAULT
+        cifras.typeface = normal
         if (dura > 0) canvas.drawText(reloj(dura), fin, base, cifras)
     }
 

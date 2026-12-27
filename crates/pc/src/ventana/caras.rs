@@ -113,7 +113,7 @@ impl Ventana {
             let caja = Rect::from_min_size(pos2(x.min + i as f32 * (ancho + 8.0), bandas.max.y + 10.0), vec2(ancho, 48.0));
             ui.painter().rect(caja, CornerRadius::same(8), Color32::from_black_alpha(100), Stroke::new(1.0, velo(0.09)), StrokeKind::Inside);
             texto(ui, caja.min + vec2(10.0, 4.0), Align2::LEFT_TOP, nombre, letra(11.5), SUAVE);
-            texto(ui, pos2(caja.min.x + 10.0, caja.max.y - 3.0), Align2::LEFT_BOTTOM, valor, negrita(18.0), TEXTO);
+            texto(ui, pos2(caja.min.x + 10.0, caja.max.y - 3.0), Align2::LEFT_BOTTOM, valor, piezas::cifra(18.0), TEXTO);
         }
 
         let pie = dentro.max.y - 13.0;

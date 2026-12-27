@@ -167,6 +167,7 @@ mod pruebas {
     use std::rc::Rc;
 
     use super::*;
+    use crate::carpeta_de_prueba::Carpeta;
 
     #[derive(Default)]
     struct Equipo {
@@ -213,12 +214,8 @@ mod pruebas {
         }
     }
 
-    /// Una carpeta propia de cada prueba, vacía al empezar.
-    fn carpeta(cual: &str) -> PathBuf {
-        let c = std::env::temp_dir().join(format!("rustwaves-silencio-{cual}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&c);
-        std::fs::create_dir_all(&c).unwrap();
-        c
+    fn carpeta(cual: &str) -> Carpeta {
+        Carpeta::nueva(&format!("silencio-{cual}"))
     }
 
     fn anotado(c: &Path) -> String {

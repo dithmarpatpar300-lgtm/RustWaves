@@ -4,12 +4,14 @@ import android.Manifest
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
@@ -26,6 +28,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -78,7 +81,14 @@ private data class Foto(
     val envio: FotoEnvio,
     /** La versión nueva por la que poner el punto, o vacío. */
     val nueva: String,
+    /** `null`, no hay. */
+    val llamada: Llamada?,
+    /** La PC se oye con menos calidad: la llamada va por Bluetooth. */
+    val peor: Boolean,
 )
+
+/** Timbra, o ya se habla por una app o por número. */
+private enum class Llamada { TIMBRA, APP, NUMERO }
 
 /** Lo de enviar a la PC lo que suena aquí. */
 private data class FotoEnvio(
@@ -136,8 +146,11 @@ class Pantalla : Activity(), Hoja.Acciones {
     /** Lo de cada día: estado, enlace y perfiles. */
     private lateinit var diario: LinearLayout
     private lateinit var primeros: PrimerosPasos
-    private lateinit var titulo: TextView
+    private lateinit var titulo: Rotulo
     private lateinit var detalle: TextView
+
+    /** El título y su línea: se tocan juntos cuando la línea pregunta «¿Por qué?». */
+    private lateinit var encabezado: LinearLayout
     private lateinit var quien: TextView
     private lateinit var nodo: ImageView
 
@@ -149,7 +162,7 @@ class Pantalla : Activity(), Hoja.Acciones {
     private var viaje: Viaje? = null
     private lateinit var mic: ImageView
     private lateinit var pildora: TextView
-    private lateinit var pista: TextView
+    private lateinit var pista: Rotulo
     private lateinit var pastilla: LinearLayout
     private lateinit var pastillaIcono: ImageView
     private lateinit var pastillaNombre: TextView
@@ -165,10 +178,10 @@ class Pantalla : Activity(), Hoja.Acciones {
     private lateinit var tono: LinearLayout
     private lateinit var tonoNombre: TextView
     private lateinit var escuchar: ImageView
-    private lateinit var pistaOir: TextView
+    private lateinit var pistaOir: Rotulo
     private lateinit var sonido: LinearLayout
     private lateinit var sonidoIcono: ImageView
-    private lateinit var sonidoNombre: TextView
+    private lateinit var sonidoNombre: Rotulo
     private lateinit var sonidoAbrir: ImageView
 
     /** Lo que tapa la pantalla: los ajustes o la lista de micrófonos. */
@@ -282,9 +295,9 @@ class Pantalla : Activity(), Hoja.Acciones {
     private fun mirar(ahora: Long) {
         mirado = ahora
         val estado = Enlace.estado
-        val llamada = Enlace.hayLlamada(this)
+        val llamada = llamada()
         val hablando = Enlace.hablando
-        if (!hablando) Enlace.contar(if (llamada) Nativo.MIC_LLAMADA else Nativo.MIC_APAGADO)
+        if (!hablando) Enlace.contar(if (llamada != null) Nativo.MIC_LLAMADA else Nativo.MIC_APAGADO)
         val pc = Enlace.mirarPc()
         val modo = (pc and 15).toInt()
         when (estado) {
@@ -294,7 +307,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         val cara = when {
             Enlace.ocupado -> Cara.EMPAREJANDO
             Enlace.pc == null -> Cara.SIN_EMPAREJAR
-            llamada -> Cara.LLAMADA
+            llamada != null -> Cara.LLAMADA
             estado == Nativo.REEMPLAZADO -> Cara.REEMPLAZADO
             estado == Nativo.OLVIDADO -> Cara.OLVIDADO
             estado == Nativo.PC_CERRADA -> Cara.PC_CERRADA
@@ -313,7 +326,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         val parlante = Enlace.parlante
         // La PC puede encenderlo; aquí solo arranca con la app a la vista. Si se
         // está enviando, primero se apaga solo el envío.
-        if (parlante == 1 && !Enlace.oyendo && !Enlace.enviando && !llamada && Enlace.visible) Parlante.oir(this)
+        if (parlante == 1 && !Enlace.oyendo && !Enlace.enviando && Enlace.visible) Parlante.oir(this)
         seguirSentido()
         // La salida que silenció un envío pudo volver después de apagarlo.
         Envio.devolverVolumen(this)
@@ -338,6 +351,8 @@ class Pantalla : Activity(), Hoja.Acciones {
             auriculares(),
             envio(),
             Actualizar.nueva,
+            llamada,
+            cara == Cara.LLAMADA && llamada != Llamada.TIMBRA && Enlace.oyendo && Enlace.porBluetooth(this),
         )
         // Buscar versiones solo con la app a la vista.
         if (Enlace.visible) Actualizar.mirar(this)
@@ -388,6 +403,13 @@ class Pantalla : Activity(), Hoja.Acciones {
         )
     }
 
+    private fun llamada() = when (getSystemService(AudioManager::class.java).mode) {
+        AudioManager.MODE_NORMAL -> null
+        AudioManager.MODE_RINGTONE -> Llamada.TIMBRA
+        AudioManager.MODE_IN_COMMUNICATION -> Llamada.APP
+        else -> Llamada.NUMERO
+    }
+
     /** Si lo que suena en el celular lo oye solo quien los lleva puestos. */
     private fun auriculares() = getSystemService(AudioManager::class.java)
         .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
@@ -431,7 +453,8 @@ class Pantalla : Activity(), Hoja.Acciones {
             deRespaldo -> Entradas.caida(f.micro.caido)
             else -> suNota
         }
-        titulo.text = if (mudo) tx("No se oye nada", "No sound yet") else nombre
+        // A lo ancho, menos los 20 dp de cada lado.
+        ajustar(titulo, if (mudo) tx("No se oye nada", "No sound yet") else nombre, resources.configuration.screenWidthDp - 40)
         // Durante la llamada manda el texto de la llamada; el aviso se ve al terminar.
         val aviso = f.aviso?.takeUnless { f.cara == Cara.LLAMADA && it == Aviso.LLAMADA }
         val punto = when (f.cara) {
@@ -442,6 +465,7 @@ class Pantalla : Activity(), Hoja.Acciones {
                 deRespaldo && !f.micro.volver -> OJO
                 !f.enlazado -> NADA
                 f.senal == 1 -> MALA
+                f.peor -> OJO
                 f.senal == 2 -> MEDIA
                 else -> BUENA
             }
@@ -449,6 +473,15 @@ class Pantalla : Activity(), Hoja.Acciones {
         val linea = SpannableStringBuilder("●  ")
         linea.setSpan(ForegroundColorSpan(punto), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         linea.append(aviso?.let { texto(it) } ?: nota)
+        val explica = f.peor && aviso == null
+        if (explica) {
+            val desde = linea.length
+            linea.append(tx("¿Por qué?", "Why?"))
+            linea.setSpan(ForegroundColorSpan(NARANJA_CLARO), desde, linea.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            linea.setSpan(StyleSpan(Typeface.BOLD), desde, linea.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        encabezado.isClickable = explica
+        encabezado.isFocusable = explica
         detalle.text = linea
         detalle.setTextColor(if (falla && aviso == null) OJO else SUAVE)
 
@@ -569,11 +602,20 @@ class Pantalla : Activity(), Hoja.Acciones {
             } else {
                 tx("Micrófono apagado. Vuelve al abrirla.", "Mic off. Back when it opens.")
             }
-        Cara.LLAMADA -> tx("Hay una llamada", "On a call") to
+        Cara.LLAMADA -> (if (f.llamada == Llamada.TIMBRA) tx("Te están llamando", "Incoming call") else tx("Hay una llamada", "On a call")) to
             if (f.envio.cortado) {
-                tx("Se cortó el envío. Al terminar, toca para enviar.", "Sending stopped. When it ends, tap to send.")
+                tx("Se cortó el envío. Toca para volver a enviar.", "Sending stopped. Tap to send again.")
+            } else if (f.oyendo && f.llamada == Llamada.TIMBRA) {
+                tx("La PC se calla mientras timbra y vuelve sola.", "The PC goes quiet while it rings, then comes back.")
+            } else if (f.peor) {
+                tx("Sigues oyendo la PC, con menos calidad. ", "You still hear the PC, at lower quality. ")
             } else {
-                tx("Cuando termine, toca el micrófono.", "When it ends, tap the microphone.")
+                val sigue = when {
+                    f.oyendo -> tx("Sigues oyendo la PC. ", "You still hear the PC. ")
+                    f.envio.enviando -> tx("Sigues enviando. ", "Still sending. ")
+                    else -> ""
+                }
+                sigue + tx("Cuando termine, toca el micrófono.", "When it ends, tap the microphone.")
             }
         Cara.OTRA_APP -> tx("Otra app usa el micrófono", "Another app has the mic") to
             tx("Vuelve solo cuando lo suelte.", "Comes back when it lets go.")
@@ -660,21 +702,20 @@ class Pantalla : Activity(), Hoja.Acciones {
             else -> tx("No disponible ahora", "Not available now")
         }
         mic.contentDescription = accion
-        rotular(pista, accion)
+        ajustar(pista, accion, 150, 26)
     }
 
     /**
-     * El rótulo de un botón, en una línea: con letra muy grande se achica hasta
-     * caber en su ancho y en los 26 dp que hay bajo el botón. Hasta el 130 %
-     * cabe todo a su tamaño: «No disponible ahora», el más largo, mide 8,9 veces
-     * la letra, 146 de los 150 dp. No es el tamaño automático de Android porque
+     * Un texto en una línea, que se achica hasta caber en su ancho y en su alto,
+     * en dp. Bajo un botón hay 150 por 26, y hasta el 125 % cabe todo a su
+     * tamaño: «No disponible ahora», el más largo, mide 145. No es el tamaño automático de Android porque
      * redondea la letra al píxel y cambiaría también lo que ya cabe.
      */
-    private fun rotular(rotulo: TextView, accion: String) {
-        rotulo.text = accion
-        rotulo.textSize = LETRA_ROTULO
+    private fun ajustar(rotulo: Rotulo, dicho: String, ancho: Int, alto: Int = Int.MAX_VALUE) {
+        rotulo.text = dicho
+        rotulo.vestir()
         // De a un píxel y midiendo cada vez: hay textos que caben por décimas.
-        while (rotulo.paint.measureText(accion) > dp(150) || rotulo.lineHeight > dp(26)) {
+        while (rotulo.paint.measureText(dicho) > dp(ancho) || rotulo.lineHeight / dp(1f) > alto) {
             rotulo.setTextSize(TypedValue.COMPLEX_UNIT_PX, rotulo.textSize - 1)
         }
     }
@@ -691,7 +732,7 @@ class Pantalla : Activity(), Hoja.Acciones {
             },
         )
         escuchar.contentDescription = "$nombre. $accion"
-        rotular(pistaOir, accion)
+        ajustar(pistaOir, accion, 150, 26)
     }
 
     /** El botón de enviar y qué se envía. */
@@ -732,6 +773,9 @@ class Pantalla : Activity(), Hoja.Acciones {
         val abre = f.listaPc != null
         sonidoNombre.text = f.listaPc?.resumen() ?: tx("Todo el sonido", "All sound")
         sonidoAbrir.visibility = if (abre) View.VISIBLE else View.GONE
+        // «Todo el sonido» cabe entero siempre; sin la flecha, más grande.
+        sonidoNombre.maxWidth = dp(if (abre) 94 else 115)
+        sonidoNombre.hasta(if (abre) 14.5f else 17f)
         sonido.isEnabled = abre
         sonido.isClickable = abre
         sonido.contentDescription = tx("Qué escuchas", "What you hear") + ", " + sonidoNombre.text
@@ -901,9 +945,14 @@ class Pantalla : Activity(), Hoja.Acciones {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode != PEDIDO_COPIAR || resultCode != RESULT_OK || data == null) return
-        // Pudo entrar una llamada con el diálogo delante: no se envía, y se dice.
-        if (Enlace.hayLlamada(this)) Enlace.envioCortado = true else Envio.encender(this, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+        if (requestCode == PEDIDO_FUENTE) {
+            val varias = data.clipData?.let { suyas -> List(suyas.itemCount) { suyas.getItemAt(it).uri } }
+            TusFuentes.abrir(this, varias ?: listOfNotNull(data.data)) { (encima as? Hoja)?.abierta(it) }
+            return
+        }
+        if (requestCode != PEDIDO_COPIAR) return
+        Envio.encender(this, resultCode, data)
     }
 
     private fun abrirEnviar() = poner(ListaEnviar(this, ::cerrarHoja))
@@ -1116,6 +1165,25 @@ class Pantalla : Activity(), Hoja.Acciones {
         vinculo.invalidate()
     }
 
+    override fun cambioLetras() {
+        window.decorView.revestir()
+        cambioIdioma()
+    }
+
+    /** Con el explorador del celular: no hace falta ningún permiso. */
+    override fun abrirFuente() {
+        val pregunta = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            // Muchos celulares no saben que un .ttf es una fuente.
+            .setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        try {
+            startActivityForResult(pregunta, PEDIDO_FUENTE)
+        } catch (_: ActivityNotFoundException) {
+            // Sin explorador de archivos no hay de dónde elegir.
+        }
+    }
+
     private fun pantallaEncendida() {
         if (Ajustes.pantalla) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1131,7 +1199,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         luz = Luz(this, pulso)
         vinculo = Vinculo(this, pulso)
 
-        val marca = texto(15f, grueso = true).apply {
+        val marca = texto(15f, grueso = true, crece = false).apply {
             text = "RustWaves"
             setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_hilo, 0, 0, 0)
             compoundDrawablePadding = dp(8)
@@ -1143,7 +1211,7 @@ class Pantalla : Activity(), Hoja.Acciones {
             background = circulo(0x12FFFFFF)
             setOnClickListener { abrirHoja() }
         }
-        ayuda = texto(20f, 0xFFCFCFCF.toInt()).apply {
+        ayuda = texto(20f, 0xFFCFCFCF.toInt(), crece = false).apply {
             text = "?"
             gravity = Gravity.CENTER
             background = circulo(0x12FFFFFF)
@@ -1161,16 +1229,17 @@ class Pantalla : Activity(), Hoja.Acciones {
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
         }
-        detalle = texto(13f, SUAVE).apply {
+        detalle = texto(13f, SUAVE, parte = Parte.NOTAS).apply {
             gravity = Gravity.CENTER
             minLines = 1
             maxLines = 4
         }
-        val encabezado = LinearLayout(this).apply {
+        encabezado = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             minimumHeight = dp(56)
             addView(titulo, MATCH_PARENT, WRAP_CONTENT)
             addView(detalle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+            setOnClickListener { poner(PorQue(this@Pantalla, foto?.llamada != Llamada.NUMERO, ::cerrarHoja)) }
         }
 
         quien = texto(12f, SUAVE).apply {
@@ -1188,15 +1257,15 @@ class Pantalla : Activity(), Hoja.Acciones {
         }
         mic = redondo(R.drawable.ic_mic, ::tocarMicrofono)
         escuchar = redondo(R.drawable.ic_altavoz, ::tocarSonido)
-        pista = texto(LETRA_ROTULO, SUAVE).apply { gravity = Gravity.CENTER }
-        pistaOir = texto(LETRA_ROTULO, SUAVE).apply { gravity = Gravity.CENTER }
+        pista = texto(LETRA_ROTULO, SUAVE, crece = false).apply { gravity = Gravity.CENTER }
+        pistaOir = texto(LETRA_ROTULO, SUAVE, crece = false).apply { gravity = Gravity.CENTER }
 
         fun icono(recurso: Int, color: Int) = ImageView(this).apply {
             setImageResource(recurso)
             scaleType = ImageView.ScaleType.FIT_CENTER
             imageTintList = ColorStateList.valueOf(color)
         }
-        fun recortado(color: Int) = texto(13f, color).apply {
+        fun recortado(color: Int, tamano: Float = 13f) = texto(tamano, color, crece = false).apply {
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -1205,7 +1274,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         pastillaIcono = icono(R.drawable.ic_celular, 0xFFFFFFFF.toInt())
         pastillaNombre = recortado(0xFFFFFFFF.toInt())
         // Cabe media pantalla: la nota va debajo del nombre.
-        pastillaNota = recortado(SUAVE).apply { textSize = 11f }
+        pastillaNota = recortado(SUAVE, 11f)
         val pastillaTexto = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             // Del ancho de su texto: en una columna el de fábrica es «todo», y
@@ -1224,7 +1293,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         pastillaNombre.maxWidth = dp(94)
         pastillaNota.maxWidth = dp(94)
         sonidoIcono = icono(R.drawable.ic_altavoz, 0xFFFFFFFF.toInt())
-        sonidoNombre = recortado(0xFFFFFFFF.toInt()).apply { maxWidth = dp(94) }
+        sonidoNombre = recortado(0xFFFFFFFF.toInt())
         sonidoAbrir = icono(R.drawable.ic_abajo, 0xFFFFFFFF.toInt())
         sonido = LinearLayout(this).apply {
             gravity = Gravity.CENTER
@@ -1320,7 +1389,7 @@ class Pantalla : Activity(), Hoja.Acciones {
                 setStroke(dp(1), 0xFF3A3A3A.toInt(), dp(4f), dp(3f))
             }
         }
-        pildora = texto(15f, 0xFF000000.toInt(), grueso = true).apply {
+        pildora = texto(15f, 0xFF000000.toInt(), grueso = true, parte = Parte.TEXTO, crece = false).apply {
             gravity = Gravity.CENTER
             background = fondo(VOZ, 28f)
             setPadding(dp(28), 0, dp(28), 0)
@@ -1483,6 +1552,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         const val PEDIDO_MICROFONO = 2
         const val PEDIDO_AVISOS = 3
         const val PEDIDO_COPIAR = 4
+        const val PEDIDO_FUENTE = 5
 
         val PERMISOS = setOf(Aviso.PERMISO_RED, Aviso.PERMISO_MICROFONO, Aviso.PERMISO_COPIAR)
 
@@ -1490,7 +1560,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         val CON_VOZ = setOf(Cara.LISTO, Cara.SILENCIO, Cara.HABLANDO)
 
         /** Cuándo se puede pedir el sonido de la PC, o enviarle el de aquí. */
-        val CON_SONIDO = setOf(Cara.LISTO, Cara.SILENCIO, Cara.HABLANDO, Cara.MUDO, Cara.PRUEBA, Cara.OTRA_APP)
+        val CON_SONIDO = setOf(Cara.LISTO, Cara.SILENCIO, Cara.HABLANDO, Cara.MUDO, Cara.PRUEBA, Cara.OTRA_APP, Cara.LLAMADA)
 
         val AURICULARES = setOf(
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES,

@@ -71,7 +71,7 @@ impl Ventana {
 
     /// «Ajuste fino ›», en el hueco del rótulo.
     fn entrada_fino(&mut self, m: &Mesa, (de, hasta): (f32, f32)) {
-        let galera = m.ui.painter().layout_no_wrap(m.t.hojas.nombre(Hoja::Fino).into(), letra(13.0), ENLACE);
+        let galera = piezas::galera(m.ui, m.t.hojas.nombre(Hoja::Fino), letra(13.0), ENLACE);
         let medio = pos2((de + hasta) / 2.0, m.cuerpo.min.y + 179.0);
         let dicho = Rect::from_center_size(medio, galera.size() + vec2(18.0, 0.0));
         let caja = dicho.expand2(vec2(8.0, 4.0));

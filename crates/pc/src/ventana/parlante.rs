@@ -2,14 +2,14 @@
 //! está en `llegada`.
 
 use eframe::egui::{
-    Align2, Color32, ColorImage, CornerRadius, Pos2, Rect, ScrollArea, Sense, Shape, Stroke, StrokeKind,
+    Align2, Color32, ColorImage, CornerRadius, Direction, Id, Pos2, Rect, ScrollArea, Sense, Shape, Stroke, StrokeKind,
     TextureOptions, Ui, UiBuilder, pos2, vec2,
 };
 use enlace::estado::{App, Equipo, Mic};
 
-use super::ondas::{Orilla, VAIVEN, orilla, suavizar};
+use super::ondas::{aro, suavizar};
 use super::senal::Desde;
-use super::piezas::{self, Icono, Opcion, SUAVE, TEXTO, Tono, VOZ, letra, negrita, raya, recortado, texto};
+use super::piezas::{self, Icono, Opcion, SUAVE, TEXTO, Tono, VOZ, fuerte, letra, negrita, normal, raya, recortado, texto};
 use super::textos::Textos;
 use super::voz::{haz_sonido, luz_sonido};
 use super::{LIMPIEZA, Momento, Ventana, llegada};
@@ -41,7 +41,7 @@ pub(super) fn titular(ui: &Ui, rect: Rect, titulo: &str, pista: &str) {
 
 /// Un aviso en la columna de la derecha.
 fn aviso(ui: &Ui, rect: Rect, arriba: f32, que: &str) {
-    let galera = ui.painter().layout(que.into(), letra(12.0), piezas::MEDIA, rect.width() - 24.0);
+    let galera = piezas::galera_en(ui, que, letra(12.0), piezas::MEDIA, rect.width() - 24.0);
     let caja = Rect::from_min_size(pos2(rect.min.x, arriba), vec2(rect.width(), galera.size().y + 16.0));
     piezas::tarjeta(ui, caja);
     ui.painter().galley(caja.min + vec2(12.0, 8.0), galera, piezas::MEDIA);
@@ -76,25 +76,56 @@ fn donde(ui: &Ui, id: &str, rect: Rect, nombres: [&str; 2], solo: bool, clara: b
             _ => SUAVE,
         };
         let tam = if clara { 12.0 } else { 12.5 };
-        let fuente = if elegida { negrita(tam) } else { letra(tam) };
+        let fuente = if elegida { fuerte(tam) } else { normal(tam) };
         texto(ui, celda.center(), Align2::CENTER_CENTER, nombre, fuente, color);
     }
     tocada
 }
 
-/// Alto de la fila de una app y el hueco hasta la siguiente. Si no caben, la
-/// fila es más baja: así asoma la cuarta.
-const FILA_APP: f32 = 56.0;
-const FILA_BAJA: f32 = 50.0;
-const CABEN: usize = 3;
-const HUECO_APP: f32 = 10.0;
-/// Alrededor de las filas, sitio para que baile su orilla.
-const AIRE: f32 = VAIVEN + 1.0;
+/// Hasta tres apps, su fila es alta; con cuatro caben justas, y con más se
+/// aprietan un poco para que asome la quinta. El aro de la que se envía baila
+/// siempre dentro de su fila: dos vecinas no se tocan.
+fn alto_de_fila(apps: usize) -> f32 {
+    match apps {
+        0..=3 => 56.0,
+        4 => 50.0,
+        _ => 46.0,
+    }
+}
+const ARO: f32 = 40.0;
+const GROSOR_ARO: f32 = 1.5;
+fn vaiven_del_aro(alto: f32) -> f32 {
+    if alto < 50.0 { 2.0 } else { 2.5 }
+}
+/// Lo que tarda el aro en aparecer o irse, en segundos.
+const SALE_ARO: f32 = 0.15;
+const FONDO_LISTA: Color32 = Color32::from_rgb(0x0b, 0x0b, 0x0b);
+const FILO_LISTA: Color32 = Color32::from_rgb(0x24, 0x24, 0x24);
+/// Lo que se oscurece el borde de la lista del lado donde hay más.
+const SOMBRA: f32 = 32.0;
 
-/// Lo fuerte que suena un pico, con la misma escala que las ondas: 0 con −48 dB
-/// o menos y 1 con −8 dB o más.
-fn escala(pico: f32) -> f32 {
-    ((20.0 * pico.max(1e-6).log10() + 48.0) / 40.0).clamp(0.0, 1.0)
+/// Los nombres en una línea: con más de tres, dos y cuántos faltan.
+fn nombrar(nombres: &[&str], t: &Textos) -> String {
+    match nombres {
+        [uno, dos, resto @ ..] if resto.len() > 1 => format!("{uno}, {dos} {} {} {}", t.y_mas[0], resto.len(), t.y_mas[1]),
+        _ => nombres.join(", "),
+    }
+}
+
+/// Oscurece los bordes de `zona` según lo que falte por ver a cada lado.
+fn sombras(ui: &Ui, zona: Rect, arriba: f32, abajo: f32) {
+    let lleno = SOMBRA * 0.15;
+    for (falta, borde, hacia) in [(arriba, zona.min.y, Direction::TopDown), (abajo, zona.max.y, Direction::BottomUp)] {
+        // Se va poco a poco al llegar al final.
+        let color = FONDO_LISTA.gamma_multiply((falta / 16.0).clamp(0.0, 1.0));
+        let signo = if hacia == Direction::TopDown { 1.0 } else { -1.0 };
+        let franja = |de: f32, a: f32| {
+            let (de, a) = (borde + signo * de, borde + signo * a);
+            Rect::from_x_y_ranges(zona.x_range(), de.min(a)..=de.max(a))
+        };
+        ui.painter().rect_filled(franja(0.0, lleno), CornerRadius::ZERO, color);
+        ui.painter().add(Shape::gradient_rect(franja(lleno, SOMBRA), hacia, [color, Color32::TRANSPARENT]));
+    }
 }
 
 impl Ventana {
@@ -108,40 +139,60 @@ impl Ventana {
             }
             return;
         }
-        ui.scope_builder(UiBuilder::new().max_rect(zona), |ui| {
+        let alto = alto_de_fila(apps.len());
+        let caja = Rect::from_min_size(zona.min, vec2(zona.width(), zona.height().min(alto * apps.len() as f32)));
+        ui.painter().rect_filled(caja, CornerRadius::same(12), FONDO_LISTA);
+        let vista = ui.scope_builder(UiBuilder::new().max_rect(caja), |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                ui.add_space(AIRE);
-                let alto = if apps.len() > CABEN { FILA_BAJA } else { FILA_APP };
-                for (app, nivel) in apps {
-                    let tam = vec2(zona.width(), alto + HUECO_APP);
-                    let (celda, _) = ui.allocate_exact_size(tam, Sense::hover());
-                    let fila = Rect::from_min_size(celda.min + vec2(AIRE, 0.0), vec2(celda.width() - 2.0 * AIRE, alto));
+            let barra = &mut ui.spacing_mut().scroll;
+            (barra.floating, barra.foreground_color) = (true, false);
+            (barra.floating_width, barra.bar_width, barra.bar_outer_margin) = (3.0, 5.0, 4.0);
+            (barra.handle_min_length, barra.fade.strength) = (24.0, 0.0);
+            // Siempre a la vista: dice que hay más.
+            (barra.dormant_handle_opacity, barra.active_handle_opacity, barra.interact_handle_opacity) = (1.0, 1.0, 1.0);
+            (barra.active_background_opacity, barra.interact_background_opacity) = (0.0, 0.0);
+            let colores = ui.visuals_mut();
+            colores.widgets.inactive.bg_fill = Color32::from_rgb(0x6e, 0x6e, 0x6e);
+            colores.widgets.hovered.bg_fill = Color32::from_rgb(0x8a, 0x8a, 0x8a);
+            colores.widgets.active.bg_fill = Color32::from_rgb(0xb0, 0xb0, 0xb0);
+            let area = ScrollArea::vertical().id_salt("por-app").auto_shrink(false);
+            // La barra, sin llegar a las esquinas.
+            area.scroll_bar_rect(caja.shrink2(vec2(0.0, 8.0))).show(ui, |ui| {
+                for (i, (app, nivel)) in apps.iter().enumerate() {
+                    let (fila, _) = ui.allocate_exact_size(vec2(caja.width(), alto), Sense::hover());
+                    if i > 0 {
+                        let x = fila.min.x + 60.0..=fila.max.x - 16.0;
+                        ui.painter().hline(x, fila.min.y, Stroke::new(1.0, FILO_LISTA));
+                    }
                     self.fila_de_app(ui, fila, t, app, *nivel);
                 }
-            });
+            })
         });
+        let (baja, todo) = (vista.inner.state.clamped_offset().y, vista.inner.content_size.y);
+        // Sin tapar la barra.
+        let velada = Rect::from_min_max(caja.min, pos2(caja.max.x - 11.0, caja.max.y));
+        sombras(ui, velada, baja, todo - caja.height() - baja);
+        ui.painter().rect_stroke(caja, CornerRadius::same(12), Stroke::new(1.0, FILO_LISTA), StrokeKind::Inside);
     }
 
     fn fila_de_app(&self, ui: &Ui, fila: Rect, t: &Textos, app: &App, nivel: f32) {
         let pintor = ui.painter();
         let y = fila.center().y;
-        // El recuadro no se mueve; su orilla sigue a lo que suena. Lo capturado
-        // se ve por bandas; de lo que se queda en la PC solo se sabe la fuerza.
-        pintor.rect_filled(fila, CornerRadius::same(12), Color32::from_rgb(0x0b, 0x0b, 0x0b));
-        let suave = self.ondas_apps.get(&app.id).copied().unwrap_or_default();
-        let como = if self.fuente.mezcla().onda_app(app.id).is_some() {
-            Orilla::Baila(suave, ui.input(|i| i.time) as f32)
-        } else {
-            Orilla::Lisa(suave[0])
-        };
-        let trazo = if app.elegida { Stroke::new(1.6, SONIDO) } else { Stroke::new(1.0, Color32::from_rgb(0x5a, 0x5a, 0x5a)) };
-        pintor.add(Shape::closed_line(orilla(fila, 12.0, como), trazo));
-
-        let cuadro = Rect::from_center_size(pos2(fila.min.x + 28.0, y), vec2(36.0, 36.0));
-        pintor.rect_filled(cuadro, CornerRadius::same(10), Color32::from_rgb(0x1d, 0x1d, 0x1d));
+        let cuadro = Rect::from_center_size(pos2(fila.min.x + 30.0, y), vec2(32.0, 32.0));
+        // Lo que va al celular lleva su aro, y solo él baila, con lo que de
+        // verdad se envía: en silencio se queda quieto.
+        let animado = plataforma::animaciones();
+        let tarda = if animado { SALE_ARO } else { 0.0 };
+        let sale = ui.ctx().animate_bool_with_time(Id::unique(("aro", app.id)), app.elegida, tarda);
+        if sale > 0.0 {
+            let bandas = if animado { self.ondas_apps.get(&app.id).copied().unwrap_or_default() } else { [0.0; 3] };
+            let caja = Rect::from_center_size(cuadro.center(), vec2(ARO, ARO));
+            let puntos = aro(caja, 13.0, bandas, vaiven_del_aro(fila.height()), ui.input(|i| i.time) as f32);
+            pintor.add(Shape::closed_line(puntos, Stroke::new(GROSOR_ARO, SONIDO.gamma_multiply(sale))));
+        }
+        pintor.rect_filled(cuadro, CornerRadius::same(9), Color32::from_rgb(0x1d, 0x1d, 0x1d));
         if let Some(Some(icono)) = self.iconos.get(&app.id) {
-            let dentro = Rect::from_center_size(cuadro.center(), vec2(24.0, 24.0));
+            let dentro = Rect::from_center_size(cuadro.center(), vec2(22.0, 22.0));
             let entera = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             pintor.image(icono.id(), dentro, entera, Color32::WHITE);
         } else {
@@ -149,8 +200,8 @@ impl Ventana {
             texto(ui, cuadro.center(), Align2::CENTER_CENTER, &inicial, negrita(14.0), TEXTO);
         }
 
-        let botones = Rect::from_center_size(pos2(fila.max.x - 74.0, y), vec2(128.0, 32.0));
-        let x = cuadro.max.x + 10.0;
+        let botones = Rect::from_center_size(pos2(fila.max.x - 76.0, y), vec2(128.0, 32.0));
+        let x = cuadro.max.x + 14.0;
         let hueco = Rect::from_x_y_ranges(x..=botones.min.x - 10.0, fila.y_range());
         let nombre = recortado(ui, &app.nombre, negrita(13.0), TEXTO, hueco.width());
         pintor.galley(pos2(x, y - 9.0 - nombre.size().y / 2.0), nombre, TEXTO);
@@ -217,7 +268,7 @@ impl Ventana {
         self.elegir_sentido(ui, rect, t);
 
         let solo = self.fuente.mezcla().solo_celular();
-        let nombres = elegidas.join(", ");
+        let nombres = nombrar(&elegidas, t);
         let (titulo, pista) = match (conectado, v.parlante) {
             (false, _) => (t.t_par_no, momento.titulo(t)),
             _ if v.sin_captura => (t.t_par_no, t.pista_sin_captura),
@@ -234,8 +285,7 @@ impl Ventana {
         let selector = Rect::from_center_size(pos2(x, rect.max.y - 62.0), vec2(312.0, 40.0));
         if lista {
             let pie = selector.min.y - 20.0;
-            let izquierda = pos2(rect.min.x + 12.0 - AIRE, rect.min.y + 115.0 - AIRE);
-            let zona = Rect::from_min_max(izquierda, pos2(rect.max.x - 12.0 + AIRE, pie - 14.0));
+            let zona = Rect::from_min_max(rect.min + vec2(12.0, 114.0), pos2(rect.max.x - 12.0, pie - 14.0));
             self.filas_de_apps(ui, zona, t, &apps);
             if !apps.is_empty() {
                 texto(ui, pos2(x, pie), Align2::CENTER_CENTER, t.pie_apps, letra(12.0), SUAVE);
@@ -311,8 +361,8 @@ impl Ventana {
             }
         }
         let antes = std::mem::take(&mut self.ondas_apps);
-        for (app, pico) in apps {
-            let ahora = mezcla.onda_app(app.id).unwrap_or([escala(*pico), 0.0, 0.0]);
+        for (app, _) in apps {
+            let ahora = mezcla.onda_app(app.id).unwrap_or_default();
             let suya = antes.get(&app.id).copied().unwrap_or_default();
             self.ondas_apps.insert(app.id, suavizar(suya, ahora, dt));
         }
@@ -385,6 +435,24 @@ impl Ventana {
 mod pruebas {
     use super::*;
     use crate::ventana::textos::Idioma;
+
+    #[test]
+    fn los_aros_de_dos_vecinas_no_se_tocan_ni_a_tope() {
+        for apps in 1..=20 {
+            let alto = alto_de_fila(apps);
+            let mide = ARO + 2.0 * vaiven_del_aro(alto) + GROSOR_ARO;
+            assert!(mide < alto, "{apps} apps: {mide} en {alto}");
+        }
+    }
+
+    #[test]
+    fn muchos_nombres_se_resumen() {
+        let es = Idioma::Es.textos();
+        assert_eq!(nombrar(&["A", "B", "C"], es), "A, B, C");
+        assert_eq!(nombrar(&["A", "B", "C", "D"], es), "A, B y 2 más");
+        assert_eq!(nombrar(&["A", "B", "C", "D"], Idioma::En.textos()), "A, B and 2 more");
+        assert_eq!(nombrar(&[], es), "");
+    }
 
     #[test]
     fn solo_a_una_app_antigua_se_le_pide_actualizar() {

@@ -4,7 +4,33 @@
 
 What changed in each version of [RustWaves](README.md), what was measured and what is still untested. Newest first.
 
-The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, and 0.6.0 and 0.6.1 two days later. None of them had weeks of use before the next one. Times are UTC−5.
+The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, 0.6.0 and 0.6.1 two days later, and 0.6.2 three. None of them had weeks of use before the next one. Times are UTC−5.
+
+## 0.6.2 · 2026-12-27
+
+The app is written in the font you like, and a call no longer cuts the PC's sound.
+
+**New**
+
+- **Text,** in the settings of the PC and the phone: pick your device's own font, which is the default, or a serif one. **By part** you change the font, size, weight and italics of the titles, the text, the notes and the rest. On the PC the whole window can also grow, up to 150%.
+- **Your fonts, on the PC:** **By part → Other…** has the fonts you have installed, each one written in itself, with a search box. Symbol fonts and those without an ñ are left out.
+- **Your fonts, on the phone:** open a .ttf or .otf file and use it. The app keeps its own copy and asks for no permission.
+
+**Better**
+
+- **You keep hearing the PC during a call,** whether it is Discord, WhatsApp or a phone call. Before, joining a room from the phone stopped the PC's sound in your headphones. A user told us, and was right. It goes quiet only while it rings, and one tap turns it off.
+- What you send from the phone to the PC is not cut either.
+- The microphone toward the PC turns off and stays locked during the call, as before: it belongs to the call. When the call ends, tap it to come back.
+- **If Bluetooth makes it sound worse, the app says so.** Tap **Why?** and it tells you what is going on and how to get the quality back. It needs Android 12 or newer.
+- **By app, on the PC, is calmer:** one list with no border around each app, so they never bump into each other. Only the icon of what goes to the phone dances. Four apps fit whole; with more, the edge darkens where the list goes on, and you scroll with the wheel or the bar.
+- **foobar2000 now has its progress bar** on the phone, and you can move it. It does not tell Windows where the song is, so RustWaves reads it from its window, also when minimized. It needs its status bar and its seek bar visible.
+
+**Not yet**
+
+- The voice of a call cannot be sent to the PC: Android gives it to no app. To hear your friends on the PC, join the room from the PC and use the phone as the microphone.
+- Tested on an emulator, with phone calls and with an imitation of an app call. With the real Discord, on a Galaxy S26 Ultra with wired and Bluetooth headphones, the PC kept playing. On a real phone, WhatsApp and a regular phone call are still untested.
+- **With Bluetooth headphones,** everything sounds worse during a call if it uses their microphone: Bluetooth switches to its call mode, for all apps. RustWaves cannot avoid it. To keep the quality, join the room from the PC and talk through the phone's microphone: tested with Discord and a pair of Galaxy Buds. With wired headphones the quality barely changes: only the volume drops a little.
+- Your fonts do not travel between the PC and the phone: each one has its own.
 
 ## 0.6.1 · 2026-12-26
 

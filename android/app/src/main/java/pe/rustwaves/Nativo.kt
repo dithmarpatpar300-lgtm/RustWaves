@@ -61,6 +61,16 @@ object Nativo {
         desdeMs: Long,
     ): Int
 
+    /**
+     * Qué hace el sonido de la PC si otra app se queda con el del celular: 0
+     * suena, 1 espera, 2 para, 3 lo pide otra vez. `modo`, el de AudioManager;
+     * `foco`: 0 propio, 1 prestado, 2 perdido. `venia`: había una llamada.
+     */
+    external fun enLlamada(modo: Int, foco: Int, venia: Boolean, desdeMs: Long): Int
+
+    /** Nombre, peso, si es cursiva, y desde y hasta qué peso, en renglones; vacío, no sirve. */
+    external fun leerFuente(datos: ByteArray): String
+
     external fun identidadNueva(): ByteArray
 
     /**

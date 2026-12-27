@@ -13,7 +13,7 @@ use crate::captura::Toma;
 #[cfg(windows)]
 mod wasapi;
 #[cfg(windows)]
-pub use self::wasapi::{Sesiones, copiado};
+pub use self::wasapi::{Sesiones, copiado, ruta};
 
 /// En Linux todavía no se sabe.
 #[cfg(not(windows))]
@@ -291,6 +291,7 @@ mod pruebas {
     use std::rc::Rc;
 
     use super::*;
+    use crate::carpeta_de_prueba::Carpeta;
 
     #[derive(Clone, Default)]
     struct Falso(Rc<RefCell<Vec<Sesion>>>);
@@ -338,12 +339,8 @@ mod pruebas {
         }
     }
 
-    /// Una carpeta propia de cada prueba, vacía al empezar.
-    fn carpeta(cual: &str) -> PathBuf {
-        let c = std::env::temp_dir().join(format!("rustwaves-porapp-{cual}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&c);
-        std::fs::create_dir_all(&c).unwrap();
-        c
+    fn carpeta(cual: &str) -> Carpeta {
+        Carpeta::nueva(&format!("porapp-{cual}"))
     }
 
     fn anotado(c: &Path) -> String {
@@ -355,7 +352,7 @@ mod pruebas {
     }
 
     /// Chrome a 0,5 (id 1) y foobar a 1 (id 2).
-    fn dos(cual: &str) -> (Falso, PorApp<Falso>, PathBuf) {
+    fn dos(cual: &str) -> (Falso, PorApp<Falso>, Carpeta) {
         let (f, c) = (Falso::default(), carpeta(cual));
         f.sumar("c", "chrome", 10, 0.5);
         f.sumar("f", "foobar", 20, 1.0);
@@ -381,7 +378,7 @@ mod pruebas {
 
     #[test]
     fn el_medidor_se_lee_sin_volver_a_mirar_las_apps() {
-        let (f, mut p, _) = dos("medidor");
+        let (f, mut p, _c) = dos("medidor");
         p.seguir(true, &solo(1), Instant::now());
         // La bajada se mide casi muda: se amplía a como sonaba.
         f.cambiar("c", |s| s.nivel = 0.8 * BAJO);
@@ -416,7 +413,7 @@ mod pruebas {
 
     #[test]
     fn una_sesion_nueva_de_la_elegida_tambien_se_baja() {
-        let (f, mut p, _) = dos("nueva");
+        let (f, mut p, _c) = dos("nueva");
         p.seguir(true, &solo(1), Instant::now());
         f.sumar("c2", "chrome", 10, 1.0);
         let t = p.seguir(true, &solo(1), Instant::now());
@@ -451,7 +448,7 @@ mod pruebas {
 
     #[test]
     fn la_lista_tiene_lo_que_suena_y_lo_elegido() {
-        let (f, mut p, _) = dos("lista");
+        let (f, mut p, _c) = dos("lista");
         f.sumar("m", "mudo", 30, 1.0);
         f.cambiar("m", |s| s.mudo = true);
         let ahora = Instant::now();
@@ -495,7 +492,7 @@ mod pruebas {
 
     #[test]
     fn dos_volumenes_de_un_programa_vuelven_como_estaban() {
-        let (f, mut p, _) = dos("dos-volumenes");
+        let (f, mut p, _c) = dos("dos-volumenes");
         f.sumar("c2", "chrome", 10, 0.2);
         p.seguir(true, &solo(1), Instant::now());
         p.seguir(false, &BTreeSet::new(), Instant::now());
@@ -522,7 +519,7 @@ mod pruebas {
 
     #[test]
     fn se_amplifica_como_la_sesion_que_suena() {
-        let (f, mut p, _) = dos("suena");
+        let (f, mut p, _c) = dos("suena");
         // Parada en los parlantes a 1 y sonando en los audífonos a 0,2.
         f.cambiar("c", |s| (s.sonando, s.volumen) = (false, 1.0));
         f.sumar("c2", "chrome", 10, 0.2);
