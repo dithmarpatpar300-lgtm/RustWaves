@@ -4,7 +4,22 @@
 
 What changed in each version of [RustWaves](README.md), what was measured and what is still untested. Newest first.
 
-The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, 0.6.0 and 0.6.1 two days later, and 0.6.2 three. None of them had weeks of use before the next one. Times are UTC−5.
+The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, 0.6.0 and 0.6.1 two days later, and 0.6.2 and 0.6.3 three. None of them had weeks of use before the next one. Times are UTC−5.
+
+## 0.6.3 · 2026-12-27
+
+Your fonts stay with you, even while you try others.
+
+**Better**
+
+- **Text has a third option, Custom,** on the PC and the phone. It shows up when you change something in **By part**, and it says which font you used. Before, "System" stayed selected even with almost everything in another font.
+- **Trying another option no longer erases your changes.** Your custom one stays saved and comes back with one tap, with its sizes, weights and italics. To erase it, use **Reset to defaults**.
+- What you had already changed in 0.6.2 becomes **Custom** by itself.
+
+**Not yet**
+
+- There is a single custom one on each device: you cannot save several, and it does not travel between the PC and the phone.
+- Tested on one Windows 11 PC and one Galaxy S26 Ultra. The Linux program passed its automatic tests, but this version was not used on a real Linux desktop.
 
 ## 0.6.2 · 2026-12-27
 

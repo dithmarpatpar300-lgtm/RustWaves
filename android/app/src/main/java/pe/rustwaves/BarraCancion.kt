@@ -42,7 +42,7 @@ class BarraCancion(context: Context, private val baile: Baile) : View(context) {
         fontFeatureSettings = "tnum"
     }
     private val normal: Typeface = cifras.typeface
-    private val fuerte = Ajustes.letras.tipo(Parte.NOTAS, fuerte = true)
+    private val fuerte = Ajustes.letras.enUso.tipo(Parte.NOTAS, fuerte = true)
     private val altoCifras = max(16 * d, cifras.fontSpacing)
     private val camino = Path()
     private val roce = ViewConfiguration.get(context).scaledTouchSlop

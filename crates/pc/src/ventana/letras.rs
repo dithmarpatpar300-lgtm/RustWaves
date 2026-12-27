@@ -199,29 +199,57 @@ struct Cambio {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Letras {
-    pub estilo: Estilo,
+    /// Del que parten los cambios.
+    estilo: Estilo,
     /// Cuál de `TAMANOS`.
     pub tamano: usize,
     partes: [Cambio; 5],
+    /// El estilo con que se escribe mientras la personalizada espera guardada.
+    en_su_lugar: Option<Estilo>,
 }
 
 impl Letras {
+    /// Si hay una personalizada, aunque ahora se escriba con otra.
     pub fn cambiada(&self) -> bool {
         self.partes != [Cambio::default(); 5]
     }
 
-    /// Otro estilo empieza sin cambios.
+    /// El estilo con que se escribe; `None` es la personalizada.
+    pub fn elegido(&self) -> Option<Estilo> {
+        if self.cambiada() { self.en_su_lugar } else { Some(self.estilo) }
+    }
+
+    /// Los cambios por partes no se pierden: esperan guardados.
     pub fn con_estilo(self, estilo: Estilo) -> Letras {
-        Letras { estilo, ..self.de_fabrica() }
+        if self.cambiada() { Letras { en_su_lugar: Some(estilo), ..self } } else { Letras { estilo, ..self } }
+    }
+
+    /// La personalizada, puesta. Cambiarle una parte también la pone.
+    pub fn tuya(self) -> Letras {
+        Letras { en_su_lugar: None, ..self }
+    }
+
+    /// Con la que se escribe.
+    fn en_uso(self) -> Letras {
+        match self.en_su_lugar {
+            Some(estilo) => Letras { estilo, partes: Default::default(), en_su_lugar: None, ..self },
+            None => self,
+        }
+    }
+
+    /// Si alguna parte lleva otra fuente que la de su estilo.
+    pub fn cambia_la_fuente(&self, parte: Parte) -> bool {
+        self.fuente(parte).puesta() != self.estilo.fuente(parte)
     }
 
     pub fn con_tamano(self, tamano: usize) -> Letras {
         Letras { tamano, ..self }
     }
 
-    /// Sin los cambios por partes.
+    /// Sin los cambios por partes. El estilo puesto sigue; si no, vuelve el suyo.
     pub fn de_fabrica(self) -> Letras {
-        Letras { partes: Default::default(), ..self }
+        let estilo = self.en_su_lugar.unwrap_or(self.estilo);
+        Letras { estilo, tamano: self.tamano, ..Letras::default() }
     }
 
     pub fn fuente(&self, parte: Parte) -> Fuente {
@@ -284,18 +312,20 @@ impl Letras {
                 texto += &format!("parte={nombre},{fuente},{},{peso},{cursiva}\n", c.mas);
             }
         }
+        if let Some(estilo) = self.en_su_lugar {
+            texto += &format!("en-su-lugar={}\n", Estilo::NOMBRES[estilo as usize]);
+        }
         texto
     }
 
     /// Una línea de las de `a_texto`. Lo que no se entiende no cambia nada.
     pub fn leer(&mut self, linea: &str) {
         let Some((que, valor)) = linea.split_once('=') else { return };
+        let estilo = || Estilo::NOMBRES.iter().position(|n| *n == valor).map(|i| Estilo::TODOS[i]);
         match que {
-            "estilo" => {
-                if let Some(i) = Estilo::NOMBRES.iter().position(|n| *n == valor) {
-                    self.estilo = Estilo::TODOS[i];
-                }
-            }
+            "estilo" => self.estilo = estilo().unwrap_or(self.estilo),
+            // Va después de las partes: sin ninguna no hay qué guardar.
+            "en-su-lugar" if self.cambiada() => self.en_su_lugar = estilo(),
             "tamano" => {
                 if let Some(i) = TAMANOS.iter().position(|t| t.to_string() == valor) {
                     self.tamano = i;
@@ -323,7 +353,7 @@ impl Letras {
 pub enum Muestra {
     #[default]
     Nada,
-    /// Las de los estilos.
+    /// Las de los estilos y la personalizada, esté puesta o no.
     Estilos,
 }
 
@@ -334,6 +364,7 @@ thread_local! {
             estilo: Estilo::Equipo,
             tamano: 0,
             partes: [Cambio { fuente: None, mas: 0, peso: None, cursiva: false }; 5],
+            en_su_lugar: None,
         })
     };
 }
@@ -346,6 +377,8 @@ const FUERTE: &str = "fuerte";
 const CIFRAS: &str = "cifras";
 /// La del nombre del programa, que no cambia con lo que se ajuste por partes.
 const MARCA: &str = "marca";
+/// La muestra de la personalizada: con esto delante, el nombre de cada parte.
+const TUYA: &str = "tuya ";
 
 /// Pone las letras; se ven desde el cuadro siguiente.
 pub fn poner(ctx: &Context, letras: Letras, muestra: Muestra) {
@@ -353,6 +386,8 @@ pub fn poner(ctx: &Context, letras: Letras, muestra: Muestra) {
     let de_egui = fuentes.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     // Varios grosores pueden salir del mismo archivo: se lee una vez.
     let mut leidas = Leidas::new();
+    let puestas = letras;
+    let letras = puestas.en_uso();
     let mut familia = |nombre: String, fuente: Fuente, peso: u16, titulo: bool| {
         let mut cara = |fuente, peso, titulo| cara(&mut fuentes, &mut leidas, fuente, peso, titulo);
         let mut lista: Vec<String> = cara(fuente, peso, titulo).into_iter().collect();
@@ -378,10 +413,17 @@ pub fn poner(ctx: &Context, letras: Letras, muestra: Muestra) {
                 let suya = estilo.fuente(Parte::Titulos);
                 familia(format!("de {nombre}"), suya, suya.peso(SEMI), true);
             }
+            familia("de fija".into(), Fuente::Fija, Fuente::Fija.peso(NORMAL), false);
+            if puestas.cambiada() {
+                for (nombre, parte) in FAMILIAS.into_iter().zip(Parte::TODAS) {
+                    let titulo = parte == Parte::Titulos;
+                    familia(format!("{TUYA}{nombre}"), puestas.fuente(parte), puestas.peso(parte), titulo);
+                }
+            }
         }
     }
     ctx.set_fonts(fuentes);
-    PUESTAS.set(letras);
+    PUESTAS.set(puestas);
 }
 
 /// Los archivos ya leídos. Una instalada lleva su renglón cambiado, y cuál es
@@ -547,7 +589,7 @@ fn escala(tam: f32) -> f32 {
 }
 
 fn de(parte: Parte, familia: &str, tam: f32) -> FontId {
-    let mas = f32::from(PUESTAS.get().partes[parte as usize].mas);
+    let mas = f32::from(PUESTAS.get().en_uso().partes[parte as usize].mas);
     FontId::new((escala(tam) + mas).max(f32::from(MINIMO)), FontFamily::Name(familia.into()))
 }
 
@@ -590,17 +632,42 @@ pub fn marca(tam: f32) -> FontId {
     FontId::new(tam, FontFamily::Name(MARCA.into()))
 }
 
-/// La muestra de un estilo, si ya está cargada.
-pub fn de_estilo(ctx: &Context, estilo: Estilo, tam: f32) -> Option<FontId> {
-    let familia = FontFamily::Name(format!("de {}", Estilo::NOMBRES[estilo as usize]).into());
+/// Una muestra, si ya está cargada.
+fn muestra(ctx: &Context, familia: String, tam: f32) -> Option<FontId> {
+    let familia = FontFamily::Name(familia.into());
     ctx.fonts(|f| f.definitions().families.contains_key(&familia)).then(|| FontId::new(tam, familia))
+}
+
+/// Los títulos y los códigos de un estilo; con `None`, los de la personalizada.
+pub fn de_estilo(ctx: &Context, estilo: Option<Estilo>, titulos: f32, codigos: f32) -> [Option<FontId>; 2] {
+    match estilo {
+        Some(e) => {
+            [(Estilo::NOMBRES[e as usize], titulos), ("fija", codigos)].map(|(n, tam)| muestra(ctx, format!("de {n}"), tam))
+        }
+        None => [(Parte::Titulos, titulos), (Parte::Codigos, codigos)]
+            .map(|(p, tam)| muestra(ctx, format!("{TUYA}{}", FAMILIAS[p as usize]), tam)),
+    }
+}
+
+/// Una parte como quedaría con la personalizada, aunque ahora se escriba con otra.
+pub fn de_tuya(ctx: &Context, parte: Parte, tam: f32) -> Option<FontId> {
+    let puestas = PUESTAS.get();
+    if !puestas.cambiada() {
+        return Some(de_parte(parte, tam));
+    }
+    let mas = f32::from(puestas.partes[parte as usize].mas);
+    muestra(ctx, format!("{TUYA}{}", FAMILIAS[parte as usize]), (escala(tam) + mas).max(f32::from(MINIMO)))
 }
 
 /// Si lo escrito con ella va en cursiva.
 pub fn inclinada(fuente: &FontId) -> bool {
     let FontFamily::Name(nombre) = &fuente.family else { return false };
-    let parte = if [FUERTE, CIFRAS].contains(&&**nombre) { "texto" } else { nombre };
-    FAMILIAS.iter().position(|f| *f == parte).is_some_and(|i| PUESTAS.get().partes[i].cursiva)
+    let puestas = PUESTAS.get();
+    let (letras, parte) = match nombre.strip_prefix(TUYA) {
+        Some(parte) => (puestas, parte),
+        None => (puestas.en_uso(), if [FUERTE, CIFRAS].contains(&&**nombre) { "texto" } else { nombre }),
+    };
+    FAMILIAS.iter().position(|f| *f == parte).is_some_and(|i| letras.partes[i].cursiva)
 }
 
 #[cfg(test)]
@@ -669,7 +736,33 @@ mod pruebas {
         assert!(!l.con_fuente(Parte::Texto, Fuente::Equipo).cambiada());
         let suyo = l.de_fabrica().peso(Parte::Titulos);
         assert!(!l.de_fabrica().con_peso(Parte::Titulos, suyo).cambiada());
-        assert!(!l.con_estilo(Estilo::Serifa).cambiada());
+    }
+
+    #[test]
+    fn probar_otro_estilo_no_borra_la_personalizada() {
+        let tuya = Letras::default().con_fuente(Parte::Texto, Fuente::Serifa).con_cursiva(Parte::Notas, true);
+        assert_eq!(tuya.elegido(), None);
+        let otra = tuya.con_estilo(Estilo::Serifa);
+        assert_eq!((otra.elegido(), otra.cambiada()), (Some(Estilo::Serifa), true));
+        // Se escribe con el estilo de fábrica, y la guardada vuelve entera.
+        assert_eq!(otra.en_uso(), Letras::default().con_estilo(Estilo::Serifa));
+        assert_eq!(otra.tuya(), tuya);
+        assert_eq!(vuelta(otra), otra);
+        assert_eq!(vuelta(otra).con_estilo(Estilo::Equipo).tuya(), tuya);
+    }
+
+    #[test]
+    fn solo_volver_a_lo_de_fabrica_borra_la_personalizada() {
+        let tuya = Letras::default().con_estilo(Estilo::Serifa).con_cursiva(Parte::Notas, true).con_tamano(2);
+        // Puesta, vuelve el estilo del que partió; guardada, sigue el que se usa.
+        assert_eq!(tuya.de_fabrica(), Letras::default().con_estilo(Estilo::Serifa).con_tamano(2));
+        assert_eq!(tuya.con_estilo(Estilo::Equipo).de_fabrica(), Letras::default().con_tamano(2));
+        // Deshecha a mano, tampoco queda nada esperando.
+        assert_eq!(tuya.con_cursiva(Parte::Notas, false).elegido(), Some(Estilo::Serifa));
+        // Sin partes cambiadas no hay a qué volver.
+        let mut suelta = Letras::default();
+        suelta.leer("en-su-lugar=serifa");
+        assert_eq!(suelta, Letras::default());
     }
 
     #[test]

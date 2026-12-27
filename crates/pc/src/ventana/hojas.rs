@@ -138,7 +138,7 @@ impl Mesa<'_> {
 
     /// Una opción con su explicación, con el nombre a `baja` de lo alto. Devuelve
     /// si se tocó.
-    pub(super) fn opcion(&self, id: &str, caja: Rect, (nombre, nota): Paso, elegida: bool, baja: f32) -> bool {
+    pub(super) fn opcion(&self, id: &str, caja: Rect, (nombre, nota): (&str, &str), elegida: bool, baja: f32) -> bool {
         let ui = self.ui;
         let tocado = self.ficha_de_opcion(id, caja, elegida);
         let y = caja.min.y + baja;

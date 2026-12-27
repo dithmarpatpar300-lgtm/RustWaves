@@ -7,11 +7,12 @@ pub struct TextosLetras {
     pub cual: &'static str,
     /// Los estilos, en el orden de `Estilo::TODOS`.
     pub estilos: [Paso; 2],
-    /// Con cambios por partes.
-    pub con_cambios: &'static str,
+    /// La que se hizo por partes. «Georgia y 1 más»; «Segoe UI, a tu medida».
+    pub personalizado: &'static str,
+    pub y_mas: Paso,
+    pub a_tu_medida: &'static str,
     pub tamano: Paso,
     pub por_partes: Paso,
-    pub cambiadas: &'static str,
     /// «Por partes»: cada una y su muestra.
     pub a_tu_gusto: &'static str,
     pub de_fabrica: &'static str,
@@ -37,10 +38,11 @@ pub const ES: TextosLetras = TextosLetras {
         ("Del equipo", aqui("La letra de Windows.", "La letra de tu sistema.")),
         ("Con serifa", "Títulos con remates."),
     ],
-    con_cambios: "con cambios",
+    personalizado: "Personalizado",
+    y_mas: ("y", "más"),
+    a_tu_medida: "a tu medida",
     tamano: ("Tamaño", "Agranda la ventana."),
     por_partes: ("Ajustar por partes", "Fuente, tamaño, grosor y cursiva"),
-    cambiadas: "Con cambios tuyos",
     a_tu_gusto: "Cada parte, a tu gusto",
     de_fabrica: "Volver a lo de fábrica",
     partes: [
@@ -68,10 +70,11 @@ pub const EN: TextosLetras = TextosLetras {
         ("System", aqui("Windows' own font.", "Your system's own font.")),
         ("Serif", "Titles with serifs."),
     ],
-    con_cambios: "with changes",
+    personalizado: "Custom",
+    y_mas: ("and", "more"),
+    a_tu_medida: "your way",
     tamano: ("Size", "Grows the window."),
     por_partes: ("Adjust by part", "Font, size, weight and italics"),
-    cambiadas: "With your changes",
     a_tu_gusto: "Each part, your way",
     de_fabrica: "Reset to defaults",
     partes: [

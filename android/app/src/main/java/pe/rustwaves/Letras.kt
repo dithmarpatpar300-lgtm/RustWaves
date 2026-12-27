@@ -60,9 +60,35 @@ data class Fuente(val nombre: String, val pesos: List<Int>, val propia: Boolean 
 /** Lo que la persona cambió en una parte; lo demás sigue al estilo. */
 data class Cambio(val fuente: Fuente? = null, val mas: Int = 0, val peso: Int? = null, val cursiva: Boolean = false)
 
-/** Con qué letra se escribe en este celular. */
-data class Letras(val serifa: Boolean = false, private val partes: Map<Parte, Cambio> = emptyMap()) {
+/**
+ * Con qué letra se escribe en este celular. `serifa`: el estilo del que parten los cambios. `enSuLugar`: si es
+ * con serifa el que se usa mientras la personalizada espera guardada.
+ */
+data class Letras(
+    private val serifa: Boolean = false,
+    private val partes: Map<Parte, Cambio> = emptyMap(),
+    private val enSuLugar: Boolean? = null,
+) {
+    /** Si hay una personalizada, aunque ahora se escriba con otra. */
     val cambiada get() = partes.isNotEmpty()
+
+    /** Cuál se usa, en el orden en que se ofrecen: la del equipo, con serifa o la personalizada. */
+    val elegida get() = if (cambiada && enSuLugar == null) 2 else if (enSuLugar ?: serifa) 1 else 0
+
+    /** Los cambios por partes no se pierden: esperan guardados. */
+    fun conEstilo(serifa: Boolean) = if (cambiada) copy(enSuLugar = serifa) else Letras(serifa)
+
+    /** La personalizada, puesta. Cambiarle una parte también la pone. */
+    fun tuya() = copy(enSuLugar = null)
+
+    /** Sin los cambios por partes. El estilo puesto sigue; si no, vuelve el suyo. */
+    fun deFabrica() = Letras(enSuLugar ?: serifa)
+
+    /** Con la que se escribe. */
+    val enUso: Letras = if (enSuLugar == null) this else Letras(enSuLugar)
+
+    /** Si alguna parte lleva otra fuente que la de su estilo. */
+    fun cambiaLaFuente(parte: Parte) = fuente(parte) != suya(parte)
 
     /** La que toca sin cambios. */
     private fun suya(parte: Parte) = when {
@@ -73,8 +99,11 @@ data class Letras(val serifa: Boolean = false, private val partes: Map<Parte, Ca
 
     private fun cambio(parte: Parte) = partes[parte] ?: Cambio()
 
-    private fun con(parte: Parte, cambio: Cambio) =
-        copy(partes = if (cambio == Cambio()) partes - parte else partes + (parte to cambio))
+    /** Sin ninguna parte cambiada ya no hay personalizada que guardar. */
+    private fun con(parte: Parte, cambio: Cambio): Letras {
+        val quedan = if (cambio == Cambio()) partes - parte else partes + (parte to cambio)
+        return if (quedan.isEmpty()) deFabrica() else copy(partes = quedan)
+    }
 
     fun fuente(parte: Parte) = cambio(parte).fuente ?: suya(parte)
 
@@ -109,17 +138,20 @@ data class Letras(val serifa: Boolean = false, private val partes: Map<Parte, Ca
 
     fun escribir() = (listOf(if (serifa) "serifa" else "") + partes.map { (parte, c) ->
         "${parte.name},${c.fuente?.escribir().orEmpty()},${c.mas},${c.peso ?: ""},${if (c.cursiva) "cursiva" else ""}"
-    }).joinToString(";")
+    } + listOfNotNull(enSuLugar?.let { "$EN_SU_LUGAR,${if (it) "serifa" else ""}" })).joinToString(";")
 
     companion object {
         /** Lo que puede subir o bajar una parte. */
         val PASOS = -1..2
+        private const val EN_SU_LUGAR = "EN_SU_LUGAR"
 
         /** Lo que no se entiende no cambia nada. */
         fun leer(dicho: String): Letras {
             val trozos = dicho.split(';')
             return trozos.drop(1).fold(Letras(serifa = trozos[0] == "serifa")) { letras, trozo ->
                 val campos = trozo.split(',')
+                // Va después de las partes: sin ninguna no hay qué guardar.
+                if (campos[0] == EN_SU_LUGAR && letras.cambiada) return@fold letras.conEstilo(campos.getOrNull(1) == "serifa")
                 val parte = Parte.entries.find { it.name == campos[0] }
                 if (parte == null || campos.size != 5) return@fold letras
                 letras.con(
@@ -176,14 +208,22 @@ class Rotulo(
             vestir()
         }
 
+    /** Como quedaría con la personalizada, aunque ahora se escriba con otra. */
+    var muestra = false
+        set(valor) {
+            field = valor
+            vestir()
+        }
+
     init {
         includeFontPadding = false
         vestir()
     }
 
     override fun vestir() {
-        typeface = suya ?: Ajustes.letras.tipo(parte, fuerte)
-        textSize = Letras.escala(tamano) + if (crece) Ajustes.letras.mas(parte) else 0
+        val letras = if (muestra) Ajustes.letras else Ajustes.letras.enUso
+        typeface = suya ?: letras.tipo(parte, fuerte)
+        textSize = Letras.escala(tamano) + if (crece) letras.mas(parte) else 0
         setTextSize(TypedValue.COMPLEX_UNIT_PX, minOf(textSize, tope))
     }
 
@@ -201,7 +241,7 @@ class Rotulo(
 
 /** La letra con que se dibuja a mano. */
 fun Paint.vestir(context: Context, parte: Parte, tamano: Float, fuerte: Boolean = false) {
-    typeface = Ajustes.letras.tipo(parte, fuerte)
+    typeface = Ajustes.letras.enUso.tipo(parte, fuerte)
     textSize = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_SP, Letras.escala(tamano), context.resources.displayMetrics,
     )
@@ -210,8 +250,9 @@ fun Paint.vestir(context: Context, parte: Parte, tamano: Float, fuerte: Boolean 
 /** Una dirección o una versión, con su letra, dentro de otro texto. */
 fun Context.codigo(dicho: String, resto: String = "", antes: String = "") = SpannableString(antes + dicho + resto).apply {
     val (desde, hasta) = antes.length to antes.length + dicho.length
-    val suyo = (Parte.CODIGOS.base + Ajustes.letras.mas(Parte.CODIGOS)).toFloat()
+    val letras = Ajustes.letras.enUso
+    val suyo = (Parte.CODIGOS.base + letras.mas(Parte.CODIGOS)).toFloat()
     val pixeles = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, suyo, resources.displayMetrics).roundToInt()
-    setSpan(TypefaceSpan(Ajustes.letras.tipo(Parte.CODIGOS)), desde, hasta, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    setSpan(TypefaceSpan(letras.tipo(Parte.CODIGOS)), desde, hasta, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     setSpan(AbsoluteSizeSpan(pixeles), desde, hasta, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 }

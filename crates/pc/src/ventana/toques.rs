@@ -1529,7 +1529,8 @@ fn en_letras_se_elige_el_estilo_el_tamano_y_cada_parte() {
     mesa.tocar_texto("Letras");
     mesa.asentar();
     mesa.tocar_texto("Con serifa");
-    assert_eq!(mesa.ventana.ajustes.letras.estilo, Estilo::Serifa);
+    assert_eq!(mesa.ventana.ajustes.letras.elegido(), Some(Estilo::Serifa));
+    assert!(!mesa.se_lee("Personalizado"));
 
     mesa.tocar_texto("130 %");
     mesa.asentar();
@@ -1571,7 +1572,50 @@ fn en_letras_se_elige_el_estilo_el_tamano_y_cada_parte() {
     mesa.tocar_texto("Volver a lo de fábrica");
     mesa.asentar();
     assert!(!mesa.ventana.ajustes.letras.cambiada() && !mesa.se_lee("Volver a lo de fábrica"));
-    assert_eq!(mesa.ventana.ajustes.letras.estilo, Estilo::Serifa);
+    assert_eq!(mesa.ventana.ajustes.letras.elegido(), Some(Estilo::Serifa));
+}
+
+#[cfg(windows)]
+#[test]
+fn la_personalizada_dice_su_fuente_y_espera_mientras_se_prueba_otra() {
+    use super::letras::{Estilo, Fuente, Parte};
+    let (mut mesa, _) = Mesa::nueva();
+    let verdana = |l: Letras, p| l.con_fuente(p, Fuente::Otra("Verdana"));
+    let tuya = Parte::TODAS[..4].iter().fold(Letras::default(), |l, p| verdana(l, *p)).con_cursiva(Parte::Notas, true);
+    mesa.ventana.ajustes.letras = tuya;
+    mesa.mirar(&[Pagina::Ajustes(Hoja::Portada)]);
+    assert!(mesa.se_lee("Personalizado · 100 %"));
+    mesa.mirar(&[Pagina::Ajustes(Hoja::Portada), Pagina::Ajustes(Hoja::Letras)]);
+    assert!(mesa.se_lee("Personalizado") && mesa.se_lee("Verdana"));
+
+    // Probar otra no la borra, y se vuelve con un toque.
+    for (toque, estilo) in [("Con serifa", Estilo::Serifa), ("Del equipo", Estilo::Equipo)] {
+        mesa.tocar_texto(toque);
+        mesa.asentar();
+        assert_eq!(mesa.ventana.ajustes.letras.elegido(), Some(estilo));
+        assert!(!letras::inclinada(&piezas::letra(12.0)) && mesa.se_lee("Personalizado"));
+    }
+    mesa.tocar_texto("Personalizado");
+    mesa.asentar();
+    assert_eq!(mesa.ventana.ajustes.letras, tuya);
+    assert!(letras::inclinada(&piezas::letra(12.0)));
+
+    // Guardada, «Por partes» la abre; mirarla no la pone y el primer cambio sí.
+    mesa.tocar_texto("Con serifa");
+    mesa.tocar_texto("Ajustar por partes");
+    mesa.asentar();
+    assert!(mesa.se_lee("Verdana"));
+    assert_eq!(mesa.ventana.ajustes.letras.elegido(), Some(Estilo::Serifa));
+    mesa.tocar_texto("Georgia");
+    mesa.asentar();
+    assert_eq!(mesa.ventana.ajustes.letras, tuya.con_fuente(Parte::Titulos, Fuente::Serifa));
+    mesa.mirar(&[Pagina::Ajustes(Hoja::Portada), Pagina::Ajustes(Hoja::Letras)]);
+    assert!(mesa.se_lee("Georgia y 1 más"));
+
+    // Con las fuentes de siempre, solo dice que se le cambió algo.
+    mesa.ventana.ajustes.letras = Letras::default().paso(Parte::Texto, 1).unwrap();
+    mesa.asentar();
+    assert!(mesa.se_lee("Segoe UI, a tu medida"));
 }
 
 /// Lo que cambia solo (niveles, tiempos) o al mover una barra no debe temblar.
@@ -1592,12 +1636,13 @@ fn con_cualquier_letra_nada_se_monta_ni_se_sale() {
     let mut casos = vec![("serifa", de_fabrica.con_estilo(letras::Estilo::Serifa))];
     let mas = |l: Letras, p| l.paso(p, 2).expect("de fábrica se puede subir dos");
     casos.push(("todo +2", letras::Parte::TODAS.into_iter().fold(de_fabrica, mas)));
+    casos.push(("guardada", casos[1].1.con_estilo(letras::Estilo::Serifa)));
     let anchas = std::env::var("RW_FUENTES").unwrap_or_else(|_| "Verdana,DejaVu Sans".into());
     for ancha in letras::instaladas().into_iter().filter(|n| anchas.split(',').any(|a| a == *n)) {
         let otra = |l: Letras, p| l.con_fuente(p, letras::Fuente::Otra(ancha)).con_peso(p, 700).con_cursiva(p, true);
         casos.push((ancha, letras::Parte::TODAS.into_iter().fold(de_fabrica, otra)));
     }
-    assert!(casos.len() > 2, "no hay ninguna ancha con que probar");
+    assert!(casos.len() > 3, "no hay ninguna ancha con que probar");
     let mut fallos = Vec::new();
     for idioma in [Idioma::Es, Idioma::En] {
         for (nombre, letras) in &casos {

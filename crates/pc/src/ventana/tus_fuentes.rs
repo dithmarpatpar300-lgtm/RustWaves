@@ -85,7 +85,7 @@ impl Ventana {
             texto(ui, zona.center() - vec2(0.0, 11.0), Align2::CENTER_CENTER, que, negrita(14.0), TEXTO);
             texto(ui, zona.center() + vec2(0.0, 11.0), Align2::CENTER_CENTER, como, letra(13.0), SUAVE);
         } else if let Some(nombre) = lista(ui, zona, &mut tus, &halladas, suya) {
-            let letras = self.ajustes.letras.con_fuente(self.parte, Fuente::elegida(nombre));
+            let letras = self.ajustes.letras.tuya().con_fuente(self.parte, Fuente::elegida(nombre));
             self.elegir_letras(letras);
         }
         self.tus_fuentes = Some(tus);

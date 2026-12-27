@@ -13,7 +13,7 @@
 //! `porcablelisto`, «Conectar por cable». Los estados `celulares`,
 //! `preguntar`, `noguardo` y `ninguno` abren la lista de celulares; `portada`,
 //! `comosuena`, `ruido`, `fino`, `efectos`, `conexion`, `ventana`, `atajo`, `letras`, `partes` y `otrafuente`,
-//! los ajustes (`letrasserifa`, `letrasgrande` y `partescambiada`, con otra letra)
+//! los ajustes (`letrasserifa`, `letrasgrande`, `letrastuya`, `letrasguardada`, `partescambiada` y `partesguardada`, con otra letra)
 //! (`portadanueva`, con una versión nueva). Con
 //! `cruda`, el celular captura «Sin tratar»; con `limpia` y `lejos`, lo que dicen. `cablemic`, `bluetooth` y
 //! `respaldo` cambian el micrófono que dice usar. `acerca`, `nueva`, `aldia`,
@@ -400,9 +400,13 @@ fn main() -> Result<(), eframe::Error> {
         return instalador(cual, &idioma);
     }
 
+    const TUYA: &str = "parte=titulos,Verdana,0,700,\nparte=subtitulos,Verdana,0,,\nparte=texto,Verdana,0,,\n\
+        parte=notas,Verdana,0,,cursiva\nparte=codigos,Courier New,0,,\n";
     let letras = match estado.as_str() {
         "partescambiada" => "estilo=serifa\nparte=titulos,,1,,cursiva\nparte=notas,Arial,1,700,cursiva\n",
         "letrasgrande" => "tamano=130\n",
+        "letrastuya" => TUYA,
+        "letrasguardada" | "partesguardada" => &format!("{TUYA}en-su-lugar=equipo\n"),
         "letrasserifa" => "estilo=serifa\n",
         _ => "",
     };
@@ -446,8 +450,8 @@ fn main() -> Result<(), eframe::Error> {
         "conexion" => Some(Hoja::Conexion),
         "ventana" => Some(Hoja::Ventana),
         "atajo" => Some(Hoja::Atajo),
-        "letras" | "letrasgrande" | "letrasserifa" => Some(Hoja::Letras),
-        "partes" | "partescambiada" => Some(Hoja::Partes),
+        "letras" | "letrasgrande" | "letrasserifa" | "letrastuya" | "letrasguardada" => Some(Hoja::Letras),
+        "partes" | "partescambiada" | "partesguardada" => Some(Hoja::Partes),
         "otrafuente" => Some(Hoja::OtraFuente),
         _ => None,
     };

@@ -641,14 +641,12 @@ class Hoja(context: Context, private val acciones: Acciones) :
         acciones.cambioLetras()
     }
 
-    private fun comoLetras(): String {
-        val estilo = estilos()[if (Ajustes.letras.serifa) 1 else 0].first
-        return if (Ajustes.letras.cambiada) "$estilo · " + tx("con cambios", "with changes") else estilo
-    }
+    private fun comoLetras() = estilos()[Ajustes.letras.elegida].first
 
     private fun letras(): Contenido {
-        // Otro estilo empieza sin cambios.
-        val aros = Aros(context, estilos(), if (Ajustes.letras.serifa) 1 else 0) { poner(Letras(serifa = it == 1)) }
+        val aros = Aros(context, estilos(), Ajustes.letras.elegida) {
+            poner(if (it == 2) Ajustes.letras.tuya() else Ajustes.letras.conEstilo(serifa = it == 1))
+        }
         val cambiar = context.botonCorto(tx("Cambiarlo", "Change it")) {
             try {
                 context.startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
@@ -656,13 +654,10 @@ class Hoja(context: Context, private val acciones: Acciones) :
                 // Sin esos ajustes no hay a dónde ir.
             }
         }
-        val como = if (Ajustes.letras.cambiada) {
-            tx("Con cambios tuyos", "With your changes")
-        } else {
-            tx("Fuente, tamaño, grosor y cursiva", "Font, size, weight and italics")
-        }
         val porPartes = context.fila(
-            tx("Ajustar por partes", "Adjust by part"), como, mando = context.icono(R.drawable.ic_siguiente, 18, SUAVE),
+            tx("Ajustar por partes", "Adjust by part"),
+            tx("Fuente, tamaño, grosor y cursiva", "Font, size, weight and italics"),
+            mando = context.icono(R.drawable.ic_siguiente, 18, SUAVE),
         ) { ir(Pagina.PARTES) }
         porPartes.tag = Pagina.PARTES
         val tamano = context.fila(
@@ -676,7 +671,7 @@ class Hoja(context: Context, private val acciones: Acciones) :
 
     private fun partes(): Contenido {
         val deFabrica = context.boton(tx("Volver a lo de fábrica", "Reset to defaults")) {
-            poner(Letras(Ajustes.letras.serifa))
+            poner(Ajustes.letras.deFabrica())
         }
         return Contenido(
             tx("Por partes", "By part"),
@@ -686,7 +681,8 @@ class Hoja(context: Context, private val acciones: Acciones) :
 
     /** Una parte: su nombre y cómo está y, abierta, cómo se ve y lo que se le puede cambiar. */
     private fun parte(cual: Parte): List<View> {
-        val letras = Ajustes.letras
+        // Se ajusta siempre la personalizada: su primer cambio la pone.
+        val letras = Ajustes.letras.tuya()
         val (nombre, ejemplo) = when (cual) {
             Parte.TITULOS -> tx("Títulos", "Titles") to tx("Micrófono", "Microphone")
             Parte.SUBTITULOS -> tx("Subtítulos", "Subtitles") to tx("Cómo suena tu voz", "How your voice sounds")
@@ -695,14 +691,8 @@ class Hoja(context: Context, private val acciones: Acciones) :
             Parte.CODIGOS -> tx("Códigos", "Codes") to "192.168.1.20"
         }
         val suya = letras.fuente(cual)
-        val como = when (suya) {
-            Fuente.CELULAR -> tx("Del celular", "Phone font")
-            Fuente.SERIFA -> tx("Con serifa", "Serif")
-            Fuente.FIJA -> tx("Fija", "Fixed")
-            else -> suya.nombre
-        }
         val plegable = context.fila(
-            nombre, "$como · ${cual.base + letras.mas(cual)}", mando = context.flecha(abierta == cual, girada == cual),
+            nombre, "${deFuente(suya)} · ${cual.base + letras.mas(cual)}", mando = context.flecha(abierta == cual, girada == cual),
         ) {
             abierta = if (abierta == cual) null else cual
             girada = cual
@@ -713,6 +703,7 @@ class Hoja(context: Context, private val acciones: Acciones) :
 
         val muestra = context.texto(cual.base.toFloat(), parte = cual).apply {
             text = ejemplo
+            muestra = true
             setPadding(0, context.dp(8), 0, context.dp(12))
         }
         val fuentes = if (cual == Parte.CODIGOS) listOf(Fuente.FIJA, Fuente.CELULAR) else listOf(Fuente.CELULAR, Fuente.SERIFA)
@@ -726,7 +717,7 @@ class Hoja(context: Context, private val acciones: Acciones) :
         val otra = fuentes.size
         val fuente = context.grupo(tx("Fuente", "Font"), nombres, if (suya.propia) otra else fuentes.indexOf(suya), abre = otra) {
             if (it < otra) {
-                poner(Ajustes.letras.conFuente(cual, fuentes[it]))
+                poner(Ajustes.letras.tuya().conFuente(cual, fuentes[it]))
             } else {
                 suParte = cual
                 mala = false
@@ -735,18 +726,25 @@ class Hoja(context: Context, private val acciones: Acciones) :
         }
         val tamano = context.grupo(
             tx("Tamaño", "Size"), listOf("−1", "0", "+1", "+2"), letras.mas(cual) - Letras.PASOS.first,
-        ) { poner(Ajustes.letras.conMas(cual, it + Letras.PASOS.first)) }
+        ) { poner(Ajustes.letras.tuya().conMas(cual, it + Letras.PASOS.first)) }
         val rotulos = grosores()
         // Con un solo grosor no hay nada que elegir.
         val grosor = if (suya.pesos.size < 2) null else context.grupo(
             tx("Grosor", "Weight"), suya.pesos.map(rotulos::getValue), suya.pesos.indexOf(letras.peso(cual)),
-        ) { poner(Ajustes.letras.conPeso(cual, suya.pesos[it])) }
+        ) { poner(Ajustes.letras.tuya().conPeso(cual, suya.pesos[it])) }
         val cursiva = context.filaLlave(
             tx("Cursiva", "Italics"),
             tx("En textos largos cansa más la vista.", "Harder to read in long texts."),
             letras.cursiva(cual),
-        ) { poner(Ajustes.letras.conCursiva(cual, it)) }
+        ) { poner(Ajustes.letras.tuya().conCursiva(cual, it)) }
         return listOfNotNull(plegable, muestra, fuente, tamano, grosor, cursiva)
+    }
+
+    private fun deFuente(cual: Fuente) = when (cual) {
+        Fuente.CELULAR -> tx("Del celular", "Phone font")
+        Fuente.SERIFA -> tx("Con serifa", "Serif")
+        Fuente.FIJA -> tx("Fija", "Fixed")
+        else -> cual.nombre
     }
 
     private fun grosores() = mapOf(400 to tx("Normal", "Regular"), 600 to tx("Semi", "Semi"), 700 to tx("Negrita", "Bold"))
@@ -773,7 +771,7 @@ class Hoja(context: Context, private val acciones: Acciones) :
                 it.nombre to if (it.pesos.size > 1) tx("Normal y negrita", "Regular and bold") else grosores().getValue(it.pesos[0])
             }
             val aros = Aros(context, filas, todas.indexOf(puesta), todas.map { it.tipo(it.peso(400)) }) {
-                poner(Ajustes.letras.conFuente(suParte, todas[it]))
+                poner(Ajustes.letras.tuya().conFuente(suParte, todas[it]))
             }
             cuerpo += context.bloque(aros.filas, Alcance.PROPIO)
         } else if (!mala) {
@@ -799,7 +797,7 @@ class Hoja(context: Context, private val acciones: Acciones) :
     fun abierta(fuente: Fuente?) {
         mala = fuente == null
         // Otra parte pudo tener la de antes, con otros grosores.
-        if (fuente != null) poner(Letras.leer(Ajustes.letras.escribir()).conFuente(suParte, fuente))
+        if (fuente != null) poner(Letras.leer(Ajustes.letras.escribir()).tuya().conFuente(suParte, fuente))
     }
 
     // --- Las piezas. ---
@@ -845,10 +843,23 @@ class Hoja(context: Context, private val acciones: Acciones) :
 
     private fun nombreLetras() = tx("Letras", "Text")
 
-    private fun estilos() = listOf(
+    /** En el orden de `Letras.elegida`. La personalizada, solo si se cambió algo por partes. */
+    private fun estilos() = listOfNotNull(
         tx("Del equipo", "System") to tx("La letra de tu celular.", "Your phone's own font."),
         tx("Con serifa", "Serif") to tx("Títulos con remates.", "Titles with serifs."),
+        if (Ajustes.letras.cambiada) tx("Personalizado", "Custom") to hechaCon() else null,
     )
+
+    /** Las fuentes de la personalizada. La de los códigos, que casi siempre va aparte, no se cuenta. */
+    private fun hechaCon(): String {
+        val partes = Parte.entries - Parte.CODIGOS
+        val fuentes = partes.map { deFuente(Ajustes.letras.fuente(it)) }.distinct()
+        return fuentes[0] + when {
+            partes.none(Ajustes.letras::cambiaLaFuente) -> tx(", a tu medida", ", your way")
+            fuentes.size > 1 -> tx(" y ", " and ") + (fuentes.size - 1) + tx(" más", " more")
+            else -> ""
+        }
+    }
 
     private fun perfiles() = listOf(
         tx("Llamada", "Call") to

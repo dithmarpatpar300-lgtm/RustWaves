@@ -4,7 +4,22 @@
 
 Qué cambió en cada versión de [RustWaves](README.es.md), qué se midió y qué sigue sin probar. La más nueva va primero.
 
-Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, la 0.6.0 y la 0.6.1 dos días después, y la 0.6.2 tres. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, la 0.6.0 y la 0.6.1 dos días después, y la 0.6.2 y la 0.6.3 tres. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+
+## 0.6.3 · 2026-12-27
+
+Tus letras se quedan contigo aunque pruebes otras.
+
+**Mejor**
+
+- **Letras tiene una tercera opción, Personalizado,** en la PC y en el celular. Sale cuando cambias algo en **Por partes** y dice con qué fuente lo hiciste. Antes seguía marcada «Del equipo», aunque casi todo estuviera en otra letra.
+- **Probar otra opción ya no borra tus cambios.** Tu personalizado espera guardado y vuelve con un toque, con sus tamaños, grosores y cursivas. Para borrarlo, usa **Volver a lo de fábrica**.
+- Lo que ya habías cambiado en la 0.6.2 pasa solo a **Personalizado**.
+
+**Todavía no**
+
+- Hay un solo personalizado en cada equipo: no se guardan varios, y no viaja entre la PC y el celular.
+- Probado en una PC con Windows 11 y un Galaxy S26 Ultra. El programa de Linux pasó sus pruebas automáticas, pero esta versión no se usó en un escritorio Linux real.
 
 ## 0.6.2 · 2026-12-27
 

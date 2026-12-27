@@ -6,6 +6,7 @@ use eframe::egui::{Align2, Color32, Context, CornerRadius, Rect, Stroke, StrokeK
 use super::ajustes::Ajustes;
 use super::hojas::{ANCHO, ARRIBA, MITAD, Mesa};
 use super::letras::{self, Estilo, Fuente, Letras, Muestra, Parte, TAMANOS, marca, negrita, normal};
+use super::letras_textos::TextosLetras;
 use super::piezas::{self, SUAVE, TEXTO, letra, texto, velo};
 use super::sitios::{Hoja, Pagina};
 use super::{TAMANO, Ventana};
@@ -27,11 +28,25 @@ impl Mesa<'_> {
     /// Cómo están las letras, para la portada.
     pub(super) fn letras_ahora(&self, letras: Letras) -> String {
         let t = self.t.letras;
-        let estilo = t.estilos[letras.estilo as usize].0;
-        if letras.cambiada() {
-            format!("{estilo} · {}", t.con_cambios)
+        let cual = letras.elegido().map_or(t.personalizado, |e| t.estilos[e as usize].0);
+        format!("{cual} · {} %", TAMANOS[letras.tamano])
+    }
+
+    /// Con qué fuentes está hecha la personalizada, en `ancho`. La de los códigos,
+    /// que casi siempre va aparte, no se cuenta.
+    fn hecha_con(&self, letras: Letras, ancho: f32) -> String {
+        let t = self.t.letras;
+        let partes = &Parte::TODAS[..Parte::Codigos as usize];
+        let mut nombres: Vec<_> = partes.iter().map(|p| nombre(t, letras.fuente(*p).puesta())).collect();
+        let primera = piezas::acortado(self.ui, nombres[0], &letra(12.5), ancho);
+        nombres.sort_unstable();
+        nombres.dedup();
+        if !partes.iter().any(|p| letras.cambia_la_fuente(*p)) {
+            format!("{primera}, {}", t.a_tu_medida)
+        } else if nombres.len() > 1 {
+            format!("{primera} {} {} {}", t.y_mas.0, nombres.len() - 1, t.y_mas.1)
         } else {
-            format!("{estilo} · {} %", TAMANOS[letras.tamano])
+            primera
         }
     }
 
@@ -54,7 +69,7 @@ impl Ventana {
     /// Pone las letras elegidas y las que necesite la página que se mira.
     pub(super) fn seguir_letras(&mut self, ctx: &Context) {
         let muestra = match self.pila.arriba() {
-            Some(Pagina::Ajustes(Hoja::Letras)) => Muestra::Estilos,
+            Some(Pagina::Ajustes(Hoja::Letras | Hoja::Partes)) => Muestra::Estilos,
             _ => Muestra::Nada,
         };
         if self.pila.arriba() != Some(Pagina::Ajustes(Hoja::OtraFuente)) {
@@ -100,18 +115,26 @@ impl Ventana {
     pub(super) fn hoja_letras(&mut self, m: &Mesa) {
         let (t, puestas) = (m.t.letras, self.ajustes.letras);
         m.rotulo_de_pc(168.0, t.cual);
-        let cuantos = Estilo::TODOS.len() as f32;
-        let ancho = (ANCHO - 8.0 * (cuantos - 1.0)) / cuantos;
-        for (i, estilo) in Estilo::TODOS.into_iter().enumerate() {
+        // La personalizada, solo si se cambió algo por partes.
+        let mut opciones: Vec<_> = Estilo::TODOS.into_iter().map(Some).collect();
+        opciones.extend(puestas.cambiada().then_some(None));
+        let cuantas = opciones.len() as f32;
+        let ancho = (ANCHO - 8.0 * (cuantas - 1.0)) / cuantas;
+        for (i, estilo) in opciones.into_iter().enumerate() {
             let caja = m.en((ancho + 8.0) * i as f32, ARRIBA, ancho, 164.0);
-            if m.opcion(&format!("letra{i}"), caja, t.estilos[i], puestas.estilo == estilo, 79.5) {
-                self.elegir_letras(puestas.con_estilo(estilo));
+            let hecha = estilo.is_none().then(|| m.hecha_con(puestas, ancho - 32.0));
+            let que = estilo.map_or((t.personalizado, hecha.as_deref().unwrap_or("")), |e| t.estilos[e as usize]);
+            if m.opcion(&format!("letra{i}"), caja, que, puestas.elegido() == estilo, 79.5) {
+                self.elegir_letras(estilo.map_or(puestas.tuya(), |e| puestas.con_estilo(e)));
             }
-            if let Some(fuente) = letras::de_estilo(m.ui.ctx(), estilo, 32.0) {
+            let [titulos, codigos] = letras::de_estilo(m.ui.ctx(), estilo, 32.0, 13.0);
+            if let Some(fuente) = titulos {
                 texto(m.ui, caja.min + vec2(16.0, 41.0), Align2::LEFT_CENTER, "Aa", fuente, TEXTO);
             }
-            let en = pos2(caja.max.x - 16.0, caja.min.y + 39.0);
-            texto(m.ui, en, Align2::RIGHT_CENTER, "192.168", piezas::codigo(13.0), GRIS);
+            if let Some(fuente) = codigos {
+                let en = pos2(caja.max.x - 16.0, caja.min.y + 39.0);
+                texto(m.ui, en, Align2::RIGHT_CENTER, "192.168", fuente, GRIS);
+            }
         }
 
         let caja = m.tarjeta(0.0, 368.0, MITAD, 64.0);
@@ -127,19 +150,19 @@ impl Ventana {
         }
 
         let caja = m.en(MITAD + 8.0, 368.0, MITAD, 64.0);
-        let nota = if puestas.cambiada() { t.cambiadas } else { t.por_partes.1 };
-        if m.entrada("por-partes", caja, t.por_partes.0, nota) {
+        if m.entrada("por-partes", caja, t.por_partes.0, t.por_partes.1) {
             self.abrir_pagina(Pagina::Ajustes(Hoja::Partes));
         }
     }
 
     pub(super) fn hoja_partes(&mut self, m: &Mesa) {
-        let (t, puestas, ui) = (m.t.letras, self.ajustes.letras, m.ui);
+        // Se ajusta siempre la personalizada: su primer cambio la pone.
+        let (t, puestas, ui) = (m.t.letras, self.ajustes.letras.tuya(), m.ui);
         let (de, hasta) = m.rotulo_de_pc(168.0, t.a_tu_gusto);
         if puestas.cambiada() {
             let en = pos2((de + hasta) / 2.0, m.cuerpo.min.y + 179.0);
             if piezas::enlace(ui, "de-fabrica", en, Align2::CENTER_CENTER, t.de_fabrica) {
-                self.elegir_letras(puestas.de_fabrica());
+                self.elegir_letras(self.ajustes.letras.de_fabrica());
             }
         }
 
@@ -156,15 +179,10 @@ impl Ventana {
             let en = fila.min + vec2(13.0, 13.0);
             // Su nombre no cambia con lo que se toque aquí.
             texto(ui, en, Align2::LEFT_CENTER, t.partes[i].0, marca(12.0), if esta { TEXTO } else { SUAVE });
-            let fuente = match parte {
-                Parte::Titulos => negrita(16.0),
-                Parte::Subtitulos => negrita(14.0),
-                Parte::Texto => letra(14.0),
-                Parte::Notas => letra(12.0),
-                Parte::Codigos => piezas::codigo(14.0),
-            };
-            let muestra = piezas::recortado(ui, t.partes[i].1, fuente, TEXTO, LISTA - 32.0);
-            ui.painter().galley(en + vec2(0.0, 19.0 - muestra.size().y / 2.0), muestra, TEXTO);
+            if let Some(fuente) = letras::de_tuya(ui.ctx(), parte, [16.0, 14.0, 14.0, 12.0, 14.0][i]) {
+                let muestra = piezas::recortado(ui, t.partes[i].1, fuente, TEXTO, LISTA - 32.0);
+                ui.painter().galley(en + vec2(0.0, 19.0 - muestra.size().y / 2.0), muestra, TEXTO);
+            }
             if tocada {
                 self.parte = parte;
             }
@@ -180,13 +198,7 @@ impl Ventana {
         m.fila(caja, 32.5, t.fuente, None);
         let suya = puestas.fuente(parte).puesta();
         let cuales = conocidas(parte);
-        let nombre = |fuente| match fuente {
-            Fuente::Otra(nombre) => nombre,
-            _ => {
-                let i = [Fuente::Equipo, Fuente::Serifa, Fuente::Fija].iter().position(|f| *f == fuente).unwrap_or(0);
-                plataforma::NOMBRES_DE_LETRA.unwrap_or(t.fuentes)[i]
-            }
-        };
+        let nombre = |fuente| nombre(t, fuente);
         let elegida = cuales.iter().position(|f| *f == suya).unwrap_or(cuales.len());
         // La última abre las demás; si se eligió una de ellas, dice cuál.
         let abre = zona(32.5, 392.0);
@@ -236,6 +248,17 @@ impl Ventana {
         if m.interruptor("cursiva", caja, 203.0, cursiva) {
             self.elegir_letras(puestas.con_cursiva(parte, !cursiva));
         }
+    }
+}
+
+/// Cómo se dice una fuente.
+fn nombre(t: &TextosLetras, fuente: Fuente) -> &'static str {
+    let conocidas = plataforma::NOMBRES_DE_LETRA.unwrap_or(t.fuentes);
+    match fuente {
+        Fuente::Equipo => conocidas[0],
+        Fuente::Serifa => conocidas[1],
+        Fuente::Fija => conocidas[2],
+        Fuente::Otra(nombre) => nombre,
     }
 }
 
