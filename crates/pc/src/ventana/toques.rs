@@ -254,7 +254,7 @@ fn con_un_celular_mas_viejo_se_dice_que_actualizar() {
     assert!(mesa.se_lee("0.4.0 o anterior"));
     assert!(mesa.se_lee("Actualiza la app del celular para usar lo nuevo."));
     let (mut mesa, _) = Mesa::buscando(|_| {}, |v| {
-        v.equipo = Some(Some(enlace::estado::Equipo { version: Version::ESTA, capacidades: 0 }));
+        v.equipo = Some(Some(enlace::estado::Equipo { version: Version::ESTA, capacidades: 0, android: 0 }));
     });
     mesa.en_acerca();
     assert!(!mesa.se_lee("Actualiza la app del celular"));
@@ -767,7 +767,7 @@ const SALIDAS: [&str; 3] =
 /// Un celular al día que manda su música.
 fn llegando(v: &mut Vista) {
     (v.llegada, v.mic, v.volumen_musica) = (Llegada::Suena, Mic::Apagado, 80);
-    v.equipo = Some(Some(Equipo { version: Version::ESTA, capacidades: CAP_MUSICA_A_PC }));
+    v.equipo = Some(Some(Equipo { version: Version::ESTA, capacidades: CAP_MUSICA_A_PC, android: 0 }));
     v.salidas_musica = SALIDAS.map(aparato).into();
     v.salida_musica = Some(aparato(SALIDAS[0]).id);
 }
@@ -1203,10 +1203,72 @@ fn solo_se_redibuja_sin_parar_si_llega_y_se_esta_viendo() {
     assert!(!cuadro(&mut mesa), "la guía lo tapa");
     mesa.mirar(&[]);
     mesa.vista.borrow_mut().sin_salida_musica = true;
+    assert!(cuadro(&mut mesa), "la onda se está limpiando");
+    (0..4).for_each(|_| mesa.asentar());
     assert!(!cuadro(&mut mesa), "no hay dónde tocarlo");
     for quieta in [Llegada::Espera, Llegada::Cortado] {
         let mut mesa = mesa_del_celular(|v| v.llegada = quieta);
         assert!(!cuadro(&mut mesa), "no llega nada");
+    }
+}
+
+#[test]
+fn la_onda_del_sonido_se_limpia_desde_quien_lo_corto() {
+    use super::senal::Desde;
+    // El haz empieza donde suena: «Celular» es su principio y «Pc», su final.
+    type Corte = fn(&mut Mesa);
+    let casos: [(bool, Corte, Desde); 8] = [
+        (true, |m| m.vista.borrow_mut().llegada = Llegada::Cortado, Desde::Celular),
+        (
+            true,
+            |m| {
+                // El celular tarda en enterarse: mientras, sigue llegando.
+                m.ventana.fuente.mezcla().parar_musica();
+                m.cuadro(Vec::new());
+                m.cuadro(Vec::new());
+                m.vista.borrow_mut().llegada = Llegada::Cortado;
+            },
+            Desde::Pc,
+        ),
+        (true, |m| m.vista.borrow_mut().conexion = Conexion::Perdida, Desde::Ambos),
+        (false, |m| m.vista.borrow_mut().oido = false, Desde::Pc),
+        (
+            false,
+            |m| {
+                let mut v = m.vista.borrow_mut();
+                (v.parlante, v.oido) = (false, false);
+            },
+            Desde::Celular,
+        ),
+        (
+            false,
+            |m| {
+                m.ventana.fuente.mezcla().dejar_de_oir();
+                let mut v = m.vista.borrow_mut();
+                (v.parlante, v.oido) = (false, false);
+            },
+            Desde::Pc,
+        ),
+        (false, |m| m.vista.borrow_mut().conexion = Conexion::Perdida, Desde::Ambos),
+        (false, |m| m.vista.borrow_mut().conexion = Conexion::Fuera, Desde::Pc),
+    ];
+    for (n, (del_celular, cortar, espera)) in casos.into_iter().enumerate() {
+        let mut mesa = if del_celular {
+            mesa_del_celular(|_| {})
+        } else {
+            let (mut mesa, _) = Mesa::con(|v| (v.parlante, v.oido) = (true, true));
+            mesa.ventana.pestana = Pestana::Parlante;
+            mesa.cuadro(Vec::new());
+            mesa
+        };
+        mesa.asentar();
+        assert_eq!(mesa.ventana.sonido.apagado.presente(), 1.0, "{n}: suena");
+        cortar(&mut mesa);
+        mesa.cuadro(Vec::new());
+        mesa.cuadro(Vec::new());
+        let sonido = &mesa.ventana.sonido;
+        assert!(sonido.apagado.p > 0.0 && sonido.apagado.p < 0.5, "{n}: {}", sonido.apagado.p);
+        assert_eq!(sonido.desde, espera, "{n}");
     }
 }
 
@@ -1794,6 +1856,25 @@ fn no_conecta_con_todo_mal_no_monta_un_texto_sobre_otro() {
     }
 }
 
+/// Sin tocarlo: escribiría en el portapapeles de verdad.
+#[cfg(windows)]
+#[test]
+fn copiar_informe_dice_copiado_un_momento() {
+    for (idioma, antes, despues) in [(Idioma::Es, "Copiar informe", "Copiado"), (Idioma::En, "Copy report", "Copied")] {
+        let mut mesa = mirando_por_que(Fingido::default(), |_| {});
+        mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+        mesa.asentar();
+        assert!(mesa.se_lee(antes) && !mesa.se_lee(despues));
+        mesa.ventana.revision.copiado = Some(Instant::now() + Duration::from_secs(5));
+        mesa.asentar();
+        assert!(mesa.se_lee(despues) && !mesa.se_lee(antes));
+        sin_montarse(&mut mesa, &format!("copiado {idioma:?}"));
+        mesa.ventana.revision.copiado = Some(Instant::now() - Duration::from_secs(2));
+        mesa.asentar();
+        assert!(mesa.se_lee(antes));
+    }
+}
+
 /// Cerrar y abrir no sirve si el puerto lo tiene otro: la X solo esconde.
 #[test]
 fn si_otro_tiene_el_puerto_la_pantalla_principal_dice_que_hacer() {
@@ -1858,7 +1939,7 @@ fn el_movimiento_no_estorba_al_toque_siguiente() {
     // Sin esperar: la portada, «Ruido y pitidos», «Ajuste fino» y de vuelta.
     mesa.pulsar(TUERCA.0, TUERCA.1);
     mesa.pulsar(290.0, 310.0);
-    mesa.pulsar(290.0, 464.0);
+    mesa.pulsar(370.0, 235.0);
     assert_eq!(mesa.arriba(), Some(Pagina::Ajustes(Hoja::Fino)));
     mesa.pulsar(235.0, 24.0);
     mesa.pulsar(235.0, 24.0);
@@ -1987,10 +2068,12 @@ fn los_ajustes_piden_justo_lo_que_se_toca() {
     mesa.tocar_texto("Cómo suena tu voz");
     assert!(mesa.mandado().is_empty(), "mirar no cambia nada");
 
-    // El interruptor de «Igualar la voz».
-    mesa.tocar(734.0, 400.0);
-    let (voz, campos) = mesa.ajuste();
-    assert!(voz.nivelar && campos == voz::NIVELAR);
+    // «Igualar la voz», y volver a dejarla.
+    for (que, nivelar, lejos) in [("Normal", true, false), ("De lejos", true, true), ("No", false, false)] {
+        mesa.tocar_texto(que);
+        let (voz, campos) = mesa.ajuste();
+        assert!((voz.nivelar, voz.lejos) == (nivelar, lejos) && campos == voz::NIVELAR | voz::LEJOS);
+    }
     mesa.tocar_texto("Llamada");
     let (voz, campos) = mesa.ajuste();
     assert!(voz.perfil == Perfil::Llamada && campos == voz::PERFIL);
@@ -1998,7 +2081,11 @@ fn los_ajustes_piden_justo_lo_que_se_toca() {
     // Con la captura «Limpia» los pitidos los apaga el celular: aquí no se toca.
     mesa.tocar_texto_de_la_barra("Volver");
     mesa.tocar_texto("Ruido y pitidos");
-    mesa.tocar(330.0, 299.0);
+    // «Llamada» dejó puesta la limpieza.
+    mesa.tocar(734.0, 276.0);
+    let (voz, campos) = mesa.ajuste();
+    assert!(!voz.limpiar && campos == voz::LIMPIAR);
+    mesa.tocar(330.0, 355.0);
     let (voz, campos) = mesa.ajuste();
     assert!(voz.ruido > 80 && campos == voz::RUIDO);
     mesa.tocar_texto("Firme");
@@ -2008,10 +2095,10 @@ fn los_ajustes_piden_justo_lo_que_se_toca() {
     mesa.tocar_texto("Sin tratar");
     let (voz, campos) = mesa.ajuste();
     assert!(voz.captura == Captura::SinTratar && campos == voz::CAPTURA);
-    mesa.tocar(30.0, 299.0);
+    mesa.tocar(30.0, 355.0);
     let (voz, campos) = mesa.ajuste();
     assert!(voz.ruido == voz::RUIDO_MINIMO && campos == voz::RUIDO);
-    mesa.tocar(30.0, 299.0);
+    mesa.tocar(30.0, 355.0);
     assert!(mesa.mandado().is_empty());
     mesa.tocar_texto("Firme");
     let (voz, campos) = mesa.ajuste();
@@ -2043,6 +2130,27 @@ fn los_ajustes_piden_justo_lo_que_se_toca() {
     mesa.tocar_texto("Alta");
     let (voz, campos) = mesa.ajuste();
     assert!(voz.calidad == Calidad::Alta && campos == voz::CALIDAD);
+}
+
+#[test]
+fn de_lejos_deja_puesta_la_limpieza_y_lo_dice() {
+    let (mut mesa, _) = Mesa::nueva();
+    let lejos = AjustesVoz { lejos: true, captura: Captura::Natural, ..Default::default() };
+    mesa.ventana.fuente.mezcla().ajustar(lejos, voz::LEJOS | voz::CAPTURA);
+    mesa.mirar(&[Pagina::Ajustes(Hoja::Portada)]);
+    assert!(mesa.se_lee("Limpia mientras hablas"));
+    mesa.mirar(&[Pagina::Ajustes(Hoja::Voz)]);
+    assert!(mesa.se_lee("Con «Natural» sube menos, para que no pite."));
+    mesa.mirar(&[Pagina::Ajustes(Hoja::Ruido)]);
+    assert!(mesa.se_lee("Puesto por «De lejos», en «Cómo suena tu voz».") && mesa.se_lee("puesto"));
+    // Aquí no se apaga; al dejar «De lejos» vuelve a como estaba.
+    mesa.tocar(734.0, 276.0);
+    assert!(mesa.mandado().is_empty());
+    mesa.ventana.fuente.mezcla().ajustar(AjustesVoz::default(), voz::NIVELAR | voz::LEJOS);
+    mesa.mirar(&[Pagina::Ajustes(Hoja::Ruido)]);
+    mesa.tocar(734.0, 276.0);
+    let (voz, campos) = mesa.ajuste();
+    assert!(voz.limpiar && campos == voz::LIMPIAR);
 }
 
 #[test]

@@ -98,8 +98,8 @@ impl Ventana {
 
     pub(super) fn escena_del_celular(&mut self, ui: &mut Ui, rect: Rect, t: &Textos, v: &Vista, momento: Momento) {
         let suena = suena(v);
-        self.seguir_ondas(ui, suena, &[]);
-        self.fondo_de_escena(ui, rect, suena);
+        self.seguir_ondas(ui, suena, self.quien_corto(v, momento, true), true, &[]);
+        self.fondo_de_escena(ui, rect);
         self.elegir_sentido(ui, rect, t);
         let (titulo, pista) = dicho(t, v, momento);
         titular(ui, rect, titulo, &pista);
@@ -107,7 +107,7 @@ impl Ventana {
         let medio = rect.min.y + 203.0;
         piezas::icono(ui, Icono::Celular, pos2(rect.min.x + 24.0, medio), 24.0, SUAVE);
         piezas::icono(ui, Icono::Pantalla, pos2(rect.max.x - 24.0, medio), 24.0, SUAVE);
-        self.tender_haz(ui, pos2(rect.min.x + 45.0, medio), pos2(rect.max.x - 45.0, medio), suena);
+        self.tender_haz(ui, pos2(rect.min.x + 45.0, medio), pos2(rect.max.x - 45.0, medio));
 
         if llega(v) {
             self.volumen_del_celular(ui, rect, t, v);
@@ -254,7 +254,7 @@ mod pruebas {
 
     /// Con un celular conectado que sabe enviar.
     fn vista(llegada: Llegada) -> Vista {
-        let equipo = Some(Some(Equipo { version: Default::default(), capacidades: CAP_MUSICA_A_PC }));
+        let equipo = Some(Some(Equipo { version: Default::default(), capacidades: CAP_MUSICA_A_PC, android: 0 }));
         Vista { conexion: Conexion::Conectado, cable: true, equipo, llegada, ..Vista::default() }
     }
 
@@ -307,7 +307,7 @@ mod pruebas {
 
     #[test]
     fn a_una_app_que_no_sabe_enviar_se_le_pide_actualizar() {
-        let sin_capacidad = Some(Some(Equipo { version: Default::default(), capacidades: 3 }));
+        let sin_capacidad = Some(Some(Equipo { version: Default::default(), capacidades: 3, android: 0 }));
         for idioma in [Idioma::Es, Idioma::En] {
             let t = idioma.textos();
             for equipo in [Some(None), sin_capacidad] {

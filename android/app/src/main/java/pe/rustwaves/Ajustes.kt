@@ -18,7 +18,9 @@ object Ajustes {
         if (::datos.isInitialized) return
         datos = context.applicationContext.getSharedPreferences("ajustes", Context.MODE_PRIVATE)
         ingles = datos.getBoolean("ingles", Locale.getDefault().language != "es")
-        voz = Voz.desempacar(datos.getInt("voz", Voz.DE_FABRICA.empacar()))
+        // «voz» sigue como en la 0.6.0; lo que no cabe ahí, en «mejoras».
+        val deSiempre = datos.getInt("voz", Voz.DE_FABRICA.empacar().toInt()).toLong() and 0xFFFFFFFFL
+        voz = Voz.desempacar(deSiempre or (datos.getInt("mejoras", 0).toLong() shl 32))
         volumenes = leerVolumenes()
     }
 
@@ -33,7 +35,8 @@ object Ajustes {
     @Volatile var voz = Voz.DE_FABRICA
         set(valor) {
             field = valor
-            datos.edit().putInt("voz", valor.empacar()).apply()
+            val n = valor.empacar()
+            datos.edit().putInt("voz", n.toInt()).putInt("mejoras", (n ushr 32).toInt()).apply()
             // De un cuarto (0) a cuatro veces (100); en 50, como la capta el celular.
             Enlace.ganancia = Math.pow(2.0, (valor.volumen - 50) / 25.0).toFloat()
         }

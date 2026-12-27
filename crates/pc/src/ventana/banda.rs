@@ -75,7 +75,7 @@ impl Ventana {
         let (a, b) = (pos2(rect.min.x + margen, medio), pos2(rect.max.x - margen, medio));
         let trazo = Stroke::new(1.0, velo(0.1));
         if d.en_linea {
-            linea(ui, a, b, Rangef::new(a.x, b.x), trazo, None, &self.voz, d.momento.desde());
+            linea(ui, a, b, Rangef::new(a.x, b.x), trazo, None, &self.voz.apagado, d.momento.desde());
             if self.voz.apagado.p < 1.0 {
                 trazar(ui, a, b, alto, &self.voz, d.momento.desde(), 1.0);
             }

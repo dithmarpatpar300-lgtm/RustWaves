@@ -4,7 +4,38 @@
 
 Qué cambió en cada versión de [RustWaves](README.es.md), qué se midió y qué sigue sin probar. La más nueva va primero.
 
-Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después y la 0.6.0 dos días después. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, y la 0.6.0 y la 0.6.1 dos días después. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+
+## 0.6.1 · 2026-12-26
+
+Tu voz se oye más limpia, y también si hablas lejos del celular.
+
+**Nuevo**
+
+- **Limpiar mientras hablas:** quita ventiladores y ruido de la calle también cuando hablas, no solo en las pausas. Puede cambiar un poco tu voz. Viene apagado; está en **Ruido y pitidos**.
+- **De lejos,** en **Igualar la voz:** sube la voz que llega bajita, porque hablas lejos o porque el micrófono del celular capta poco. Lleva puesta la limpieza, para no subir también el ruido.
+- **Copiar informe,** en **¿No conecta?:** copia lo que la PC comprobó, para pegarlo donde pidas ayuda. No lleva nombres, direcciones ni códigos, y RustWaves no lo manda a ningún sitio.
+
+**Mejor**
+
+- El perfil **Llamada** enciende la limpieza al elegirlo. Si ya lo tenías elegido, no cambia hasta que lo toques otra vez.
+- Con el lector de pantalla del celular ya se pueden usar las opciones y las barras de los ajustes.
+- Al parar el sonido entre la PC y el celular, en cualquiera de los dos sentidos, su onda se apaga desde el lado que lo paró, como la del micrófono. Antes desaparecía de golpe.
+
+**Corregido**
+
+- Si te quitabas los audífonos mientras enviabas tu música, la tecla de volumen hacía sonar el altavoz del celular. Ahora sigue callado y la tecla sigue moviendo la PC.
+- Con letra muy grande, el botón «PC y celular» se cortaba. Ahora dice «Ambos».
+
+**Todavía no**
+
+- No quita el eco del cuarto, ni a otra persona que habla, ni promete quitar el teclado.
+- Medido con voces sintéticas en inglés y un cuarto simulado: una voz lejana subió unos 21 dB. Con una voz grave y un ventilador casi igual de fuerte queda algo de ruido en las pausas.
+
+**Al actualizar**
+
+- Todo lo nuevo viene apagado: te oyen igual que con la 0.6.0.
+- Para limpiar la voz y usar «De lejos» desde el celular, actualiza **la PC y el celular**. Desde la PC funciona aunque el celular tenga la 0.6.0.
 
 ## 0.6.0 · 2026-12-26
 

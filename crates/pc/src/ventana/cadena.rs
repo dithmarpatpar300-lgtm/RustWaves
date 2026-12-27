@@ -7,7 +7,7 @@ use super::guia::Estado;
 use super::parlante::SONIDO;
 use super::pasos::{Cadena, Hilo};
 use super::piezas::{self, BUENA, MEDIA, SUAVE, TEXTO, con_alfa, letra, negrita, recortado, texto};
-use super::senal::{Desde, Estela, Voz};
+use super::senal::{Desde, Sonido, Voz};
 use super::voz::{haz_de, tono};
 use crate::plataforma::animaciones;
 
@@ -44,19 +44,19 @@ fn camino(ui: &Ui, xs: &[f32], rotos: &[bool], y: impl Fn(usize) -> f32, (de, ha
 }
 
 /// El sonido, un solo hilo que pasa por detrás de los eslabones.
-fn sonido(ui: &Ui, caja: Rect, xs: &[f32], cadena: &Cadena, voz: &Voz, estela: &Estela, desde: Desde) {
+fn sonido(ui: &Ui, caja: Rect, xs: &[f32], cadena: &Cadena, voz: &Voz, otro: &Sonido, desde: Desde) {
     let alto = if cadena.hilos.len() > 1 { 13.0 } else { 26.0 };
     for hilo in &cadena.hilos {
         // Dos carriles solo donde van los dos; hacia los oídos, va al centro.
         let y = |tramo: usize| caja.min.y + EJE + if tramo > 0 { hilo.carril } else { 0.0 };
         let (x0, x1) = (xs[hilo.de], xs[hilo.a]);
         let u_de = |x: f32| (x - x0) / (x1 - x0);
-        let grises: Vec<(f32, f32)> = match (hilo.puede, hilo.voz) {
-            (false, _) => vec![(0.0, 1.0)],
-            (true, true) => voz.apagado.gris(desde).to_vec(),
-            (true, false) => Vec::new(),
-        };
-        for (de, hasta) in grises {
+        // El sonido cortado se va limpiando; la voz que no puede pasar, no.
+        let (estela, apagado, desde) =
+            if hilo.voz { (&voz.estela, voz.apagado, desde) } else { (&otro.estela, otro.apagado, otro.desde) };
+        let sin_onda = if hilo.voz { !hilo.puede } else { apagado.p >= 1.0 };
+        let grises = if hilo.voz && !hilo.puede { [(0.0, 1.0), (0.0, 0.0)] } else { apagado.gris(desde) };
+        for (de, hasta) in grises.into_iter().filter(|(de, hasta)| hasta > de) {
             let (a, b) = (x0 + (x1 - x0) * de, x0 + (x1 - x0) * hasta);
             camino(ui, xs, &cadena.rotos, y, (a.min(b), a.max(b)));
         }
@@ -64,7 +64,7 @@ fn sonido(ui: &Ui, caja: Rect, xs: &[f32], cadena: &Cadena, voz: &Voz, estela: &
         if hilo.a > hilo.de && hilo.a + 1 < xs.len() {
             camino(ui, xs, &cadena.rotos, y, (x1, xs[xs.len() - 1]));
         }
-        if !hilo.puede {
+        if sin_onda {
             continue;
         }
         let (menor, mayor) = (hilo.de.min(hilo.a), hilo.de.max(hilo.a));
@@ -75,13 +75,10 @@ fn sonido(ui: &Ui, caja: Rect, xs: &[f32], cadena: &Cadena, voz: &Voz, estela: &
             let en = |n: usize| pos2(xs[n], y(i.min(j)));
             let parte = (u_de(xs[i]), u_de(xs[j]));
             let h = *hilo;
-            if hilo.voz {
-                let apagado = voz.apagado;
-                let color = move |u: f32| con_alfa(tono(u), apagado.en_punto(u, desde) * queda(h, u));
-                haz_de(ui, en(i), en(j), alto, &voz.estela, parte, |u| apagado.en_punto(u, desde), color);
-            } else {
-                haz_de(ui, en(i), en(j), alto, estela, parte, |_| 1.0, |_| SONIDO);
-            }
+            let color = move |u: f32| {
+                con_alfa(if h.voz { tono(u) } else { SONIDO }, apagado.en_punto(u, desde) * queda(h, u))
+            };
+            haz_de(ui, en(i), en(j), alto, estela, parte, |u| apagado.en_punto(u, desde), color);
         }
     }
 }
@@ -94,7 +91,7 @@ pub(super) fn dibujar(
     cadena: &Cadena,
     aqui: usize,
     por_wifi: &str,
-    (voz, estela, desde): (&Voz, &Estela, Desde),
+    (voz, otro, desde): (&Voz, &Sonido, Desde),
 ) {
     let quietos = centros(cadena.nodos.len());
     let dura = if animaciones() { 0.24 } else { 0.0 };
@@ -104,7 +101,7 @@ pub(super) fn dibujar(
         .zip(quietos)
         .map(|(nodo, x)| caja.min.x + ui.ctx().animate_value_with_time(Id::unique(("eslabon", nodo.nombre)), *x, dura))
         .collect();
-    sonido(ui, caja, &xs, cadena, voz, estela, desde);
+    sonido(ui, caja, &xs, cadena, voz, otro, desde);
 
     let wifi = pos2((xs[cadena.wifi] + xs[cadena.wifi + 1]) / 2.0, caja.min.y + 64.0);
     texto(ui, wifi, Align2::CENTER_CENTER, por_wifi, letra(11.0), SUAVE);

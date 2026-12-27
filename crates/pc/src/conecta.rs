@@ -331,12 +331,14 @@ pub struct Revision {
     pedido: Option<Instant>,
     /// Desde cuándo está todo bien en la PC y sin celular.
     pub bien_desde: Option<Instant>,
+    /// Cuándo se copió el informe.
+    pub copiado: Option<Instant>,
 }
 
 impl Revision {
     pub fn con(sistema: Arc<dyn Sistema>) -> Revision {
         let programa = sistema.programa();
-        Revision { sistema, programa, visto: Arc::default(), pedir: None, pedido: None, bien_desde: None }
+        Revision { sistema, programa, visto: Arc::default(), pedir: None, pedido: None, bien_desde: None, copiado: None }
     }
 
     pub fn visto(&self) -> Visto {

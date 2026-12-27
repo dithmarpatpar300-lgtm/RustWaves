@@ -361,6 +361,8 @@ pub enum Icono {
     Web,
     Alerta,
     Bajar,
+    /// Dos hojas: copiar al portapapeles.
+    Copiar,
     /// La punta de lo que abre una lista, y el cuadrado de «Parar».
     Abajo,
     Alto,
@@ -461,6 +463,10 @@ pub fn icono(ui: &Ui, que: Icono, centro: Pos2, lado: f32, color: Color32) {
             linea(&[(14.0, 5.0), (19.0, 5.0), (19.0, 10.0)]);
             linea(&[(19.0, 5.0), (11.0, 13.0)]);
             linea(&[(10.0, 6.0), (6.0, 6.0), (6.0, 18.0), (18.0, 18.0), (18.0, 14.0)]);
+        }
+        Icono::Copiar => {
+            caja(8.0, 8.0, 12.0, 13.0, 2.0);
+            linea(&[(4.6, 16.4), (4.0, 15.0), (4.0, 5.0), (5.0, 4.0), (15.0, 4.0), (16.0, 5.0)]);
         }
         Icono::Bajar => {
             linea(&[(12.0, 4.0), (12.0, 15.0)]);

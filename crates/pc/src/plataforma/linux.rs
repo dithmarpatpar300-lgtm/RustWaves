@@ -408,6 +408,10 @@ fn apuntar(ruta: &Path, programa: &Path, si: bool) -> std::io::Result<()> {
 /// Sin otra biblioteca no se llega al portapapeles: «Copiar» no se muestra.
 pub const COPIA: bool = false;
 
+pub fn sistema() -> String {
+    "Linux".into()
+}
+
 pub fn copiar(_texto: &str) -> bool {
     false
 }

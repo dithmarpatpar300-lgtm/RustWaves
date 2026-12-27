@@ -228,7 +228,11 @@ impl Ventana {
     fn portada(&mut self, m: &Mesa) {
         let (t, h, voz) = (m.t, m.t.hojas, &m.voz);
         m.rotulo_de_voz(h.tu_voz);
-        let ruido = if voz.ruido == 0 { h.sin_quitar.into() } else { format!("{} {}%", h.limite, voz.ruido) };
+        let ruido = match voz.ruido {
+            _ if voz.limpiar => h.mientras_a.into(),
+            0 => h.sin_quitar.into(),
+            n => format!("{} {n}%", h.limite),
+        };
         let efecto = if voz.efecto == Efecto::Ninguno { h.sin_efecto } else { h.efectos[voz.efecto as usize].0 };
         let calidad = h.calidad_a.replace("{}", &h.calidades[voz.calidad as usize].0.to_lowercase());
         let estados = [

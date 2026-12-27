@@ -38,9 +38,11 @@ impl Deshacer {
         self.queda.perfil
     }
 
-    /// Lo que hay que pedir para volver.
+    /// Lo que hay que pedir para volver. Un perfil que ya no da lo que había (una
+    /// «Llamada» de la 0.6.0, sin limpieza) vuelve con sus valores sueltos.
     pub(super) fn pedir(&self) -> (Voz, Campos) {
-        (self.antes, if self.antes.perfil == Perfil::Propio { TODOS & !PERFIL } else { PERFIL })
+        let por_nombre = self.antes.perfil != Perfil::Propio && self.queda.aplicar(self.antes, PERFIL) == self.antes;
+        (self.antes, if por_nombre { PERFIL } else { TODOS & !PERFIL })
     }
 }
 
@@ -69,6 +71,15 @@ mod pruebas {
             let (pedida, campos) = d.pedir();
             assert_eq!(d.queda.aplicar(pedida, campos), antes);
         }
+    }
+
+    #[test]
+    fn una_llamada_de_antes_vuelve_sin_limpieza() {
+        let llamada = Voz::default().aplicar(Voz { perfil: Perfil::Llamada, ..Voz::default() }, PERFIL);
+        let antes = Voz { limpiar: false, ..llamada };
+        let d = elegir(antes, Perfil::Grabacion).unwrap();
+        let (pedida, campos) = d.pedir();
+        assert_eq!(d.queda.aplicar(pedida, campos), Voz { perfil: Perfil::Propio, ..antes });
     }
 
     #[test]

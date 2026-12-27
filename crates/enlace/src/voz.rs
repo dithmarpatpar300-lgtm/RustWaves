@@ -1,6 +1,7 @@
 //! Los ajustes de la voz, que comparten los dos equipos. La PC los guarda por
 //! celular; el celular pide cambios. Viajan empaquetados en un `u32`, que es
-//! también como los guarda la PC y como los ve Kotlin.
+//! también como los guarda la PC. Lo que ya no cupo ahí ([`Voz::mejoras`]) va
+//! aparte, y un programa de antes no lo ve.
 //!
 //! Ninguno enciende el micrófono.
 
@@ -17,7 +18,11 @@ pub const CALIDAD: Campos = 1 << 7;
 pub const RESPUESTA: Campos = 1 << 8;
 pub const AGUDOS: Campos = 1 << 9;
 pub const ACOPLE: Campos = 1 << 10;
-pub const TODOS: Campos = (1 << 11) - 1;
+/// Los que entiende cualquier programa; los de abajo, desde la 0.6.1.
+pub const DE_SIEMPRE: Campos = (1 << 11) - 1;
+pub const LIMPIAR: Campos = 1 << 11;
+pub const LEJOS: Campos = 1 << 12;
+pub const TODOS: Campos = (1 << 13) - 1;
 
 /// Con captura cruda, «Ruido de fondo» no baja de aquí.
 pub const RUIDO_MINIMO: u8 = 20;
@@ -170,6 +175,11 @@ pub struct Voz {
     pub respuesta: Respuesta,
     pub agudos: Agudos,
     pub acople: Acople,
+    /// «Limpiar mientras hablas».
+    pub limpiar: bool,
+    /// «De lejos»: sube mucho más que [`Voz::nivelar`], que va puesto con él
+    /// para que un programa de antes lo vea encendido.
+    pub lejos: bool,
 }
 
 impl Default for Voz {
@@ -186,6 +196,8 @@ impl Default for Voz {
             respuesta: Respuesta::Media,
             agudos: Agudos::No,
             acople: Acople::Suave,
+            limpiar: false,
+            lejos: false,
         }
     }
 }
@@ -193,13 +205,14 @@ impl Default for Voz {
 impl Voz {
     /// Los valores que trae un perfil. «Propio» deja lo que había.
     fn con_perfil(self, perfil: Perfil) -> Voz {
-        let base = Voz { perfil, volumen: 50, efecto: Efecto::Ninguno, ..self };
+        let base = Voz { perfil, volumen: 50, efecto: Efecto::Ninguno, lejos: false, ..self };
         match perfil {
             Perfil::Llamada => Voz {
                 ruido: 35,
                 graves: Graves::Hz100,
                 agudos: Agudos::No,
                 nivelar: true,
+                limpiar: true,
                 captura: Captura::Limpia,
                 calidad: Calidad::Normal,
                 respuesta: Respuesta::Rapida,
@@ -210,6 +223,7 @@ impl Voz {
                 graves: Graves::No,
                 agudos: Agudos::No,
                 nivelar: false,
+                limpiar: false,
                 captura: Captura::SinTratar,
                 calidad: Calidad::Alta,
                 respuesta: Respuesta::Estable,
@@ -225,7 +239,13 @@ impl Voz {
     pub fn aplicar(self, pedida: Voz, campos: Campos) -> Voz {
         let base = if campos & PERFIL != 0 { self.con_perfil(pedida.perfil) } else { self };
         let sueltos = campos & TODOS & !PERFIL;
-        let v = base.copiar(pedida, sueltos);
+        let mut v = base.copiar(pedida, sueltos);
+        if sueltos & LEJOS != 0 {
+            v.nivelar |= v.lejos;
+        } else if sueltos & NIVELAR != 0 {
+            // Un celular de antes solo sabe de «Igualar la voz»: manda él.
+            v.lejos = false;
+        }
         if sueltos != 0 { Voz { perfil: Perfil::Propio, ..v } } else { v }
     }
 
@@ -234,12 +254,14 @@ impl Voz {
         self.captura != Captura::Limpia
     }
 
-    /// Lo que de verdad se le hace a la voz: con captura cruda, los cortes
-    /// quedan puestos y el ruido no baja del mínimo. Lo guardado no cambia, así
+    /// Lo que de verdad se le hace a la voz: «De lejos» lleva la limpieza y, con
+    /// captura cruda, los cortes quedan puestos y el ruido no baja del mínimo. Lo guardado no cambia, así
     /// «Limpia» vuelve como estaba. Lo usan el filtrado y las pantallas
     /// (`Voz.kt` hace lo mismo).
     #[must_use]
     pub fn protegida(mut self) -> Voz {
+        self.limpiar |= self.lejos;
+        self.nivelar |= self.lejos;
         if self.cruda() {
             if self.graves == Graves::No {
                 self.graves = Graves::Hz100;
@@ -265,8 +287,29 @@ impl Voz {
         }
         tomar!(PERFIL => perfil, VOLUMEN => volumen, RUIDO => ruido, GRAVES => graves, NIVELAR => nivelar,
             CAPTURA => captura, EFECTO => efecto, CALIDAD => calidad, RESPUESTA => respuesta, AGUDOS => agudos,
-            ACOPLE => acople);
+            ACOPLE => acople, LIMPIAR => limpiar, LEJOS => lejos);
         v
+    }
+
+    /// Lo que no cabe en [`Voz::empacar`]: el bit 0, limpiar; el 1, de lejos.
+    pub fn mejoras(self) -> u8 {
+        u8::from(self.limpiar) | u8::from(self.lejos) << 1
+    }
+
+    /// Los bits que no se conozcan se ignoran.
+    #[must_use]
+    pub fn con_mejoras(self, bits: u8) -> Voz {
+        Voz { limpiar: bits & 1 != 0, lejos: bits & 2 != 0, ..self }
+    }
+
+    /// Todo en un número, para guardarlo de una vez o pasarlo a Kotlin: lo de
+    /// [`Voz::empacar`] y, desde el bit 32, [`Voz::mejoras`].
+    pub fn empacar_todo(self) -> u64 {
+        u64::from(self.empacar()) | u64::from(self.mejoras()) << 32
+    }
+
+    pub fn desempacar_todo(n: u64) -> Option<Voz> {
+        Some(Voz::desempacar(n as u32)?.con_mejoras((n >> 32) as u8))
     }
 
     /// Bits, de menor a mayor: perfil 2, volumen 7, ruido 7, con corte de graves 1,
@@ -293,7 +336,7 @@ impl Voz {
             | (self.acople as u32) << 31
     }
 
-    /// `None` si algún campo se sale de lo que existe.
+    /// `None` si algún campo se sale de lo que existe. Las mejoras quedan apagadas.
     pub fn desempacar(n: u32) -> Option<Voz> {
         let parte = |desde: u32, bits: u32| ((n >> desde) & ((1 << bits) - 1)) as usize;
         let porciento = |desde| u8::try_from(parte(desde, 7)).ok().filter(|v| *v <= 100);
@@ -316,6 +359,8 @@ impl Voz {
             respuesta: *Respuesta::TODAS.get(parte(25, 2))?,
             agudos: *Agudos::TODOS.get(parte(29, 2))?,
             acople: *Acople::TODOS.get(parte(31, 1))?,
+            limpiar: false,
+            lejos: false,
         })
     }
 }
@@ -376,6 +421,39 @@ mod pruebas {
             let mas = Voz { graves: Graves::Hz150, agudos: Agudos::K16, ruido: 70, ..cruda };
             assert_eq!(mas.protegida(), mas);
         }
+    }
+
+    #[test]
+    fn lo_nuevo_va_aparte_y_no_mueve_lo_de_siempre() {
+        let v = Voz { limpiar: true, lejos: true, nivelar: true, ..Voz::default() };
+        assert_eq!(v.empacar(), Voz { nivelar: true, ..Voz::default() }.empacar());
+        assert_eq!(Voz::desempacar_todo(v.empacar_todo()), Some(v));
+        // Los bits que aún no existen no estorban.
+        assert_eq!(Voz::desempacar_todo(v.empacar_todo() | 0xFC << 32), Some(v));
+    }
+
+    #[test]
+    fn de_lejos_lleva_la_limpieza_y_al_dejarlo_vuelve_lo_que_habia() {
+        let lejos = Voz::default().aplicar(Voz { lejos: true, ..Voz::default() }, LEJOS);
+        assert!(lejos.nivelar && !lejos.limpiar && lejos.protegida().limpiar);
+        let normal = lejos.aplicar(Voz { nivelar: true, ..Voz::default() }, NIVELAR | LEJOS);
+        assert_eq!((normal.nivelar, normal.lejos, normal.protegida().limpiar), (true, false, false));
+        // Un celular de antes, que solo conoce el interruptor.
+        for nivelar in [false, true] {
+            let v = lejos.aplicar(Voz { nivelar, ..Voz::default() }, NIVELAR);
+            assert_eq!((v.nivelar, v.lejos), (nivelar, false));
+        }
+        // Lo demás no lo toca.
+        assert!(lejos.aplicar(Voz { volumen: 80, ..Voz::default() }, VOLUMEN).lejos);
+    }
+
+    #[test]
+    fn llamada_enciende_la_limpieza_y_grabacion_la_apaga() {
+        let con = |perfil| Voz { limpiar: true, ..Voz::default() }.aplicar(Voz { perfil, ..Voz::default() }, PERFIL);
+        assert!(!con(Perfil::Grabacion).limpiar && con(Perfil::Propio).limpiar);
+        let lejos = Voz { lejos: true, nivelar: true, ..Voz::default() };
+        let llamada = lejos.aplicar(Voz { perfil: Perfil::Llamada, ..Voz::default() }, PERFIL);
+        assert_eq!((llamada.limpiar, llamada.nivelar, llamada.lejos), (true, true, false));
     }
 
     #[test]

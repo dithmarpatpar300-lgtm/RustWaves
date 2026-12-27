@@ -1,8 +1,6 @@
 //! La pestaña «Parlante»: el sonido de la PC hacia el celular. El otro sentido
 //! está en `llegada`.
 
-use std::time::{Duration, Instant};
-
 use eframe::egui::{
     Align2, Color32, ColorImage, CornerRadius, Pos2, Rect, ScrollArea, Sense, Shape, Stroke, StrokeKind,
     TextureOptions, Ui, UiBuilder, pos2, vec2,
@@ -10,12 +8,11 @@ use eframe::egui::{
 use enlace::estado::{App, Equipo, Mic};
 
 use super::ondas::{Orilla, VAIVEN, orilla, suavizar};
-use super::senal::Estela;
+use super::senal::Desde;
 use super::piezas::{self, Icono, Opcion, SUAVE, TEXTO, Tono, VOZ, letra, negrita, raya, recortado, texto};
 use super::textos::Textos;
-use super::CUADRO;
-use super::voz::{haz, luz_sonido};
-use super::{Momento, Ventana, llegada};
+use super::voz::{haz_sonido, luz_sonido};
+use super::{LIMPIEZA, Momento, Ventana, llegada};
 use crate::motor::{Conexion, Llegada, Orden, Vista};
 use crate::plataforma;
 
@@ -197,11 +194,11 @@ impl Ventana {
         }
     }
 
-    /// El fondo de la escena, con su luz si suena.
-    pub(super) fn fondo_de_escena(&self, ui: &Ui, rect: Rect, suena: bool) {
+    /// El fondo de la escena, con su luz mientras quede sonido.
+    pub(super) fn fondo_de_escena(&self, ui: &Ui, rect: Rect) {
         ui.painter().rect_filled(rect, CornerRadius::same(8), Color32::BLACK);
-        if self.ajustes.luz && suena {
-            luz_sonido(ui, rect.shrink(1.0));
+        if self.ajustes.luz {
+            luz_sonido(ui, rect.shrink(1.0), self.sonido.apagado.presente());
         }
         ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, piezas::FILO), StrokeKind::Inside);
     }
@@ -215,8 +212,8 @@ impl Ventana {
         let elegidas: Vec<&str> = apps.iter().filter(|(a, _)| a.elegida).map(|(a, _)| a.nombre.as_str()).collect();
         // En «Por app» sin ninguna elegida al celular no le llega nada.
         let suena = suena(v) && (!por_app || !elegidas.is_empty());
-        self.seguir_ondas(ui, suena, &apps);
-        self.fondo_de_escena(ui, rect, suena);
+        self.seguir_ondas(ui, suena, self.quien_corto(v, momento, false), false, &apps);
+        self.fondo_de_escena(ui, rect);
         self.elegir_sentido(ui, rect, t);
 
         let solo = self.fuente.mezcla().solo_celular();
@@ -269,18 +266,35 @@ impl Ventana {
         }
     }
 
+    /// Desde qué punta se limpia el haz si el sonido se corta ahora: la de quien
+    /// lo cortó. El haz empieza donde suena.
+    pub(super) fn quien_corto(&self, v: &Vista, momento: Momento, del_celular: bool) -> Desde {
+        let aqui = if del_celular {
+            v.sin_salida_musica || self.fuente.mezcla().recibe().1 != self.sonido.parar
+        } else {
+            // Encendido aquí y sin oírse allá, también lo dejó el celular.
+            v.oido || !v.parlante && !self.fuente.mezcla().lo_dejo_el_celular()
+        };
+        let quien = match (v.conexion == Conexion::Conectado, aqui) {
+            (false, _) => momento.desde(),
+            (true, true) => Desde::Pc,
+            (true, false) => Desde::Celular,
+        };
+        if del_celular { quien } else { quien.al_reves() }
+    }
+
     /// Acerca las ondas a lo que suena ahora. Con la lista a la vista, pide que
     /// se sigan leyendo los medidores.
-    pub(super) fn seguir_ondas(&mut self, ui: &Ui, suena: bool, apps: &[(App, f32)]) {
+    pub(super) fn seguir_ondas(&mut self, ui: &Ui, suena: bool, corta: Desde, del_celular: bool, apps: &[(App, f32)]) {
         let dt = ui.input(|i| i.unstable_dt).min(0.1);
         let mezcla = self.fuente.mezcla();
-        // El haz viaja a 30 cuadros por segundo, como el de la voz.
-        if !suena {
-            self.estela_pc = Estela::default();
-        } else if self.empujada.elapsed() >= CUADRO - Duration::from_millis(3) {
-            self.empujada = Instant::now();
+        let ahora = (ui.ctx().cumulative_frame_nr(), ui.input(|i| i.time));
+        if suena && !self.sonido.sigue(ahora.0, del_celular) {
+            self.sonido.parar = mezcla.recibe().1;
+        }
+        if self.sonido.avanzar(ahora, suena, del_celular, corta, LIMPIEZA) {
             let (niveles, ritmos) = mezcla.onda_pc();
-            self.estela_pc.empujar(niveles, ritmos, self.ajustes.reaccion);
+            self.sonido.estela.empujar(niveles, ritmos, self.ajustes.reaccion);
         }
         if apps.is_empty() {
             self.ondas_apps.clear();
@@ -311,16 +325,12 @@ impl Ventana {
         let en_pc = if suena && !solo { SONIDO } else { callado };
         piezas::icono(ui, Icono::Pantalla, pos2(rect.min.x + 40.0, medio), 30.0, en_pc);
         piezas::icono(ui, Icono::Celular, pos2(rect.max.x - 40.0, medio), 30.0, if suena { SONIDO } else { callado });
-        self.tender_haz(ui, pos2(rect.min.x + 70.0, medio), pos2(rect.max.x - 70.0, medio), suena);
+        self.tender_haz(ui, pos2(rect.min.x + 70.0, medio), pos2(rect.max.x - 70.0, medio));
     }
 
     /// El haz de `a` (donde suena) a `b`; sin sonido, una raya quieta.
-    pub(super) fn tender_haz(&self, ui: &Ui, a: Pos2, b: Pos2, suena: bool) {
-        if suena {
-            haz(ui, a, b, 70.0, &self.estela_pc, |_| 1.0, |_| SONIDO);
-        } else {
-            ui.painter().line_segment([a, b], Stroke::new(1.5, Color32::from_rgb(0x33, 0x33, 0x33)));
-        }
+    pub(super) fn tender_haz(&self, ui: &Ui, a: Pos2, b: Pos2) {
+        haz_sonido(ui, a, b, 70.0, &self.sonido);
     }
 
     /// La columna derecha: el celular y en qué está cada sentido del sonido.
@@ -378,7 +388,7 @@ mod pruebas {
 
     #[test]
     fn solo_a_una_app_antigua_se_le_pide_actualizar() {
-        let nueva = Equipo { version: Default::default(), capacidades: 0 };
+        let nueva = Equipo { version: Default::default(), capacidades: 0, android: 0 };
         let es = Idioma::Es.textos();
         assert_eq!(pista_para_oirla(es, Some(None)), "Si no aparece en tu celular, actualiza la app.");
         assert_eq!(pista_para_oirla(es, None), es.pista_par_abre);

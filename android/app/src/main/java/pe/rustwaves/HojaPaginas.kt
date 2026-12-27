@@ -7,8 +7,10 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
@@ -87,9 +89,21 @@ abstract class HojaPaginas(context: Context, inicio: Pagina, private val alCerra
     protected fun rehacer() {
         val dicho = contenido()
         armada = clave()
+        // El lector de pantalla sigue donde estaba: una barra se mueve de a pasos.
+        val foco = puesta?.let(::caminoDelLector)
         puesta?.poner(dicho.cuerpo, dicho.pie)
+        foco?.fold(puesta as View?) { vista, i -> (vista as? ViewGroup)?.getChildAt(i) }?.let {
+            it.post { it.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
+        }
         titulo?.text = dicho.titulo
         rotular(dicho.titulo)
+    }
+
+    /** Por qué hijos se llega a lo que lee el lector de pantalla; `null`, nada de aquí. */
+    private fun caminoDelLector(de: View): List<Int>? {
+        if (de.isAccessibilityFocused) return emptyList()
+        val hijos = (de as? ViewGroup)?.childCount ?: return null
+        return (0 until hijos).firstNotNullOfOrNull { i -> caminoDelLector(de.getChildAt(i))?.let { listOf(i) + it } }
     }
 
     /** Deja a la vista algo que se acaba de desplegar. */

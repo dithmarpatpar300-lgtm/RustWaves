@@ -1,7 +1,7 @@
 //! «Cómo suena tu voz»: para qué se usa, el volumen e igualar la voz.
 
 use eframe::egui::{Align2, pos2};
-use enlace::voz::{NIVELAR, PERFIL, Perfil, VOLUMEN, Voz as AjustesVoz};
+use enlace::voz::{LEJOS, NIVELAR, PERFIL, Perfil, VOLUMEN, Voz as AjustesVoz};
 
 use super::Ventana;
 use super::hojas::{Cambio, MITAD, Mesa};
@@ -22,11 +22,14 @@ impl Ventana {
             cambio = Some((AjustesVoz { volumen, ..voz }, VOLUMEN));
         }
         let caja = m.tarjeta(MITAD + 8.0, 318.0, MITAD, 114.0);
-        m.nombre(caja, 25.5, h.igualar.0);
-        m.nota(caja, 16.0, 41.0, 280.0, h.igualar.1);
-        if m.interruptor("nivelar", caja, 26.0, voz.nivelar) {
-            cambio = Some((AjustesVoz { nivelar: !voz.nivelar, ..voz }, NIVELAR));
+        m.nombre(caja, 26.0, h.igualar);
+        let zona = m.en(MITAD + 24.0, 318.0 + 39.0, MITAD - 32.0, 30.0);
+        let elegido = usize::from(voz.nivelar) + usize::from(voz.lejos);
+        if let Some(n) = m.selector("nivelar", zona, &h.niveles.map(|n| n.0), elegido, true, 0..3) {
+            cambio = Some((AjustesVoz { nivelar: n > 0, lejos: n == 2, ..voz }, NIVELAR | LEJOS));
         }
+        let menos = h.sube_menos.replace("{}", h.capturas[voz.captura as usize].0);
+        m.nota(caja, 16.0, 83.5, MITAD - 32.0, if voz.lejos && voz.cruda() { &menos } else { h.niveles[elegido].1 });
         cambio
     }
 

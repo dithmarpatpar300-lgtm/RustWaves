@@ -13,6 +13,7 @@ pub mod fichas;
 pub mod filtros;
 #[cfg(windows)]
 pub mod instalar;
+mod limpieza;
 mod mando;
 pub mod motor;
 mod musica;
@@ -27,7 +28,7 @@ mod silencio;
 pub mod ventana;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -88,11 +89,13 @@ pub struct Mezcla {
     /// Cómo llega, de 0 (sin medir) a 3 (buena).
     senal: AtomicU8,
     /// Los ajustes de voz del celular conectado, empaquetados.
-    voz: AtomicU32,
+    voz: AtomicU64,
     /// La salida es el cable virtual: la voz llega a las aplicaciones.
     cable: AtomicBool,
     /// Se quiere mandar al celular lo que suena en la PC.
     parlante: AtomicBool,
+    /// El parlante lo apagó el celular, y no la PC.
+    lo_dejo: AtomicBool,
     /// Cómo suena lo que se le manda, para dibujarlo.
     ondas: Mutex<Ondas>,
     /// Cuándo miró la ventana los medidores de las apps por última vez.
@@ -226,9 +229,10 @@ impl Mezcla {
             fallo_salida: Mutex::new(None),
             modo: AtomicU8::new(Modo::Vivo as u8),
             senal: AtomicU8::new(0),
-            voz: AtomicU32::new(Voz::default().empacar()),
+            voz: AtomicU64::new(Voz::default().empacar_todo()),
             cable: AtomicBool::new(false),
             parlante: AtomicBool::new(false),
+            lo_dejo: AtomicBool::new(false),
             ondas: Mutex::default(),
             mirada: Mutex::default(),
             eleccion: Notify::new(),
@@ -285,18 +289,18 @@ impl Mezcla {
     }
 
     pub fn voz(&self) -> Voz {
-        Voz::desempacar(self.voz.load(Ordering::Relaxed)).unwrap_or_default()
+        Voz::desempacar_todo(self.voz.load(Ordering::Relaxed)).unwrap_or_default()
     }
 
     pub fn fijar_voz(&self, voz: Voz) {
-        self.voz.store(voz.empacar(), Ordering::Relaxed);
+        self.voz.store(voz.empacar_todo(), Ordering::Relaxed);
     }
 
     /// Aplica un cambio sin que se pisen la ventana y el celular. Devuelve cómo
     /// queda.
     pub fn ajustar(&self, pedida: Voz, campos: Campos) -> Voz {
-        let cambiar = |n| Voz::desempacar(n).unwrap_or_default().aplicar(pedida, campos);
-        let antes = self.voz.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(cambiar(n).empacar()));
+        let cambiar = |n| Voz::desempacar_todo(n).unwrap_or_default().aplicar(pedida, campos);
+        let antes = self.voz.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(cambiar(n).empacar_todo()));
         cambiar(antes.unwrap_or_else(|n| n))
     }
 
@@ -305,6 +309,7 @@ impl Mezcla {
     }
 
     pub fn fijar_parlante(&self, parlante: bool) {
+        self.lo_dejo.store(false, Ordering::Relaxed);
         self.parlante.store(parlante, Ordering::Relaxed);
     }
 
@@ -335,6 +340,16 @@ impl Mezcla {
     pub fn parar_musica(&self) {
         let sube = |n: u16| Some(n.checked_add(1).unwrap_or(1));
         let _ = self.parar_musica.try_update(Ordering::Relaxed, Ordering::Relaxed, sube);
+    }
+
+    /// El celular pidió dejar de oír la PC.
+    pub(crate) fn dejar_de_oir(&self) {
+        self.fijar_parlante(false);
+        self.lo_dejo.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn lo_dejo_el_celular(&self) -> bool {
+        self.lo_dejo.load(Ordering::Relaxed)
     }
 
     /// Lo que hay que contarle al celular de su música: si suena y el último

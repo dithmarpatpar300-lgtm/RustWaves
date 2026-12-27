@@ -2,7 +2,7 @@
 //! programa nuevo tiene que seguir leyendo y escribiendo exactamente esto. Si
 //! una de estas pruebas falla, lo que está mal es el cambio, no la prueba.
 
-use enlace::estado::{App, CAP_VOLUMEN, Clase, Escucha, Mensaje, Mic, Modo, Pedido};
+use enlace::estado::{App, CAP_MEJORAS, CAP_VOLUMEN, Clase, Escucha, Mensaje, Mic, Modo, Pedido};
 use enlace::voz::Voz;
 
 /// La voz de fábrica, igual desde la 0.1.0.
@@ -55,4 +55,16 @@ fn el_recibe_sin_volumen_y_con_el() {
     comprobar(&[2, 10, 1, 0, 7, 85, 0, 9], Mensaje::Recibe { sonando: true, parar: 7, volumen: Some((85, 9)) });
     comprobar(&[2, 12, 0, 9, 85], Mensaje::Volumen { n: 9, valor: 85 });
     assert_eq!(CAP_VOLUMEN, 8);
+}
+
+/// La 0.6.1: limpiar la voz y acercarla. Sin nada puesto, el aviso de la PC es
+/// el de la 0.1.0; con algo, gana un byte al final.
+#[test]
+fn los_avisos_de_la_0_6_1() {
+    let voz = Voz { limpiar: true, lejos: true, ..Voz::default() };
+    let pide = [&[2, 21, 0, 7, 0x18, 0][..], &FABRICA, &[3]].concat();
+    comprobar(&pide, Mensaje::Mejorar(Pedido { n: 7, campos: 0x1800, voz }));
+    let pc = [&[2, 1, 0, 3, 1, 0, 7][..], &FABRICA, &[3]].concat();
+    comprobar(&pc, Mensaje::Pc { modo: Modo::Vivo, senal: 3, escucha: Escucha::Apps, visto: 7, voz: Some(voz) });
+    assert_eq!(CAP_MEJORAS, 32);
 }

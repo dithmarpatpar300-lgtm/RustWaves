@@ -52,14 +52,15 @@ impl Ventana {
             Tema::Parlante { del_celular: true } => llegada::suena(v),
             _ => parlante::suena(v),
         };
-        self.seguir_ondas(ui, suena, &[]);
-        if suena {
+        let del_celular = tema == Tema::Parlante { del_celular: true };
+        self.seguir_ondas(ui, suena, self.quien_corto(v, momento, del_celular), del_celular, &[]);
+        if suena || !self.sonido.apagado.quieto() {
             ui.ctx().request_repaint_after(super::CUADRO);
         }
 
         let izq = izquierda(ui, cuerpo);
         texto(ui, pos2(izq.center().x, izq.min.y + 34.0), Align2::CENTER_CENTER, que.titulo, negrita(20.0), TEXTO);
-        let sonido = (&self.voz, &self.estela_pc, momento.desde());
+        let sonido = (&self.voz, &self.sonido, momento.desde());
         cadena::dibujar(ui, izq, &que, que.pasos[visto].nodo, t.guia.por_wifi, sonido);
         let zona = Rect::from_min_max(pos2(izq.min.x, izq.min.y + 196.0), izq.max);
         piezas::raya(ui, zona.min.x + 24.0..=zona.max.x - 24.0, zona.min.y);

@@ -10,8 +10,8 @@ android {
         applicationId = "pe.rustwaves"
         minSdk = 29
         targetSdk = 37
-        versionCode = 10
-        versionName = "0.6.0"
+        versionCode = 11
+        versionName = "0.6.1"
         ndk { abiFilters += "arm64-v8a" }
     }
 }

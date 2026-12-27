@@ -110,6 +110,11 @@ pub fn mover_volumen(id: i64, pasos: i32) {
 }
 
 /// El mismo orden que en Kotlin (`Nativo`).
+/// Qué Android corre este celular.
+pub fn android(version: i32) {
+    crate::cliente::ANDROID.store(version.try_into().unwrap_or(0), Ordering::Relaxed);
+}
+
 pub fn estado(id: i64) -> i32 {
     match cliente(id).map(|c| c.estado()) {
         None => SIN_CLIENTE,
@@ -149,10 +154,11 @@ pub fn avisar_microfono(id: i64, clase: i32, respaldo: bool, nombre: &str) {
 
 /// Lo que dice la PC, en un número: bits 0-3, el modo (0 en vivo, 1
 /// silenciado, 2 prueba); 4-7, la señal (0 a 3); 8, si suena en las
-/// aplicaciones; 9, si ya lo dijo; desde el 16, los ajustes empaquetados.
+/// aplicaciones; 9, si ya lo dijo; 10, si sabe limpiar la voz y acercarla; desde
+/// el 16, los ajustes empaquetados ([`Voz::empacar_todo`]).
 /// 0 si no hay cliente o aún no lo dijo.
 pub fn pc(id: i64) -> i64 {
-    let Some(pc) = cliente(id).and_then(|c| c.pc()) else {
+    let Some((pc, mejora)) = cliente(id).and_then(|c| Some((c.pc()?, c.mejora()))) else {
         return 0;
     };
     let modo = match pc.modo {
@@ -161,14 +167,14 @@ pub fn pc(id: i64) -> i64 {
         Modo::Prueba => 2,
     };
     let apps = i64::from(pc.escucha == Escucha::Apps);
-    modo | i64::from(pc.senal) << 4 | apps << 8 | 1 << 9 | i64::from(pc.ajustes.empacar()) << 16
+    let ajustes = pc.ajustes.empacar_todo().cast_signed();
+    modo | i64::from(pc.senal) << 4 | apps << 8 | 1 << 9 | i64::from(mejora) << 10 | ajustes << 16
 }
 
 /// Pide cambiar los `campos` de los ajustes empaquetados. Lo imposible se
 /// ignora.
-pub fn pedir(id: i64, campos: i32, ajustes: i32) {
-    // Kotlin no tiene enteros sin signo: el bit más alto llega como negativo.
-    let voz = Voz::desempacar(ajustes.cast_unsigned());
+pub fn pedir(id: i64, campos: i32, ajustes: i64) {
+    let voz = Voz::desempacar_todo(ajustes.cast_unsigned());
     if let (Some(cliente), Ok(campos), Some(voz)) = (cliente(id), u16::try_from(campos), voz) {
         cliente.pedir(campos, voz);
     }

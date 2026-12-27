@@ -13,6 +13,8 @@ cpal = { version = "0.18", features = ["realtime"] }
 qrcode = { version = "0.15", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 eframe = { version = "=0.38.1", default-features = false, features = ["glow", "default_fonts"] }
+# Limpia la voz. Aprobada el 2026-12-26.
+nnnoiseless = { version = "=0.5.2", default-features = false }
 
 # Solo en Windows: `paquete` es del instalador y no se compila en Linux.
 [target.'cfg(windows)'.dependencies]

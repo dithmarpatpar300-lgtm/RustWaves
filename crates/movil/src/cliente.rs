@@ -2,6 +2,7 @@
 //! que suena en él, y recibir la música de la PC.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -11,14 +12,14 @@ use audio::{MAX_CARGA, MUESTRAS_MUSICA};
 use bytes::{Bytes, BytesMut};
 use enlace::Error;
 use enlace::estado::{
-    App, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo, Escucha, LATIDO_HABLANDO,
+    App, CAP_MEJORAS, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo, Escucha, LATIDO_HABLANDO,
     LATIDO_QUIETO, Mensaje, Mic, Modo, Pedido, SILENCIO, es_posterior,
 };
 use enlace::identidad::{Huella, Identidad};
 use enlace::invitacion::Invitacion;
 use enlace::protocolo::Saludo;
 use enlace::sesion::{Corte, Sesion, conectar};
-use enlace::voz::{Campos, PERFIL, Perfil, TODOS, Voz as Ajustes};
+use enlace::voz::{Campos, DE_SIEMPRE, PERFIL, Perfil, TODOS, Voz as Ajustes};
 use novedad::Version;
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
@@ -159,6 +160,9 @@ struct Enlace {
     n_elegir: u16,
     /// Qué es la PC de ahora; `None` si aún no lo dijo o es 0.4.0 o anterior.
     equipo: Option<Equipo>,
+    /// Si la PC de la conexión anterior sabía mejorar la voz: vale hasta que esta
+    /// lo diga.
+    mejoraba: bool,
     /// Lo que dice la PC de la música del celular: si suena y el número de su
     /// último «Parar».
     recibe: Option<(bool, u16)>,
@@ -184,8 +188,16 @@ struct Envio {
     negada: Option<String>,
 }
 
+/// Qué Android corre, para el informe de la PC; 0, no se sabe.
+pub static ANDROID: AtomicU8 = AtomicU8::new(0);
+
 fn recibe_musica(pc: Equipo) -> bool {
     pc.capacidades & CAP_MUSICA_A_PC != 0
+}
+
+/// Sabe limpiar la voz y acercarla.
+fn mejora(pc: Equipo) -> bool {
+    pc.capacidades & CAP_MEJORAS != 0
 }
 
 fn mueve_volumen(pc: Equipo) -> bool {
@@ -285,6 +297,7 @@ impl Cliente {
             elegir: None,
             n_elegir: 0,
             equipo: None,
+            mejoraba: false,
             recibe: None,
             parado: 0,
             envio: None,
@@ -304,6 +317,12 @@ impl Cliente {
         let voz = Voz { codificador: voz, seq: 0, paquete: BytesMut::with_capacity(RESERVA) };
         let (voz, subida) = (Mutex::new(voz), Mutex::new(subida));
         Ok(Cliente { entorno: Some(entorno), tarea, enlace, cambio, voz, musica, subida, mando })
+    }
+
+    /// Si la PC sabe limpiar la voz y acercarla.
+    pub fn mejora(&self) -> bool {
+        let e = cerrojo(&self.enlace);
+        e.equipo.map_or(e.mejoraba, mejora)
     }
 
     /// Qué versión es la PC y qué sabe. `None` si no lo ha dicho.
@@ -476,7 +495,8 @@ impl Cliente {
     /// quien los guarda es la PC.
     pub fn pedir(&self, campos: Campos, voz: Ajustes) {
         let mut e = cerrojo(&self.enlace);
-        let campos = campos & TODOS;
+        // Lo que esta PC no conoce no se le pide: rechazaría el pedido entero.
+        let campos = campos & if e.equipo.is_some_and(mejora) { TODOS } else { DE_SIEMPRE };
         if e.estado != Estado::Conectado || campos == 0 {
             return;
         }
@@ -632,7 +652,7 @@ async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify, mus
             }
             _ = cambio.notified() => {}
         }
-        let (aviso, microfono, oir, callar, elegir, envio, volumen) = {
+        let (aviso, mejorar, microfono, oir, callar, elegir, envio, volumen) = {
             let e = cerrojo(enlace);
             let enviando = e.envio.as_ref().is_some_and(|envio| envio.enviando);
             let ritmo = if e.mic == Mic::Encendido || enviando { LATIDO_HABLANDO } else { LATIDO_QUIETO };
@@ -645,20 +665,25 @@ async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify, mus
             let oir = e.oir.map(|(n, quiere)| Mensaje::Oir { n, quiere });
             let callar = e.callar.map(|(n, quiere)| Mensaje::Callar { n, quiere });
             let elegir = e.elegir.clone().map(|(n, por_app, ids)| Mensaje::Elegir { n, por_app, ids });
-            let celular = Mensaje::Celular { mic: e.mic, pedido: e.pedido, nombre: e.nombre.clone() };
+            // Con algo de lo nuevo, el pedido entero va aparte.
+            let (mejorar, pedido) = match e.pedido {
+                Some(p) if p.campos & !DE_SIEMPRE != 0 => (Some(Mensaje::Mejorar(p)), None),
+                otro => (None, otro),
+            };
+            let celular = Mensaje::Celular { mic: e.mic, pedido, nombre: e.nombre.clone() };
             // Solo a una PC que sabe recibirlo.
             let envio = e.envio.as_ref().filter(|_| e.equipo.is_some_and(recibe_musica)).map(|envio| {
                 let (enviando, fuente, negada) = (envio.enviando, envio.fuente.clone(), envio.negada.clone());
                 Mensaje::Envio { enviando, parado: e.parado, fuente, negada }
             });
             let volumen = e.mover.map(|(n, valor)| Mensaje::Volumen { n, valor });
-            (celular, microfono, oir, callar, elegir, envio, volumen)
+            (celular, mejorar, microfono, oir, callar, elegir, envio, volumen)
         };
         // Si no salen, el siguiente latido los repite.
         let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC;
-        let soy = Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades });
+        let soy = Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades, android: ANDROID.load(Ordering::Relaxed) });
         // El volumen, tras el envío: sin él la PC no lo atiende.
-        let pendientes = microfono.into_iter().chain(oir).chain(callar).chain(elegir).chain(envio).chain(volumen);
+        let pendientes = mejorar.into_iter().chain(microfono).chain(oir).chain(callar).chain(elegir).chain(envio).chain(volumen);
         let pendientes = pendientes.chain(mando.latido().map(Mensaje::Control));
         for aviso in [soy, aviso].into_iter().chain(pendientes) {
             let _ = sesion.enviar(Bytes::from(aviso.codificar()));
@@ -698,7 +723,7 @@ async fn mantener(
             (e.sesion, e.pedido, e.parlante, e.oir) = (None, None, None, None);
             (e.altavoces, e.callar) = (None, None);
             (e.apps, e.elegir) = (None, None);
-            e.equipo = None;
+            e.mejoraba = e.equipo.take().map_or(e.mejoraba, mejora);
             // Lo que el celular está enviando se conserva: se vuelve a contar.
             (e.recibe, e.parado) = (None, 0);
             // La PC cuenta los cambios de volumen de cada conexión desde cero.

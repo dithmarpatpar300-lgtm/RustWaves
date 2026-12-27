@@ -1,5 +1,5 @@
 //! La ventana con datos de mentira, para revisar el dibujo sin celular ni red:
-//! `cargo run -p pc --example muestra -- [ESTADO] [voz|senal|parlante] [es|en] [cruda]`
+//! `cargo run -p pc --example muestra -- [ESTADO] [voz|senal|parlante] [es|en] [cruda|limpia|lejos|lejoscruda]`
 //!
 //! Las ventanas del instalador (solo en Windows), con `i-elegir`, `i-bajando`,
 //! `i-cable`, `i-listo`, `i-falta` e `i-quitar`: no instalan ni quitan nada.
@@ -14,7 +14,7 @@
 //! `preguntar`, `noguardo` y `ninguno` abren la lista de celulares; `portada`,
 //! `comosuena`, `ruido`, `fino`, `efectos`, `conexion`, `ventana` y `atajo`, los ajustes
 //! (`portadanueva`, con una versión nueva). Con
-//! `cruda`, el celular captura «Sin tratar». `cablemic`, `bluetooth` y
+//! `cruda`, el celular captura «Sin tratar»; con `limpia` y `lejos`, lo que dicen. `cablemic`, `bluetooth` y
 //! `respaldo` cambian el micrófono que dice usar. `acerca`, `nueva`, `aldia`,
 //! `buscando`, `sincomprobar`, `bajando`, `instalando`, `hecho` y `volvio`
 //! abren «Acerca de RustWaves».
@@ -22,7 +22,8 @@
 //! Con `parlante`, lo que llega del celular: `llegaespera`, `llega`,
 //! `llegaapps`, `llegavieja`, `negada`, `negadauna`, `cortado`,
 //! `llegasinsalida` y `llegamuchas`, con siete salidas. Lo que no cabe en «Por
-//! app», con `porappmas`.
+//! app», con `porappmas`. Con `dejadeoir` y `dejadellegar` suena 3 s y se
+//! corta, para ver cómo se limpia la onda.
 //!
 //! El menú de junto al reloj (solo en Windows), abierto en medio de la pantalla
 //! y sin poner el icono: `menu`, `menumudo`, `menuoye`, `menumusica`,
@@ -40,7 +41,7 @@ use novedad::{Archivo, Aviso, Novedad, Version};
 use pc::actualizar::{Busqueda, Cambio, Copia, Vista as Busquedas, ahora};
 use enlace::estado::{App, CAP_MUSICA_A_PC, Clase, Equipo, Mic, Modo};
 use enlace::identidad::Identidad;
-use enlace::voz::{CAPTURA, Captura, Voz};
+use enlace::voz::{CAPTURA, Captura, LEJOS, LIMPIAR, Voz};
 use pc::conecta::{Categoria, Cortafuegos, PRIVADO, Red, Regla, Sistema, UDP};
 use pc::fichas::{self, Fecha, Ficha};
 use pc::motor::{Conexion, FalloCodigo, Llegada, Orden, VIGENCIA_QR, Vista};
@@ -233,6 +234,8 @@ fn invitacion() -> (String, Instant) {
 
 fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
     match estado {
+        "dejadeoir" => (v.parlante, v.oido) = (false, false),
+        "dejadellegar" => v.llegada = Llegada::Cortado,
         "mudo" | "menumudo" => mezcla.fijar_modo(Modo::Silenciado),
         "prueba" => mezcla.fijar_modo(Modo::Prueba),
         "apagado" => v.mic = Mic::Apagado,
@@ -296,7 +299,7 @@ fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
                 "cortado" => Llegada::Cortado,
                 _ => Llegada::Suena,
             };
-            let al_dia = Equipo { version: Version::ESTA, capacidades: CAP_MUSICA_A_PC };
+            let al_dia = Equipo { version: Version::ESTA, capacidades: CAP_MUSICA_A_PC, android: 0 };
             v.equipo = Some((estado != "llegavieja").then_some(al_dia));
             if estado == "llegaapps" {
                 v.fuente_musica = "Spotify, YouTube Music".into();
@@ -409,9 +412,10 @@ fn main() -> Result<(), eframe::Error> {
         ..Vista::default()
     }));
     let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));
-    if args.next().as_deref() == Some("cruda") {
-        let cruda = Voz { captura: Captura::SinTratar, ..Voz::default() };
-        mezcla.ajustar(cruda, CAPTURA);
+    if let Some(como) = args.next() {
+        let captura = if como.contains("cruda") { Captura::SinTratar } else { Captura::Limpia };
+        let (limpiar, lejos) = (como == "limpia", como.contains("lejos"));
+        mezcla.ajustar(Voz { captura, limpiar, lejos, ..Voz::default() }, CAPTURA | LIMPIAR | LEJOS);
     }
     mezcla.fijar_senal(3);
     mezcla.fijar_cable(true);
@@ -450,6 +454,16 @@ fn main() -> Result<(), eframe::Error> {
             let ctx = cc.egui_ctx.clone();
             thread::spawn(move || {
                 thread::sleep(Duration::from_secs(2));
+                let antes = match estado.as_str() {
+                    "dejadeoir" => Some("suena"),
+                    "dejadellegar" => Some("llega"),
+                    _ => None,
+                };
+                if let Some(antes) = antes {
+                    pasar_a(antes, &mut cerrojo(&vista), &mezcla);
+                    ctx.request_repaint_of(ViewportId::ROOT);
+                    thread::sleep(Duration::from_secs(3));
+                }
                 pasar_a(&estado, &mut cerrojo(&vista), &mezcla);
                 ctx.request_repaint_of(ViewportId::ROOT);
             });

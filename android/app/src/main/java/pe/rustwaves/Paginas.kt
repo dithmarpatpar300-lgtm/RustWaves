@@ -54,20 +54,23 @@ class Deshacer {
 
     /**
      * Qué campos pedir y con qué valores, y se olvida. Un perfil con nombre se
-     * pide por su nombre; «Mi ajuste», con todos sus valores sueltos.
+     * pide por su nombre; «Mi ajuste», con todos sus valores sueltos, y también
+     * una «Llamada» de la 0.6.0, que no traía la limpieza.
      */
     fun pedido(): Pair<Int, Voz>? {
         val voz = antes ?: return null
         olvidar()
-        return (if (voz.perfil == PROPIO) SUELTOS else Voz.PERFIL) to voz
+        return (if (voz.perfil == PROPIO || voz.perfil == LLAMADA && !voz.limpiar) SUELTOS else Voz.PERFIL) to voz
     }
 
     companion object {
+        private const val LLAMADA = 0
+
         /** El perfil «Mi ajuste». */
         const val PROPIO = 2
 
         /** Todos los campos menos el perfil. */
         const val SUELTOS = Voz.VOLUMEN or Voz.RUIDO or Voz.GRAVES or Voz.NIVELAR or Voz.CAPTURA or Voz.EFECTO or
-            Voz.CALIDAD or Voz.RESPUESTA or Voz.AGUDOS or Voz.ACOPLE
+            Voz.CALIDAD or Voz.RESPUESTA or Voz.AGUDOS or Voz.ACOPLE or Voz.LIMPIAR or Voz.LEJOS
     }
 }

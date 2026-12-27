@@ -4,10 +4,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use enlace::confianza::Confianza;
-use enlace::estado::{CAP_CONTROL, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Equipo, Mensaje, Mic};
+use enlace::estado::{
+    CAP_CONTROL, CAP_MEJORAS, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Equipo, Mensaje, Mic, Pedido,
+};
 use enlace::identidad::Identidad;
 use enlace::protocolo::Saludo;
 use enlace::sesion::{Servidor, Sesion, conectar};
+use enlace::voz::{LIMPIAR, Voz};
 use novedad::Version;
 use pc::Mezcla;
 use pc::captura::{Capturar, Entrega, Fuente, Guardia};
@@ -74,8 +77,8 @@ fn con_la_pc(nombre: &str, capturar: Option<Capturar>, prueba: impl AsyncFnOnce(
 fn la_pc_dice_su_version_y_lo_que_sabe() {
     con_la_pc("sabe", Some(capturar), async |sesion, _| {
         let dichos = latir(&sesion, None, Duration::from_millis(600)).await;
-        let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC | CAP_VOLUMEN | CONTROL;
-        let esperado = Equipo { version: Version::ESTA, capacidades };
+        let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC | CAP_VOLUMEN | CAP_MEJORAS | CONTROL;
+        let esperado = Equipo { version: Version::ESTA, capacidades, android: 0 };
         assert!(dichos.len() > 1 && dichos.iter().all(|e| *e == esperado), "{dichos:?}");
     });
 }
@@ -84,8 +87,8 @@ fn la_pc_dice_su_version_y_lo_que_sabe() {
 fn una_pc_que_no_captura_no_ofrece_el_parlante() {
     con_la_pc("sin-captura", None, async |sesion, _| {
         let dichos = latir(&sesion, None, Duration::from_millis(600)).await;
-        let capacidades = CAP_MUSICA_A_PC | CAP_VOLUMEN | CONTROL;
-        assert_eq!(dichos.first(), Some(&Equipo { version: Version::ESTA, capacidades }));
+        let capacidades = CAP_MUSICA_A_PC | CAP_VOLUMEN | CAP_MEJORAS | CONTROL;
+        assert_eq!(dichos.first(), Some(&Equipo { version: Version::ESTA, capacidades, android: 0 }));
     });
 }
 
@@ -99,10 +102,40 @@ fn un_celular_que_no_dice_nada_es_de_antes() {
     });
 }
 
+/// Hasta la 0.4.0 el celular tira un `Pc` con un byte de más y da la PC por
+/// perdida: lo nuevo de la voz no va hasta que él dice qué es.
+#[test]
+fn lo_nuevo_de_la_voz_solo_va_a_quien_dijo_que_es() {
+    con_la_pc("mejoras", None, async |sesion, _| {
+        let voz = Voz { limpiar: true, ..Voz::default() };
+        sesion.enviar(Mensaje::Mejorar(Pedido { n: 1, campos: LIMPIAR, voz }).codificar().into()).unwrap();
+        let suyo = Equipo { version: Version::ESTA, capacidades: 0, android: 0 };
+        for (equipo, llega) in [(None, false), (Some(suyo), true)] {
+            let mut largos = Vec::new();
+            for _ in 0..3 {
+                if let Some(equipo) = equipo {
+                    sesion.enviar(Mensaje::Equipo(equipo).codificar().into()).unwrap();
+                }
+                let latido = Mensaje::Celular { mic: Mic::Apagado, pedido: None, nombre: "Prueba".into() };
+                sesion.enviar(latido.codificar().into()).unwrap();
+                let _ = tokio::time::timeout(Duration::from_millis(200), async {
+                    while let Ok(datos) = sesion.recibir().await {
+                        if let Some(Mensaje::Pc { visto: 1, .. }) = Mensaje::leer(&datos) {
+                            largos.push(datos.len());
+                        }
+                    }
+                })
+                .await;
+            }
+            assert!(!largos.is_empty() && largos.iter().all(|l| *l == 11 + usize::from(llega)), "{equipo:?}: {largos:?}");
+        }
+    });
+}
+
 #[test]
 fn un_celular_de_ahora_se_anota_una_sola_vez() {
     con_la_pc("actual", None, async |sesion, sabido| {
-        let suyo = Equipo { version: Version { mayor: 0, menor: 9, parche: 0 }, capacidades: CAP_PARLANTE };
+        let suyo = Equipo { version: Version { mayor: 0, menor: 9, parche: 0 }, capacidades: CAP_PARLANTE, android: 0 };
         latir(&sesion, Some(suyo), Duration::from_millis(3_600)).await;
         let visto: Vec<_> = sabido.lock().unwrap().iter().map(|(_, e)| *e).collect();
         assert_eq!(visto, [Some(suyo)]);

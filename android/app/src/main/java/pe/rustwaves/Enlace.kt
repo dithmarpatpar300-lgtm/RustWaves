@@ -117,6 +117,9 @@ object Enlace {
         get() = hablando || oyendo || enviando
 
     /** [Toque] la sostiene mientras conecta y enciende el micrófono desde el botón rápido. */
+    /** El último sonido entre los dos, de ida o de vuelta, se paró en el celular y no en la PC. */
+    @Volatile var paroAqui = false
+
     @Volatile var sostenida = false
 
     /** La música de la PC está en la barra del sistema ([Mando]). Mantiene la conexión, no la abre. */
@@ -220,6 +223,10 @@ object Enlace {
 
     /** La PC dice que la voz suena en las aplicaciones y no en los altavoces. */
     @Volatile var apps = true
+        private set
+
+    /** Si la PC sabe limpiar la voz y acercarla: una de antes, no. */
+    @Volatile var mejora = true
         private set
 
     private var mic = Nativo.MIC_APAGADO
@@ -329,7 +336,8 @@ object Enlace {
         }
         if (dicho and Nativo.PC_DICHO != 0L) {
             apps = dicho and Nativo.PC_APPS != 0L
-            val voz = Voz.desempacar((dicho shr 16).toInt())
+            mejora = dicho and Nativo.PC_MEJORA != 0L
+            val voz = Voz.desempacar(dicho ushr 16)
             val antes = Ajustes.voz
             if (voz != antes) {
                 Ajustes.voz = voz

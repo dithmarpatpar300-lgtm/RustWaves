@@ -62,10 +62,17 @@ impl Fecha {
         crate::plataforma::ahora()
     }
 
+    fn minutos(self) -> i64 {
+        self.dia_corrido() * 1440 + i64::from(self.hora) * 60 + i64::from(self.minuto)
+    }
+
+    pub fn minutos_desde(self, antes: Fecha) -> i64 {
+        self.minutos() - antes.minutos()
+    }
+
     /// La que era hace `segundos`, al minuto.
     pub fn menos(self, segundos: u64) -> Fecha {
-        let ahora = self.dia_corrido() * 1440 + i64::from(self.hora) * 60 + i64::from(self.minuto);
-        let antes = ahora - i64::try_from(segundos / 60).unwrap_or_default();
+        let antes = self.minutos() - i64::try_from(segundos / 60).unwrap_or_default();
         let (dia, minutos) = (antes.div_euclid(1440), antes.rem_euclid(1440));
         // Lo contrario de `dia_corrido`: de días contados desde marzo a fecha.
         let z = dia - 1;
@@ -117,6 +124,8 @@ fn leer_linea(linea: &str) -> Option<(Huella, Ficha)> {
     let voz = campos.next()?.parse().ok().and_then(Voz::desempacar).unwrap_or_default();
     // Una línea de antes no lo trae: sin permiso.
     let controla = campos.next() == Some(CONTROLA);
+    // Lo de la 0.6.1; sin ello, apagado.
+    let voz = voz.con_mejoras(campos.next().and_then(|n| n.parse().ok()).unwrap_or(0));
     Some((huella, Ficha { nombre, apodo, emparejado, visto, voz, controla }))
 }
 
@@ -135,7 +144,8 @@ pub fn guardar(carpeta: &Path, fichas: &Fichas) -> std::io::Result<()> {
         .map(|(h, f)| {
             let (emparejado, visto) = (fecha(f.emparejado), fecha(f.visto));
             let controla = if f.controla { CONTROLA } else { "" };
-            format!("{h}\t{}\t{}\t{emparejado}\t{visto}\t{}\t{controla}\n", f.nombre, f.apodo, f.voz.empacar())
+            let (voz, mejoras) = (f.voz.empacar(), f.voz.mejoras());
+            format!("{h}\t{}\t{}\t{emparejado}\t{visto}\t{voz}\t{controla}\t{mejoras}\n", f.nombre, f.apodo)
         })
         .collect();
     let (ruta, temporal) = (carpeta.join(ARCHIVO), carpeta.join("celulares.tmp"));
@@ -177,7 +187,7 @@ mod pruebas {
             apodo: "Mi Pixel".into(),
             emparejado: Some(fecha),
             visto: Some(fecha),
-            voz: Voz { volumen: 80, ..Voz::default() },
+            voz: Voz { volumen: 80, limpiar: true, ..Voz::default() },
             controla: true,
         };
         let fichas = Fichas::from([(Huella([7; 32]), entera), (Huella([9; 32]), Ficha::default())]);
@@ -204,6 +214,18 @@ mod pruebas {
             assert_eq!(linea(otro), Some(false), "{otro:?}");
         }
         assert!(!Ficha::default().controla);
+    }
+
+    #[test]
+    fn las_mejoras_solo_valen_si_la_ficha_las_trae() {
+        let h = Huella([7; 32]);
+        let mejoras = |resto: &str| {
+            leer_linea(&format!("{h}\tPixel\t\t\t\t{}\t{resto}", Voz::default().empacar())).unwrap().1.voz.mejoras()
+        };
+        // La de la 0.6.0 acaba en el permiso.
+        for (resto, esperadas) in [("controla", 0), ("", 0), ("controla\t1", 1), ("\t3", 3), ("\tx", 0), ("\t900", 0)] {
+            assert_eq!(mejoras(resto), esperadas, "{resto:?}");
+        }
     }
 
     #[test]

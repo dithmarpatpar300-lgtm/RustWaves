@@ -7,19 +7,24 @@ use eframe::egui::{Align, Align2, Color32, CornerRadius, Rect, Stroke, StrokeKin
 
 use super::Ventana;
 use super::configurar::derecha;
+use super::informe::Informe;
 use super::guia::{RECORRIDO, abrir_web};
 use super::pasos::{Cual, Tema};
 use super::sitios::Pagina;
 use super::piezas::{self, BUENA, Icono, MEDIA, SUAVE, TEXTO, ancho_de, boton_chico, letra, negrita, texto, velo};
 use super::textos::Textos;
 use crate::conecta::{self, Boton, Datos, Dice, Fila, Punto, Sello};
+use crate::fichas::Fecha;
 use crate::motor::{Conexion, Vista};
+use crate::plataforma;
 
 /// Con todo bien en la PC y sin celular, lo que se espera antes de decir qué
 /// más mirar.
 const ESPERA: Duration = Duration::from_secs(10);
 /// El ajuste de Windows donde la red se pone privada.
 pub(super) const AJUSTE_RED: &str = "ms-settings:network-status";
+/// Lo que «Copiar informe» se queda diciendo «Copiado».
+const COPIADO: Duration = Duration::from_millis(1500);
 const MAL: Color32 = Color32::from_rgb(0xff, 0x6b, 0x5e);
 /// Lo que mide cada punto de la lista.
 const FILA: f32 = 80.0;
@@ -51,6 +56,9 @@ impl Ventana {
         let x = izq.min.x + 16.0;
         texto(ui, pos2(x, izq.min.y + 30.0), Align2::LEFT_CENTER, c.revisando, negrita(20.0), TEXTO);
         texto(ui, pos2(x, izq.min.y + 53.0), Align2::LEFT_CENTER, c.sola, letra(12.5), SUAVE);
+        if plataforma::COPIA {
+            self.copiar_informe(ui, izq, t, v, &filas);
+        }
         let mut tocado = None;
         for (i, fila) in filas.iter().enumerate() {
             let arriba = izq.min.y + 74.0 + FILA * i as f32;
@@ -116,6 +124,31 @@ impl Ventana {
                 self.guia.elegir_paso(Cual::Cable);
             }
             None => {}
+        }
+    }
+
+    /// El botón de arriba: deja el informe en el portapapeles y no lo manda a
+    /// ningún sitio.
+    fn copiar_informe(&mut self, ui: &Ui, izq: Rect, t: &Textos, v: &Vista, filas: &[Fila]) {
+        let ya = self.revision.copiado.is_some_and(|c| c.elapsed() < COPIADO);
+        let (que, dibujo) = (t.conecta.informe[usize::from(ya)], if ya { Icono::Bien } else { Icono::Copiar });
+        let ancho = ancho_de(ui, que, letra(13.0)) + 24.0 + 32.0;
+        let zona = Rect::from_min_size(pos2(izq.max.x - 16.0 - ancho, izq.min.y + 20.0), vec2(ancho, 32.0));
+        if boton_chico(ui, "informe", zona, que, false, Some(dibujo), 8) {
+            let informe = Informe {
+                idioma: self.ajustes.idioma,
+                sistema: &plataforma::sistema(),
+                copia: plataforma::copia(),
+                filas,
+                vista: v,
+                ahora: Fecha::ahora(),
+            };
+            if plataforma::copiar(&informe.texto()) {
+                self.revision.copiado = Some(Instant::now());
+            }
+        }
+        if ya || self.revision.copiado.is_some_and(|c| c.elapsed() < COPIADO) {
+            ui.ctx().request_repaint_after(COPIADO);
         }
     }
 

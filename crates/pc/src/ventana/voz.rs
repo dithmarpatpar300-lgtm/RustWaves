@@ -10,7 +10,8 @@ use eframe::egui::{
 
 use super::ondas::{HAZ, en_boton, hilo};
 use super::piezas::{con_alfa, letra, texto, velo};
-use super::senal::{BANDAS, Desde, Estela, F0, F1, Voz};
+use super::parlante::SONIDO;
+use super::senal::{Apagado, BANDAS, Desde, Estela, F0, F1, Sonido, Voz};
 use crate::EN_PANTALLA;
 
 const TONOS: [Color32; 3] =
@@ -60,11 +61,11 @@ fn foco(ui: &Ui, dentro: Rect, redondez: u8, centro: Pos2, radios: (f32, f32), c
     ui.painter().add(forma);
 }
 
-/// La luz blanca de abajo mientras el celular oye la PC.
-pub fn luz_sonido(ui: &Ui, rect: Rect) {
+/// La luz blanca de abajo mientras un equipo oye al otro. `queda` la atenúa.
+pub fn luz_sonido(ui: &Ui, rect: Rect, queda: f32) {
     let centro = pos2(rect.center().x, rect.min.y + rect.height() * 1.1);
     let radios = (rect.width() * 0.84, rect.height() * 0.5);
-    foco(ui, rect, 7, centro, radios, Color32::from_rgb(0xe8, 0xe8, 0xe8), 0.16);
+    foco(ui, rect, 7, centro, radios, SONIDO, 0.16 * queda);
 }
 
 /// La luz que responde a la voz. `parte` la atenúa (detrás de las cifras).
@@ -107,10 +108,10 @@ fn punto_de_luz(ui: &Ui, en: Pos2, radio: f32, color: Color32, alfa: f32) {
 /// ancho que recorre la señal: la línea solo se ve donde la señal no está, y
 /// al volver lleva una luz tenue en la punta.
 #[allow(clippy::too_many_arguments)]
-pub fn linea(ui: &Ui, a: Pos2, b: Pos2, sobre: Rangef, trazo: Stroke, rayas: Option<(f32, f32)>, voz: &Voz, desde: Desde) {
+pub fn linea(ui: &Ui, a: Pos2, b: Pos2, sobre: Rangef, trazo: Stroke, rayas: Option<(f32, f32)>, apagado: &Apagado, desde: Desde) {
     let en = |x: f32| sobre.min + x * sobre.span();
-    let regreso = voz.apagado.regreso();
-    for (de, hasta) in voz.apagado.gris(desde) {
+    let regreso = apagado.regreso();
+    for (de, hasta) in apagado.gris(desde) {
         if hasta <= de {
             continue;
         }
@@ -140,14 +141,18 @@ pub fn hilos(ui: &Ui, rect: Rect, voz: &Voz, desde: Desde, sin_senal: bool) {
     let medio = rect.center().y;
     let (a, b) = (pos2(rect.min.x + 24.0, medio), pos2(rect.max.x - 24.0, medio));
     let trazo = Stroke::new(1.5, Color32::from_rgb(0x2e, 0x2e, 0x2e));
-    linea(ui, a, b, rect.x_range(), trazo, sin_senal.then_some((4.0, 7.0)), voz, desde);
+    linea(ui, a, b, rect.x_range(), trazo, sin_senal.then_some((4.0, 7.0)), &voz.apagado, desde);
     let apagado = voz.apagado;
     if apagado.p >= 1.0 {
         return;
     }
     let (a, b) = (pos2(rect.min.x, medio), pos2(rect.max.x, medio));
     trazar(ui, a, b, rect.height() / 2.0 - 8.0, voz, desde, 1.0);
-    // El frente de la limpieza: un punto de luz que recorre la línea.
+    frente(ui, (a, b), &apagado, desde, CHISPA);
+}
+
+/// El frente de la limpieza: un punto de luz que recorre la línea.
+fn frente(ui: &Ui, (a, b): (Pos2, Pos2), apagado: &Apagado, desde: Desde, color: Color32) {
     let f = apagado.p * 1.35 - 0.2;
     if f > 0.0 && f < 1.0 {
         let lugares: &[f32] = match desde {
@@ -156,10 +161,26 @@ pub fn hilos(ui: &Ui, rect: Rect, voz: &Voz, desde: Desde, sin_senal: bool) {
             Desde::Ambos => &[f / 2.0, 1.0 - f / 2.0],
         };
         for x in lugares {
-            let en = pos2(rect.min.x + x * rect.width(), medio);
-            punto_de_luz(ui, en, 14.0, CHISPA, (1.0 - apagado.p) * 0.9);
+            punto_de_luz(ui, a + (b - a) * *x, 14.0, color, (1.0 - apagado.p) * 0.9);
         }
     }
+}
+
+/// El haz del sonido, de `a` (donde suena) a `b`: entra, viaja y, al cortarlo,
+/// se limpia desde la punta de quien lo cortó. Después vuelve la línea.
+pub fn haz_sonido(ui: &Ui, a: Pos2, b: Pos2, alto: f32, sonido: &Sonido) {
+    let (apagado, desde) = (sonido.apagado, sonido.desde);
+    let trazo = Stroke::new(1.5, Color32::from_rgb(0x33, 0x33, 0x33));
+    linea(ui, a, b, Rangef::new(a.x, b.x), trazo, None, &apagado, desde);
+    if apagado.p >= 1.0 {
+        return;
+    }
+    let color = move |u: f32| con_alfa(SONIDO, apagado.en_punto(u, desde));
+    haz(ui, a, b, alto, &sonido.estela, |u| apagado.en_punto(u, desde), color);
+    if let Some((x, brillo)) = apagado.llegada() {
+        punto_de_luz(ui, a + (b - a) * x, 16.0, SONIDO, brillo);
+    }
+    frente(ui, (a, b), &apagado, desde, SONIDO);
 }
 
 /// El haz de la voz, de `a` (el celular) a `b`. Lo nuevo entra por `a` y viaja

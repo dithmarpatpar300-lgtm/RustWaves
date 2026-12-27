@@ -1,9 +1,12 @@
 package pe.rustwaves
 
+import android.os.Build
+
 /** La parte en Rust. Los fallos llegan como [RuntimeException]. */
 object Nativo {
     init {
         System.loadLibrary("rustwaves")
+        android(Build.VERSION.RELEASE.substringBefore('.').toIntOrNull() ?: 0)
     }
 
     const val SIN_CLIENTE = -1
@@ -22,6 +25,9 @@ object Nativo {
     /** En [pc]: la voz suena en las aplicaciones, y la PC ya habló. */
     const val PC_APPS = 1L shl 8
     const val PC_DICHO = 1L shl 9
+
+    /** Sabe limpiar la voz y acercarla. */
+    const val PC_MEJORA = 1L shl 10
 
     const val MIC_APAGADO = 0
     const val MIC_ENCENDIDO = 1
@@ -73,6 +79,9 @@ object Nativo {
 
     external fun estado(id: Long): Int
 
+    /** Qué Android corre este celular, para el informe de la PC. */
+    external fun android(version: Int)
+
     /** Cómo está el micrófono y cómo se llama este celular, para la PC. */
     external fun avisar(id: Long, mic: Int, nombre: String)
 
@@ -81,12 +90,12 @@ object Nativo {
 
     /**
      * El modo de la PC (bits 0 a 3), la señal (4 a 7, de 0 a 3), [PC_APPS],
-     * [PC_DICHO] y, desde el 16, los ajustes de la voz. 0 si aún no dijo nada.
+     * [PC_DICHO], [PC_MEJORA] y, desde el 16, los ajustes de la voz. 0 si aún no dijo nada.
      */
     external fun pc(id: Long): Long
 
     /** Pide a la PC cambiar los `campos` de los ajustes de la voz. */
-    external fun pedir(id: Long, campos: Int, voz: Int)
+    external fun pedir(id: Long, campos: Int, voz: Long)
 
     /** Bits por segundo de la voz. */
     external fun calidad(id: Long, bits: Int)
@@ -147,7 +156,8 @@ object Nativo {
     /**
      * Qué hacer con el volumen: 0 nada, 1 anotarlo y silenciar, 2 devolverlo, 3
      * olvidar la nota, 4 contarlo con [teclaVolumen], 5 esperar a la primera
-     * tecla sin tocarlo. `anotado`: el de antes de silenciar, -1 sin nota, -2 no
+     * tecla sin tocarlo, 6 lo mismo en la salida de ahora, que heredó el
+     * silencio de la anotada. `anotado`: el de antes de silenciar, -1 sin nota, -2 no
      * tocarlo más, -3 el silencio es de la persona. `teclas`, mueven la PC.
      * `suSilencio`: está en silencio y no lo puso el envío.
      */

@@ -4,7 +4,38 @@
 
 What changed in each version of [RustWaves](README.md), what was measured and what is still untested. Newest first.
 
-The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later and 0.6.0 two days later. None of them had weeks of use before the next one. Times are UTC−5.
+The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, and 0.6.0 and 0.6.1 two days later. None of them had weeks of use before the next one. Times are UTC−5.
+
+## 0.6.1 · 2026-12-26
+
+Your voice comes through cleaner, also when you talk far from the phone.
+
+**New**
+
+- **Clean up while you talk:** removes fans and street noise while you speak too, not only in the pauses. It may change your voice a little. Off by default; it is in **Noise and howling**.
+- **Far away,** in **Even out the voice:** raises a voice that arrives quiet, because you are far or because the phone's microphone picks up little. It turns the clean-up on, so the noise is not raised too.
+- **Copy report,** in **Not connecting?:** copies what the PC checked, to paste where you ask for help. It has no names, addresses or codes, and RustWaves does not send it anywhere.
+
+**Better**
+
+- The **Call** profile turns the clean-up on when you pick it. If you already had it picked, nothing changes until you tap it again.
+- With the phone's screen reader you can now use the choices and sliders in the settings.
+- When you stop the sound between the PC and the phone, in either direction, its wave fades from the side that stopped it, like the microphone's. It used to vanish at once.
+
+**Fixed**
+
+- If you took your headphones off while sending your music, the volume key made the phone's speaker play. It now stays quiet and the key keeps moving the PC.
+- With very large text, the “PC and phone” button was cut off. It now says “Both”.
+
+**Not yet**
+
+- It does not remove room echo or another person talking, and it does not promise to remove the keyboard.
+- Measured with synthetic English voices and a simulated room: a far voice went up about 21 dB. With a deep voice and a fan almost as loud, some noise stays in the pauses.
+
+**When you update**
+
+- Everything new is off: people hear you as they did with 0.6.0.
+- To clean your voice and use “Far away” from the phone, update **both the PC and the phone**. From the PC it works even if the phone has 0.6.0.
 
 ## 0.6.0 · 2026-12-26
 

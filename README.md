@@ -170,10 +170,10 @@ The island can never turn the microphone on. The two apps talk inside your PC, w
 | 🕒 **Next to the clock** | On Windows, the X hides it and the sound goes on; its icon has a menu |
 | ⌨️ **Shortcut** | Ctrl + Alt + M mutes you from any Windows program; change it or turn it off |
 | ⚡ **Quick button** | Turns the microphone on from Android's quick settings, without looking for the app |
-| 🩺 **Why won't it connect?** | Checks the network, the firewall and the virtual cable, and fixes what it can |
+| 🩺 **Why won't it connect?** | Checks the network, the firewall and the virtual cable, fixes what it can and copies a report to ask for help |
 | 📞 **Calls** | Muted and locked while a phone call lasts |
-| 🎛️ **Sound** | Volume, capture, voice levelling and three profiles |
-| 🧹 **Filters and effects** | Low and high cut, noise; anti-howl on natural or raw capture; radio, deep voice, high voice and echo |
+| 🎛️ **Sound** | Volume, capture, voice levelling (also from far away) and three profiles |
+| 🧹 **Filters and effects** | Clean up while you talk; low and high cut, noise; anti-howl on natural or raw capture; radio, deep voice, high voice and echo |
 | 📶 **Link** | Pick quality and response |
 | 🌐 **Languages** | English and Spanish, on the PC and the phone |
 
@@ -272,7 +272,7 @@ Yes: tap the pill above the microphone. Over Bluetooth the voice has call qualit
 
 <details><summary><b>I can't control the PC's music</b></summary>
 
-On the PC, open **Phones** and turn on **Can control this PC** for your phone. Both need version 0.6.0. If a program does not show up, it is not telling Windows what is playing.
+On the PC, open **Phones** and turn on **Can control this PC** for your phone. Both need version 0.6.0 or later. If a program does not show up, it is not telling Windows what is playing.
 
 </details>
 
@@ -288,7 +288,7 @@ On the PC, open **Phones** and turn on **Can control this PC** for your phone. B
 
 <details><summary><b>How big is it and what does it use?</b></summary>
 
-The Windows program weighs about 11 MB. Single readings on one PC:
+The Windows program weighs about 12 MB. Single readings on one PC:
 
 | Situation on the PC | Memory | Processor |
 | :--- | :--- | :--- |

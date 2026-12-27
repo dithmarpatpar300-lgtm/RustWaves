@@ -332,6 +332,11 @@ pub extern "system" fn Java_pe_rustwaves_Nativo_vigilarMicrofono<'a>(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_android<'a>(_: EnvUnowned<'a>, _: JObject<'a>, version: jint) {
+    puerta::android(version);
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_pe_rustwaves_Nativo_pc<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) -> jlong {
     puerta::pc(id)
 }
@@ -342,7 +347,7 @@ pub extern "system" fn Java_pe_rustwaves_Nativo_pedir<'a>(
     _: JObject<'a>,
     id: jlong,
     campos: jint,
-    ajustes: jint,
+    ajustes: jlong,
 ) {
     puerta::pedir(id, campos, ajustes);
 }

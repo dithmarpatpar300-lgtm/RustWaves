@@ -53,8 +53,9 @@ fn el_volumen_solo_se_toca_donde_se_silencio() {
         // Sigue en silencio donde se dejó.
         ((5, 1, 0, 1, true), 0, 0),
         ((0, 1, 0, 1, true), 0, 0),
-        // Otra salida: nada.
-        ((5, 1, 0, 2, true), 0, 0),
+        // Otra salida que sigue en silencio (se quitaron los audífonos): se queda
+        // así y sus teclas pasan a ser de la PC. Si suena, nada.
+        ((5, 1, 0, 2, true), 0, 6),
         ((5, 1, 7, 2, true), 0, 0),
         ((5, 1, 0, 2, false), 0, 0),
         // Al parar, se devuelve.
@@ -90,6 +91,9 @@ fn el_silencio_de_la_persona_no_se_toca() {
         // Suena sin que se atendiera el aviso: se calla otra vez.
         (7, ALTAVOZ, true, true, 4),
         (7, BUDS, true, true, 0),
+        (0, BUDS, true, true, 6),
+        (0, BUDS, false, true, 0),
+        (0, BUDS, true, false, 0),
     ] {
         let hace = volumen(-3, ALTAVOZ, actual, salida, quiero, teclas, actual == 0);
         assert_eq!(hace, hacer, "actual: {actual}, salida: {salida}, quiero: {quiero}, teclas: {teclas}");

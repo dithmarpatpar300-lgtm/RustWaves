@@ -19,8 +19,15 @@ data class Voz(
     val agudos: Int,
     /** Anti-acople: 0 suave, 1 firme. */
     val acople: Int,
+    /** «Limpiar mientras hablas». */
+    val limpiar: Boolean = false,
+    /** «De lejos». Lleva puesto [nivelar]. */
+    val lejos: Boolean = false,
 ) {
-    fun empacar(): Int {
+    /** Como `Voz::empacar_todo`: desde el bit 32, lo que una PC de antes no conoce. */
+    fun empacar() = (deSiempre().toLong() and 0xFFFFFFFFL) or (bit(limpiar).toLong() shl 32) or (bit(lejos).toLong() shl 33)
+
+    private fun deSiempre(): Int {
         // El 0 es 100 Hz, como en la PC.
         val corte = when (graves) {
             1 -> 1
@@ -36,15 +43,18 @@ data class Voz(
     val cruda get() = captura != LIMPIA
 
     /** Lo que de verdad hace la PC, para enseñarlo. Como `Voz::protegida`. */
-    fun protegida() = if (!cruda) {
-        this
-    } else {
-        copy(
+    fun protegida(): Voz {
+        val voz = if (lejos) copy(limpiar = true, nivelar = true) else this
+        if (!cruda) return voz
+        return voz.copy(
             graves = if (graves == 0) 2 else graves,
             agudos = if (agudos == 0) 1 else agudos,
             ruido = maxOf(ruido, RUIDO_MINIMO),
         )
     }
+
+    /** «Igualar la voz»: 0 no, 1 normal, 2 de lejos. */
+    val nivel get() = if (lejos) 2 else bit(nivelar)
 
     /** Lo que ocupa la voz al viajar, en kbit por segundo. */
     val kbit get() = intArrayOf(24, 32, 64)[calidad.coerceIn(0, 2)]
@@ -64,6 +74,8 @@ data class Voz(
         const val RESPUESTA = 256
         const val AGUDOS = 512
         const val ACOPLE = 1024
+        const val LIMPIAR = 2048
+        const val LEJOS = 4096
 
         /** Con captura cruda, «Ruido de fondo» no baja de aquí. */
         const val RUIDO_MINIMO = 20
@@ -75,8 +87,8 @@ data class Voz(
 
         val DE_FABRICA = Voz(2, 50, 25, 2, false, LIMPIA, 0, 1, 1, 0, 0)
 
-        fun desempacar(n: Int): Voz {
-            fun parte(desde: Int, bits: Int) = (n ushr desde) and ((1 shl bits) - 1)
+        fun desempacar(n: Long): Voz {
+            fun parte(desde: Int, bits: Int) = (n ushr desde).toInt() and ((1 shl bits) - 1)
             val graves = when {
                 parte(16, 1) == 0 -> 0
                 parte(27, 2) == 1 -> 1
@@ -86,6 +98,7 @@ data class Voz(
             return Voz(
                 parte(0, 2), parte(2, 7), parte(9, 7), graves, parte(17, 1) == 1,
                 parte(18, 2), parte(20, 3), parte(23, 2), parte(25, 2), parte(29, 2), parte(31, 1),
+                parte(32, 1) == 1, parte(33, 1) == 1,
             )
         }
     }

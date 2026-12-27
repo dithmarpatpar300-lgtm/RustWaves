@@ -60,6 +60,7 @@ class Parlante : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action != OIR) {
             // «Parar» desde la notificación.
+            Enlace.paroAqui = true
             Enlace.oir(false)
             stopSelf()
             return START_NOT_STICKY
@@ -226,12 +227,14 @@ class Parlante : Service() {
             pedidos++
             // Oír la PC y enviarle lo de aquí no van a la vez.
             if (Enlace.enviando) Envio.apagar(context)
+            Enlace.paroAqui = false
             Enlace.oir(true)
             Enlace.oyendo = true
             context.startForegroundService(Intent(context, Parlante::class.java).setAction(OIR))
         }
 
         fun callar(context: Context) {
+            Enlace.paroAqui = true
             // Primero se le dice a la PC: la pantalla no debe volver a encenderlo.
             Enlace.oir(false)
             // La pantalla lo muestra ya, sin esperar a que el servicio acabe.

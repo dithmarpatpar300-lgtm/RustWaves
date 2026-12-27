@@ -25,6 +25,7 @@ mod hoja_ventana;
 mod hoja_voz;
 mod hojas;
 mod hojas_textos;
+mod informe;
 mod isla;
 mod lado;
 mod llegada;
@@ -224,11 +225,9 @@ pub struct Ventana {
     /// Milisegundos que enseña el muestrario.
     zoom: u32,
     voz: Voz,
-    /// Lo que dibuja cada onda del parlante, suavizado: la de todo y la de
-    /// cada app.
-    /// Lo que sonó de la PC y cuándo se anotó por última vez.
-    estela_pc: senal::Estela,
-    empujada: Instant,
+    /// La onda del sonido, en el sentido que se mira.
+    sonido: senal::Sonido,
+    /// La onda de cada app del parlante, suavizada.
     ondas_apps: BTreeMap<u16, [f32; 3]>,
     /// El icono de cada app; `None` si no tiene y va su letra.
     iconos: BTreeMap<u16, Option<egui::TextureHandle>>,
@@ -330,8 +329,7 @@ impl Ventana {
             pestana,
             zoom: 10,
             voz: Voz::default(),
-            estela_pc: senal::Estela::default(),
-            empujada: Instant::now(),
+            sonido: senal::Sonido::default(),
             ondas_apps: BTreeMap::new(),
             iconos: BTreeMap::new(),
             captura: captura::CAPTURAR.is_some(),
@@ -801,7 +799,7 @@ impl Ventana {
             llegada::suena(&vista)
         } else {
             en_parlante && vista.conexion == Conexion::Conectado && vista.parlante
-        };
+        } || en_parlante && !self.sonido.apagado.quieto();
         self.eligiendo_salida &= del_celular;
         if (se_ve || self.voz.se_mueve() || ondas) && !ctx.input(|i| i.viewport().minimized == Some(true)) {
             ctx.request_repaint_after(CUADRO);

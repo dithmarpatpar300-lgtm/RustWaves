@@ -170,10 +170,10 @@ La isla nunca puede encender el micrófono. Los dos programas se hablan dentro d
 | 🕒 **Junto al reloj** | En Windows, la X lo esconde y el sonido sigue; su icono tiene un menú |
 | ⌨️ **Atajo** | Ctrl + Alt + M te silencia desde cualquier programa de Windows; se cambia o se apaga |
 | ⚡ **Botón rápido** | Enciende el micrófono desde la barra de Android, sin buscar la app |
-| 🩺 **¿Por qué no conecta?** | Revisa la red, el firewall y el cable virtual, y arregla lo que puede |
+| 🩺 **¿Por qué no conecta?** | Revisa la red, el firewall y el cable virtual, arregla lo que puede y copia un informe para pedir ayuda |
 | 📞 **Llamadas** | Mientras dura una llamada, queda silenciado y bloqueado |
-| 🎛️ **Sonido** | Volumen, captura, nivelar la voz y tres perfiles |
-| 🧹 **Filtros y efectos** | Corte de graves y agudos, ruido; anti-pitido en captura natural o sin tratar; radio, voz grave, voz aguda y eco |
+| 🎛️ **Sonido** | Volumen, captura, igualar la voz (también si hablas lejos) y tres perfiles |
+| 🧹 **Filtros y efectos** | Limpiar mientras hablas; corte de graves y agudos, ruido; anti-pitido en captura natural o sin tratar; radio, voz grave, voz aguda y eco |
 | 📶 **Enlace** | Calidad y respuesta a elegir |
 | 🌐 **Idiomas** | Español e inglés, en la PC y en el celular |
 
@@ -272,7 +272,7 @@ Sí: toca la pastilla que está sobre el micrófono. Por Bluetooth la voz tiene 
 
 <details><summary><b>No puedo controlar la música de la PC</b></summary>
 
-En la PC, abre **Celulares** y enciende **Puede controlar esta PC** en tu celular. Los dos deben tener la 0.6.0. Si un programa no aparece, es que no le cuenta a Windows qué está sonando.
+En la PC, abre **Celulares** y enciende **Puede controlar esta PC** en tu celular. Los dos deben tener la 0.6.0 o una posterior. Si un programa no aparece, es que no le cuenta a Windows qué está sonando.
 
 </details>
 
@@ -288,7 +288,7 @@ En la PC, abre **Celulares** y enciende **Puede controlar esta PC** en tu celula
 
 <details><summary><b>¿Cuánto pesa y cuánto consume?</b></summary>
 
-El programa de Windows pesa unos 11 MB. Lecturas sueltas en una sola PC:
+El programa de Windows pesa unos 12 MB. Lecturas sueltas en una sola PC:
 
 | Situación en la PC | Memoria | Procesador |
 | :--- | :--- | :--- |

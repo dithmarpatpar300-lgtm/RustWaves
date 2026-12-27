@@ -171,7 +171,7 @@ impl Ventana {
         let con_onda = en_linea && self.voz.apagado.p < 1.0 && fuerte > 0.02;
         if en_linea && limpieza.is_none() {
             let trazo = Stroke::new(1.0, velo(0.14));
-            linea(ui, a, b, Rangef::new(a.x, b.x), trazo, None, &self.voz, momento.desde());
+            linea(ui, a, b, Rangef::new(a.x, b.x), trazo, None, &self.voz.apagado, momento.desde());
         } else if !con_onda {
             let trazo = Stroke::new(1.0, Color32::from_rgb(0x2e, 0x2e, 0x2e));
             ui.painter().extend(Shape::dashed_line(&[a, b], trazo, 4.0, 6.0));

@@ -11,15 +11,20 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.net.Uri
+import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.widget.LinearLayout
 import android.widget.RadioButton
+import android.widget.SeekBar
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 const val VOZ = 0xFFF74C00.toInt()
@@ -65,7 +70,8 @@ fun Context.fondo(color: Int, radio: Float, borde: Int = 0, grueso: Float = 1f) 
 /**
  * Varias opciones en una fila; la elegida va bajo una pieza de vidrio que se
  * desliza. Se dibuja de 40 dp y se toca en los 48 que mide. Si la letra no cabe,
- * las opciones van una debajo de otra.
+ * las opciones van una debajo de otra. Cada opción es una vista sin dibujo: así
+ * el lector de pantalla las recorre, dice cuál está puesta y las elige.
  */
 @SuppressLint("ViewConstructor")
 class Segmento(
@@ -74,7 +80,7 @@ class Segmento(
     private var elegida: Int,
     private val permitida: (Int) -> Boolean = { true },
     private val alElegir: (Int) -> Unit,
-) : View(context) {
+) : ViewGroup(context) {
     private val pintura = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         textSize = context.dp(13f) * resources.configuration.fontScale
@@ -86,6 +92,26 @@ class Segmento(
 
     /** Las opciones van en columna. */
     private var pila = false
+
+    init {
+        setWillNotDraw(false)
+        for ((i, opcion) in opciones.withIndex()) {
+            addView(View(context).apply {
+                contentDescription = opcion
+                seMarca(RadioButton::class.java) { i == elegida }
+                setOnClickListener { if (i != elegida) elegir(i) }
+                isEnabled = permitida(i)
+            })
+        }
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val (ancho, alto) = if (pila) width to height / opciones.size else width / opciones.size to height
+        for (i in opciones.indices) {
+            val (x, y) = if (pila) 0 to i * alto else i * ancho to 0
+            getChildAt(i).layout(x, y, x + ancho, y + alto)
+        }
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val ancho = resolveSize(context.dp(56) * opciones.size, widthMeasureSpec)
@@ -130,17 +156,6 @@ class Segmento(
             val x = if (pila) w / 2 else orilla + tramo * (i + 0.5f)
             canvas.drawText(opcion, x, if (pila) base + i * alto else base, pintura)
         }
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!isEnabled) return false
-        if (event.action == MotionEvent.ACTION_UP) {
-            val parte = if (pila) event.y / height else event.x / width
-            val i = (parte * opciones.size).toInt().coerceIn(0, opciones.size - 1)
-            if (i != elegida && permitida(i)) elegir(i)
-        }
-        return true
     }
 
     private fun elegir(i: Int) {
@@ -287,12 +302,49 @@ class Deslizante(
         if (event.actionMasked == MotionEvent.ACTION_CANCEL) return true
         parent.requestDisallowInterceptTouchEvent(true)
         val bola = context.dp(9f)
-        val nuevo = ((event.x - bola) / (width - 2 * bola) * 100).toInt().coerceIn(minimo, 100)
-        if (nuevo != valor) {
-            valor = nuevo
-            invalidate()
-            alCambiar(nuevo)
-        }
+        mover(((event.x - bola) / (width - 2 * bola) * 100).toInt())
         return true
     }
+
+    private fun mover(a: Int) {
+        val nuevo = a.coerceIn(minimo, 100)
+        if (nuevo == valor) return
+        valor = nuevo
+        invalidate()
+        alCambiar(nuevo)
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.comoBarra(valor, minimo, isEnabled)
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        val nuevo = (if (isEnabled) barraMovida(action, arguments, valor) else null)
+            ?: return super.performAccessibilityAction(action, arguments)
+        mover(nuevo)
+        return true
+    }
+}
+
+/** Para el lector de pantalla, una barra de `minimo` a 100 que él también mueve. */
+fun AccessibilityNodeInfo.comoBarra(valor: Int, minimo: Int = 0, seMueve: Boolean = true) {
+    className = SeekBar::class.java.name
+    @Suppress("DEPRECATION")
+    rangeInfo = AccessibilityNodeInfo.RangeInfo.obtain(
+        AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, minimo.toFloat(), 100f, valor.toFloat(),
+    )
+    if (!seMueve) return
+    addAction(AccessibilityAction.ACTION_SET_PROGRESS)
+    if (valor < 100) addAction(AccessibilityAction.ACTION_SCROLL_FORWARD)
+    if (valor > minimo) addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD)
+}
+
+/** A dónde la lleva el lector, de 5 en 5; `null`, no era para moverla. */
+fun barraMovida(accion: Int, datos: Bundle?, valor: Int): Int? = when (accion) {
+    AccessibilityAction.ACTION_SCROLL_FORWARD.id -> valor + 5
+    AccessibilityAction.ACTION_SCROLL_BACKWARD.id -> valor - 5
+    AccessibilityAction.ACTION_SET_PROGRESS.id ->
+        datos?.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE)?.roundToInt()
+    else -> null
 }

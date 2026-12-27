@@ -15,13 +15,13 @@ use audio::{MAX_CARGA, MUESTRAS_MUSICA};
 use enlace::confianza::Confianza;
 use enlace::control::{Caso, Control, Fuente, Medio, Mira, Orden, Programa, Volumen};
 use enlace::estado::{
-    App, CAP_CONTROL, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo, Escucha, Mensaje, Mic,
-    Modo,
+    App, CAP_CONTROL, CAP_MEJORAS, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo, Escucha,
+    Mensaje, Mic, Modo,
 };
 use novedad::Version;
 use enlace::identidad::{Huella, Identidad};
 use enlace::sesion::{Servidor, Sesion};
-use enlace::voz::{RUIDO, VOLUMEN, Voz};
+use enlace::voz::{LEJOS, LIMPIAR, NIVELAR, RUIDO, VOLUMEN, Voz};
 use pc::recepcion::Aviso;
 use pc::{Destino, Mezcla, Salida, abrir};
 use rustwaves::{Cliente, EnControl, Estado, PcGuardada, Resultado, puerta};
@@ -275,6 +275,48 @@ fn los_ajustes_se_piden_una_vez_y_los_guarda_la_pc() {
 }
 
 #[test]
+fn limpiar_y_de_lejos_llegan_a_la_pc_y_vuelven() {
+    let pc = Pc::abrir("mejoras");
+    let (cliente, _) = emparejar(&pc);
+    hasta("la PC dice sus ajustes y qué sabe", || cliente.pc().is_some() && cliente.equipo().is_some());
+    let pedida = Voz { limpiar: true, lejos: true, nivelar: true, volumen: 80, ..Voz::default() };
+    // Uno detrás de otro, lo de siempre y lo nuevo: llegan los dos.
+    cliente.pedir(VOLUMEN, pedida);
+    cliente.pedir(LIMPIAR | LEJOS, pedida);
+    assert_eq!(cliente.pc().unwrap().ajustes.mejoras(), 3);
+    hasta("la PC lo aplica todo", || pc.mezcla.voz() == pedida);
+    hasta("y lo dice", || cliente.pc().is_some_and(|p| p.ajustes == pedida));
+    // Un pedido de los de siempre, después: la cuenta sigue siendo una.
+    cliente.pedir(NIVELAR, Voz::default());
+    hasta("deja «De lejos»", || !pc.mezcla.voz().nivelar && !pc.mezcla.voz().lejos && pc.mezcla.voz().limpiar);
+}
+
+/// Una PC de antes rechazaría el pedido entero: lo nuevo ni se le manda.
+#[test]
+fn a_una_pc_de_antes_no_se_le_pide_lo_nuevo() {
+    let (pc, cliente, sesion) = pc_de_mentira("sin-mejoras");
+    decir(&sesion, Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades: CAP_VOLUMEN, android: 0 }));
+    let aviso = Mensaje::Pc {
+        modo: Modo::Vivo,
+        senal: 3,
+        escucha: Escucha::Apps,
+        visto: 0,
+        voz: Some(Voz::default()),
+    };
+    decir(&sesion, aviso);
+    hasta("sabe qué PC es", || cliente.equipo().is_some() && cliente.pc().is_some());
+    cliente.pedir(LIMPIAR, Voz { limpiar: true, ..Voz::default() });
+    assert_eq!(cliente.pc().unwrap().ajustes, Voz::default());
+    cliente.pedir(LIMPIAR | VOLUMEN, Voz { limpiar: true, volumen: 70, ..Voz::default() });
+    let pedido = del_celular(&pc, &sesion, "el pedido", |datos| match Mensaje::leer(datos) {
+        Some(Mensaje::Mejorar(_)) => panic!("lo nuevo no se manda"),
+        Some(Mensaje::Celular { pedido, .. }) => pedido,
+        _ => None,
+    });
+    assert_eq!((pedido.campos, pedido.voz.volumen), (VOLUMEN, 70));
+}
+
+#[test]
 fn al_salir_en_la_pc_el_celular_lo_sabe_y_vuelve_con_ella() {
     let mut pc = Pc::abrir("salir");
     let (cliente, _) = emparejar(&pc);
@@ -440,10 +482,10 @@ fn el_celular_y_la_pc_se_dicen_que_son() {
     let (cliente, _) = emparejar(&pc);
     // Esta PC no captura, así que no ofrece el parlante; tocar lo del celular, sí. Que la controlen, solo en Windows.
     let control = if cfg!(windows) { CAP_CONTROL } else { 0 };
-    let suyo = Equipo { version: Version::ESTA, capacidades: CAP_MUSICA_A_PC | CAP_VOLUMEN | control };
+    let suyo = Equipo { version: Version::ESTA, capacidades: CAP_MUSICA_A_PC | CAP_VOLUMEN | CAP_MEJORAS | control, android: 0 };
     hasta("el celular sabe qué PC es", || cliente.equipo() == Some(suyo));
     let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC;
-    let del_celular = Equipo { version: Version::ESTA, capacidades };
+    let del_celular = Equipo { version: Version::ESTA, capacidades, android: 0 };
     hasta("la PC sabe qué celular es", || *pc.oido.equipo.lock().unwrap() == Some(del_celular));
 }
 
@@ -451,7 +493,7 @@ fn el_celular_y_la_pc_se_dicen_que_son() {
 fn tras_un_corte_no_se_recuerda_que_pc_era() {
     let (_pc, cliente, sesion) = pc_de_mentira("olvida-equipo");
     assert_eq!(cliente.equipo(), None);
-    decir(&sesion, Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades: CAP_PARLANTE }));
+    decir(&sesion, Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades: CAP_PARLANTE, android: 0 }));
     hasta("el celular sabe qué PC es", || cliente.equipo().is_some());
     sesion.cerrar();
     hasta("lo olvida al cortarse", || cliente.equipo().is_none());
@@ -476,7 +518,7 @@ fn envio(datos: &[u8]) -> Option<Mensaje> {
 }
 
 fn decir_que_recibe(sesion: &Sesion, capacidades: u32) {
-    decir(sesion, Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades }));
+    decir(sesion, Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades, android: 0 }));
 }
 
 const MUSICA: [i16; MUESTRAS_MUSICA] = [3_000; MUESTRAS_MUSICA];
@@ -1372,7 +1414,7 @@ fn la_puerta_cuenta_el_control_en_lineas() {
     assert_eq!(puerta::control(id), "-1\t-1\t-1\t0\t0");
     let soy = |menor, capacidades| {
         viva(&sesion);
-        decir(&sesion, Mensaje::Equipo(Equipo { version: Version { mayor: 0, menor, parche: 0 }, capacidades }));
+        decir(&sesion, Mensaje::Equipo(Equipo { version: Version { mayor: 0, menor, parche: 0 }, capacidades, android: 0 }));
     };
     soy(5, CAP_PARLANTE);
     hasta("una PC de antes", || puerta::control(id) == "0\t1\t-1\t0\t0");

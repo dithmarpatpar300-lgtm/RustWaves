@@ -1,5 +1,5 @@
 //! Lo que la PC le hace a la voz antes de que suene: cortes de graves y
-//! agudos, anti-acople, ruido, nivelado, efectos y un limitador (el volumen lo pone el celular). Se
+//! agudos, anti-acople, limpieza, ruido, nivelado, efectos y un limitador (el volumen lo pone el celular). Se
 //! hace aquí para no gastar la batería del celular. Corre en el hilo de
 //! sonido: no reserva memoria.
 
@@ -10,6 +10,7 @@ use audio::{FRECUENCIA, MUESTRAS};
 use enlace::voz::{Agudos, Efecto, Graves, Voz};
 
 use crate::acople::AntiAcople;
+use crate::limpieza::Limpieza;
 
 /// Nada sale por encima de esto (−3 dB).
 const LIMITE: f32 = 0.708;
@@ -31,6 +32,12 @@ fn umbral(ruido: u8) -> Option<f32> {
     (ruido > 0).then(|| 10f32.powf((-42.0 + 18.0 * f32::from(ruido.min(100)) / 100.0) / 20.0))
 }
 
+/// Cuánto puede subir «De lejos»: 24 dB, o 12 con el micrófono sin filtrar,
+/// donde cada subida acerca el pitido.
+fn sube_de_lejos(voz: &Voz) -> f32 {
+    if voz.cruda() { 4.0 } else { 16.0 }
+}
+
 /// El corte de graves: segundo orden.
 fn corte_graves(hz: f32) -> Filtro {
     Filtro::nuevo(hz, true, FRAC_1_SQRT_2)
@@ -47,6 +54,7 @@ pub struct Filtros {
     agudos: [Filtro; 2],
     agudos_puesto: Agudos,
     anti: AntiAcople,
+    limpieza: Limpieza,
     /// La ganancia del limitador, que baja de golpe y vuelve despacio.
     tope: f32,
     /// La radio: un teléfono solo deja pasar el centro.
@@ -69,6 +77,7 @@ impl Default for Filtros {
             agudos: corte_agudos(8_000.0),
             agudos_puesto: Agudos::K8,
             anti: AntiAcople::default(),
+            limpieza: Limpieza::default(),
             tope: 1.0,
             radio: [Filtro::nuevo(400.0, true, FRAC_1_SQRT_2), Filtro::nuevo(3000.0, false, FRAC_1_SQRT_2)],
             envolvente: 0.0,
@@ -115,6 +124,8 @@ impl Filtros {
             && voz.agudos == Agudos::No
             && umbral.is_none()
             && !voz.nivelar
+            && !voz.limpiar
+            && self.limpieza.quieta()
             && voz.efecto == Efecto::Ninguno
             && self.tope == 1.0;
         if nada && pcm.iter().all(|x| x.unsigned_abs() <= (LIMITE * 32_767.0) as u16) {
@@ -128,6 +139,8 @@ impl Filtros {
         if voz.cruda() {
             self.anti.aplicar(voz.acople, &mut t);
         }
+        // La puerta va después: si no, tomaría por ruido una voz lejana.
+        self.limpieza.aplicar(voz.limpiar, voz.lejos.then_some(sube_de_lejos(voz)), &mut t);
         if let Some(umbral) = umbral {
             self.quitar_ruido(umbral, &mut t);
         }
@@ -137,7 +150,7 @@ impl Filtros {
                 filtro.asentar();
             }
         }
-        if voz.nivelar {
+        if voz.nivelar && !voz.lejos {
             // Con el micrófono sin filtrar se sube menos: cada subida acerca el pitido.
             self.nivelar(umbral, if voz.cruda() { 2.0 } else { 4.0 }, &mut t);
         }

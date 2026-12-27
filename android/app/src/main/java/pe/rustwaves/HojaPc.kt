@@ -17,12 +17,9 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
-import android.view.accessibility.AccessibilityNodeInfo.RangeInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.SeekBar
 import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.max
@@ -622,31 +619,16 @@ private class BarraVolumen(context: Context, private val alMover: (Int) -> Unit)
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
-        info.className = SeekBar::class.java.name
-        @Suppress("DEPRECATION")
-        info.rangeInfo = RangeInfo.obtain(RangeInfo.RANGE_TYPE_INT, 0f, 100f, valor.toFloat())
-        info.addAction(AccessibilityAction.ACTION_SET_PROGRESS)
-        if (valor < 100) info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD)
-        if (valor > 0) info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD)
+        info.comoBarra(valor)
     }
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
-        val nuevo = when (action) {
-            AccessibilityAction.ACTION_SCROLL_FORWARD.id -> valor + PASO
-            AccessibilityAction.ACTION_SCROLL_BACKWARD.id -> valor - PASO
-            AccessibilityAction.ACTION_SET_PROGRESS.id ->
-                arguments?.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE)?.roundToInt() ?: return false
-            else -> return super.performAccessibilityAction(action, arguments)
-        }
-        mover(nuevo)
+        mover(barraMovida(action, arguments, valor) ?: return super.performAccessibilityAction(action, arguments))
         return true
     }
 
     companion object {
         /** El radio de la bola, en dp. */
         const val BOLA = 7
-
-        /** Cuánto la mueve de una vez el lector de pantalla. */
-        private const val PASO = 5
     }
 }

@@ -463,6 +463,14 @@ class Pantalla : Activity(), Hoja.Acciones {
         vinculo.oyendo = f.oyendo
         vinculo.enviando = f.envio.enviando
         vinculo.sube = f.envio.enviando && f.enlazado && !f.envio.nada
+        val cortaSonido = when {
+            f.cara == Cara.PC_CERRADA -> Desde.PC
+            !f.enlazado -> Desde.AMBOS
+            // Sin nada elegido que enviar tampoco lo cortó la PC.
+            Enlace.paroAqui || f.envio.enviando -> Desde.CELULAR
+            else -> Desde.PC
+        }
+        pulso.sonar(f.oyendo, vinculo.sube, cortaSonido)
         luz.invalidate()
         vinculo.invalidate()
 
@@ -771,6 +779,9 @@ class Pantalla : Activity(), Hoja.Acciones {
         dondeAbrir.visibility = if (preguntable) View.VISIBLE else View.GONE
         habilitar(donde, preguntable)
         donde.contentDescription = tx("Dónde suena", "Where it plays") + ", " + dondeNombre.text
+        // Con letra muy grande no cabe; el lector sigue diciendo el nombre entero.
+        val ambos = !porApp && f.soloCelular != 1
+        if (ambos && dondeNombre.run { paint.measureText(text.toString()) } > dp(156 - 2 * 12 - 21)) dondeNombre.text = tx("Ambos", "Both")
 
         tonoNombre.text = tonos().getOrNull(f.perfil)?.first ?: tonos().last().first
         habilitar(tono, f.enlazado)

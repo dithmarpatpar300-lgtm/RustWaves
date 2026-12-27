@@ -21,7 +21,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-/** Desde dónde se limpia la onda: el lado de quien cortó la voz. */
+/** Un lado del enlace: por dónde entra una onda o desde dónde se limpia, el de quien la cortó. */
 enum class Desde { CELULAR, PC, AMBOS }
 
 /**
@@ -93,9 +93,13 @@ class Estela {
     }
 }
 
-/** Lo que se dibuja del sonido. Avanza un cuadro cada vez que se le pide. */
-class Pulso {
+/**
+ * Una onda que entra por donde suena y, al cortarla, se limpia desde el lado de
+ * quien la cortó. Los sitios van de 0, el celular, a 1, la PC.
+ */
+open class Barrido {
     var vivo = false
+    var origen = Desde.CELULAR
     var desde = Desde.CELULAR
 
     /** 0 es la onda entera; 1, ya limpia. */
@@ -107,21 +111,13 @@ class Pulso {
 
     /** Segundos desde que quedó limpia. */
     private var despues = PAUSA + REGRESO
-    var fuerza = 0f
-        private set
-    var cuadro = 0
-        private set
-    /** La voz, lo que suena de la PC y lo que se le envía. */
-    val voz = Estela()
-    val pc = Estela()
-    val envio = Estela()
 
-    val animando get() = vivo || limpieza < 1f || despues < PAUSA + REGRESO
+    open val animando get() = vivo || limpieza < 1f || despues < PAUSA + REGRESO
 
-    /** Cuánto queda de la voz en conjunto. */
+    /** Cuánto queda de la onda en conjunto. */
     val presente get() = (1f - limpieza) * (1f - limpieza) * entra
 
-    /** Hasta dónde llegó la señal (0 en el celular, 1 en la PC). */
+    /** Cuánto del camino recorrió ya la señal que llega. */
     val frente get() = 1f - (1f - entra) * (1f - entra) * (1f - entra)
 
     /** Cuánto va de la vuelta de la línea gris, de 0 a 1. */
@@ -133,7 +129,10 @@ class Pulso {
      */
     fun gris(): List<Pair<Float, Float>> {
         // Por delante de la señal que llega.
-        if (limpieza <= 0f) return listOf(min(1f, frente * (1f + BORDE)) to 1f)
+        if (limpieza <= 0f) {
+            val falta = 1f - min(1f, frente * (1f + BORDE))
+            return listOf(if (origen == Desde.PC) 0f to falta else 1f - falta to 1f)
+        }
         if (limpieza < 1f) return emptyList()
         val e = 1f - (1f - regreso) * (1f - regreso) * (1f - regreso)
         return when {
@@ -144,12 +143,10 @@ class Pulso {
         }
     }
 
-    /** La banda de la voz que más suena en `i`; 0 es lo más viejo. */
-    fun pico(i: Int) = maxOf(voz.banda(0, i), voz.banda(1, i), voz.banda(2, i))
-
     /** Cuánto queda en el punto `x` (0 en el celular, 1 en la PC). */
     fun enPunto(x: Float): Float {
-        val llegado = if (entra >= 1f) 1f else ((frente * (1f + BORDE) - x) / BORDE).coerceIn(0f, 1f)
+        val recorrido = if (origen == Desde.PC) 1f - x else x
+        val llegado = if (entra >= 1f) 1f else ((frente * (1f + BORDE) - recorrido) / BORDE).coerceIn(0f, 1f)
         if (limpieza <= 0f) return llegado
         val d = when (desde) {
             Desde.CELULAR -> x
@@ -159,21 +156,78 @@ class Pulso {
         return ((d - limpieza * 1.35f + 0.35f) / 0.35f).coerceIn(0f, 1f) * (1f - limpieza * 0.5f) * llegado
     }
 
-    fun avanzar(segundos: Float) {
-        cuadro++
-        if (Enlace.oyendo) pc.empujar(Enlace.ondaPc)
-        if (Enlace.enviando) envio.empujar(Enlace.ondaEnvio)
+    /** Entra otra vez desde el principio. */
+    fun reentrar() {
+        entra = 0f
+    }
+
+    open fun avanzar(segundos: Float) {
         if (!vivo) {
-            // La última señal queda quieta y solo se va apagando.
             if (limpieza >= 1f) despues = min(PAUSA + REGRESO, despues + segundos)
             limpieza = min(1f, limpieza + segundos / DURACION)
             return
         }
-        // Cada vez que vuelve, entra de nuevo desde el micrófono.
+        // Cada vez que vuelve, entra de nuevo.
         if (limpieza > 0f) entra = 0f
         limpieza = 0f
         despues = 0f
         entra = min(1f, entra + segundos / LLEGADA)
+    }
+
+    companion object {
+        /** Lo que mide el borde suave del frente que llega. */
+        const val BORDE = 0.15f
+        private const val DURACION = 1.4f
+        private const val LLEGADA = 0.45f
+        private const val PAUSA = 0.08f
+        private const val REGRESO = 0.5f
+    }
+}
+
+/** Lo que se dibuja: el barrido de la voz y, aparte, el del sonido. Avanza un cuadro cada vez que se le pide. */
+class Pulso : Barrido() {
+    val sonido = Barrido()
+    var fuerza = 0f
+        private set
+    var cuadro = 0
+        private set
+    /** La voz, lo que suena de la PC y lo que se le envía. */
+    val voz = Estela()
+    val pc = Estela()
+    val envio = Estela()
+
+    override val animando get() = super.animando || sonido.animando
+
+    /** La banda de la voz que más suena en `i`; 0 es lo más viejo. */
+    fun pico(i: Int) = maxOf(voz.banda(0, i), voz.banda(1, i), voz.banda(2, i))
+
+    /**
+     * Lo que suena entre los dos: lo de la PC aquí (`oyendo`) o lo de aquí en la
+     * PC (`sube`). `corta` es quien lo cortó, si es que se cortó.
+     */
+    fun sonar(oyendo: Boolean, sube: Boolean, corta: Desde) {
+        val hay = oyendo || sube
+        if (hay) {
+            val de = if (oyendo) Desde.PC else Desde.CELULAR
+            val otro = de != sonido.origen
+            // De lo que sonó antes no queda nada en la onda nueva.
+            if (!sonido.vivo || otro) (if (oyendo) pc else envio).limpiar()
+            if (otro) sonido.reentrar()
+            sonido.origen = de
+        } else if (sonido.vivo) {
+            sonido.desde = corta
+        }
+        sonido.vivo = hay
+    }
+
+    override fun avanzar(segundos: Float) {
+        cuadro++
+        if (Enlace.oyendo) pc.empujar(Enlace.ondaPc)
+        if (Enlace.enviando) envio.empujar(Enlace.ondaEnvio)
+        sonido.avanzar(segundos)
+        super.avanzar(segundos)
+        // Callada, la última señal queda quieta y solo se va apagando.
+        if (!vivo) return
         val nivel = ((db(Enlace.rms) + 48f) / 40f).coerceIn(0f, 1f)
         val (sube, baja) = when (Ajustes.reaccion) {
             0 -> 0.14f to 0.035f
@@ -185,15 +239,6 @@ class Pulso {
     }
 
     private fun db(x: Float) = 20f * log10(max(x, 1e-5f))
-
-    companion object {
-        /** Lo que mide el borde suave del frente que llega. */
-        const val BORDE = 0.15f
-        private const val DURACION = 1.4f
-        private const val LLEGADA = 0.45f
-        private const val PAUSA = 0.08f
-        private const val REGRESO = 0.5f
-    }
 }
 
 /** Las vueltas de cada banda en el borde de un botón. */
@@ -340,6 +385,7 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
     private var hilos: Shader? = null
     private val punto = mancha(0xFFFFBE78.toInt())
     private val puntoGris = mancha(0xFFD2D2D2.toInt())
+    private val puntoClaro = mancha(CLARO)
     private val relleno = Paint(Paint.ANTI_ALIAS_FLAG)
     private val boton = contorno(52 * d, 52 * d, 52 * d, PASOS)
     private var nodo = FloatArray(PASOS * 5)
@@ -347,19 +393,11 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
     /** Lo que hay del centro a cada botón. */
     private val brazo = 80 * d
 
-    /** Si suena lo de la PC. Al parar, lo que sonó no queda para la próxima. */
+    /** Si suena lo de la PC. */
     var oyendo = false
-        set(valor) {
-            field = valor
-            if (!valor) pulso.pc.limpiar()
-        }
 
     /** Si se envía a la PC lo que suena aquí. */
     var enviando = false
-        set(valor) {
-            field = valor
-            if (!valor) pulso.envio.limpiar()
-        }
 
     /** Si lo que se envía llega: hay conexión y algo elegido. Sin eso, ni hilos ni PC iluminada. */
     var sube = false
@@ -409,21 +447,15 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
         linea.pathEffect = if (enlazado) null else rayas
     }
 
-    /** El sonido: hilos blancos que bajan de la PC o, al enviar, suben a ella. */
-    private fun sonido(canvas: Canvas, x: Float) {
-        if (!oyendo && !sube) {
-            curva(x, -1f) { _, _ -> 0f }
-            lineaEnReposo()
-            canvas.drawPath(camino, linea)
-            return
-        }
+    /** Los hilos del sonido, blancos: bajan de la PC o, al enviar, suben a ella. */
+    private fun trazarSonido(canvas: Canvas, x: Float) {
         trazo.shader = null
         trazo.color = CLARO
-        if (sube) {
-            haz(canvas, x, -1f, pulso.envio) { u -> u }
+        val queda = { u: Float -> pulso.sonido.enPunto(u) }
+        if (pulso.sonido.origen == Desde.PC) {
+            haz(canvas, x, -1f, pulso.pc, queda) { u -> 1f - u }
         } else {
-            // Sale de la PC, arriba: así la onda baja.
-            haz(canvas, x, -1f, pulso.pc) { u -> 1f - u }
+            haz(canvas, x, -1f, pulso.envio, queda) { u -> u }
         }
     }
 
@@ -436,7 +468,7 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
         x: Float,
         lado: Float,
         estela: Estela,
-        cuanto: (Float) -> Float = { 1f },
+        cuanto: (Float) -> Float,
         desde: (Float) -> Float,
     ) {
         val alto = min(56 * d, x - brazo - 8 * d)
@@ -463,7 +495,7 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
         hilos = LinearGradient(0f, ya, 0f, yb, intArrayOf(ROJO, NARANJA, AMBAR), null, Shader.TileMode.CLAMP)
         rampa = LinearGradient(0f, ya, 0f, ya + 0.35f * (yb - ya), 0, 0xFF000000.toInt(), Shader.TileMode.CLAMP)
         mascara.shader = rampa
-        llegar = LinearGradient(0f, ya, 0f, ya + Pulso.BORDE * (yb - ya), 0xFF000000.toInt(), 0, Shader.TileMode.CLAMP)
+        llegar = LinearGradient(0f, ya, 0f, ya + Barrido.BORDE * (yb - ya), 0xFF000000.toInt(), 0, Shader.TileMode.CLAMP)
         tapa.shader = llegar
     }
 
@@ -484,34 +516,46 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
         canvas.drawLine(x - (DiscoPc.LADO - DiscoPc.RADIO) * d, centroPc, x - medioPc, centroPc, linea)
         recuadro(canvas, nodo, medioPc, x, centroPc, 1f, llega, sube, blanco = sube)
         if (height < 330 * d) return
-        sonido(canvas, x)
-        gris(canvas, x)
-        if (pulso.limpieza >= 1f) return
+        camino(canvas, x, -1f, pulso.sonido, puntoClaro) { trazarSonido(canvas, x) }
+        camino(canvas, x, 1f, pulso, punto) { trazar(canvas, x) }
+    }
+
+    /** Un lado entero: la línea en reposo y, donde haya señal, lo que dibuja `hilos`. */
+    private fun camino(canvas: Canvas, x: Float, lado: Float, barrido: Barrido, luz: Shader, hilos: () -> Unit) {
+        gris(canvas, x, lado, barrido)
+        if (barrido.limpieza >= 1f) return
+        // Entera no hay nada que borrar: se ahorra la capa.
+        if (barrido.limpieza <= 0f && barrido.entra >= 1f) return hilos()
         val alto = height.toFloat()
-        val capa = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), alto, ((1f - pulso.limpieza * 0.5f) * 255).toInt())
-        trazar(canvas, x)
-        if (pulso.limpieza > 0f) borrar(canvas)
-        if (pulso.entra < 1f) {
-            mover.setTranslate(0f, (pulso.frente * (1f + Pulso.BORDE) - Pulso.BORDE) * (yb - ya))
+        val capa = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), alto, ((1f - barrido.limpieza * 0.5f) * 255).toInt())
+        hilos()
+        if (barrido.limpieza > 0f) borrar(canvas, barrido)
+        if (barrido.entra < 1f) {
+            mover.setTranslate(0f, (barrido.frente * (1f + Barrido.BORDE) - Barrido.BORDE) * (yb - ya))
             llegar?.setLocalMatrix(mover)
-            canvas.drawRect(0f, 0f, width.toFloat(), alto, tapa)
+            canvas.save()
+            if (barrido.origen == Desde.PC) canvas.scale(1f, -1f, 0f, (ya + yb) / 2)
+            // Al darle la vuelta, el alto de la vista ya no la tapa entera.
+            canvas.drawRect(0f, -alto, width.toFloat(), 2 * alto, tapa)
+            canvas.restore()
         }
         canvas.restoreToCount(capa)
-        if (pulso.limpieza > 0f) {
-            frente(canvas, x)
-        } else if (pulso.entra < 1f) {
-            val alfa = 0.9f * (1f - pulso.entra * 0.5f)
-            canvas.foco(relleno, punto, base(x, 1f, pulso.frente), ya + (yb - ya) * pulso.frente, 16 * d, 16 * d, alfa)
+        if (barrido.limpieza > 0f) {
+            frente(canvas, x, lado, barrido, luz)
+        } else if (barrido.entra < 1f) {
+            val u = if (barrido.origen == Desde.PC) 1f - barrido.frente else barrido.frente
+            val alfa = 0.9f * (1f - barrido.entra * 0.5f)
+            canvas.foco(relleno, luz, base(x, lado, u), ya + (yb - ya) * u, 16 * d, 16 * d, alfa)
         }
     }
 
-    /** La línea de la voz en reposo, solo donde la señal no está. */
-    private fun gris(canvas: Canvas, x: Float) {
+    /** La línea en reposo de un lado, solo donde la señal no está. */
+    private fun gris(canvas: Canvas, x: Float, lado: Float, barrido: Barrido) {
         lineaEnReposo()
-        curva(x, 1f) { _, _ -> 0f }
+        curva(x, lado) { _, _ -> 0f }
         val largo = yb - ya
-        val vuelve = pulso.regreso
-        for ((de, hasta) in pulso.gris()) {
+        val vuelve = barrido.regreso
+        for ((de, hasta) in barrido.gris()) {
             if (hasta <= de) continue
             // Se recorta la línea entera, así las rayas no se corren al crecer.
             canvas.save()
@@ -521,7 +565,7 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
             if (vuelve <= 0f || vuelve >= 1f) continue
             for (punta in floatArrayOf(de, hasta)) {
                 if (punta > 0f && punta < 1f) {
-                    canvas.foco(relleno, puntoGris, base(x, 1f, punta), ya + largo * punta, 10 * d, 10 * d, 0.55f * (1f - vuelve))
+                    canvas.foco(relleno, puntoGris, base(x, lado, punta), ya + largo * punta, 10 * d, 10 * d, 0.55f * (1f - vuelve))
                 }
             }
         }
@@ -601,36 +645,38 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
     }
 
     /** Quita el color de donde la limpieza ya pasó. */
-    private fun borrar(canvas: Canvas) {
+    private fun borrar(canvas: Canvas, barrido: Barrido) {
         val w = width.toFloat()
         val largo = yb - ya
-        val mitad = if (pulso.desde == Desde.AMBOS) 0.5f else 1f
+        val mitad = if (barrido.desde == Desde.AMBOS) 0.5f else 1f
         mover.setScale(1f, mitad, 0f, ya)
-        mover.postTranslate(0f, (pulso.limpieza * 1.35f - 0.35f) * largo * mitad)
+        mover.postTranslate(0f, (barrido.limpieza * 1.35f - 0.35f) * largo * mitad)
         rampa?.setLocalMatrix(mover)
-        val fin = ya + largo * mitad
-        if (pulso.desde != Desde.PC) canvas.drawRect(0f, min(ya, fin), w, max(ya, fin), mascara)
-        if (pulso.desde != Desde.CELULAR) {
+        // Las puntas redondas de los hilos asoman un poco: también se borran.
+        val abajo = ya + 8 * d
+        val arriba = ya + largo * mitad - if (mitad < 1f) 0f else 8 * d
+        if (barrido.desde != Desde.PC) canvas.drawRect(0f, arriba, w, abajo, mascara)
+        if (barrido.desde != Desde.CELULAR) {
             canvas.save()
             canvas.scale(1f, -1f, 0f, (ya + yb) / 2)
-            canvas.drawRect(0f, min(ya, fin), w, max(ya, fin), mascara)
+            canvas.drawRect(0f, arriba, w, abajo, mascara)
             canvas.restore()
         }
     }
 
     /** Un punto de luz que recorre la línea delante de la limpieza. */
-    private fun frente(canvas: Canvas, x: Float) {
-        val f = pulso.limpieza * 1.35f - 0.2f
+    private fun frente(canvas: Canvas, x: Float, lado: Float, barrido: Barrido, luz: Shader) {
+        val f = barrido.limpieza * 1.35f - 0.2f
         if (f <= 0f || f >= 1f) return
-        val alfa = (1f - pulso.limpieza) * 0.9f
-        val u = when (pulso.desde) {
+        val alfa = (1f - barrido.limpieza) * 0.9f
+        val u = when (barrido.desde) {
             Desde.CELULAR -> f
             Desde.PC -> 1f - f
             Desde.AMBOS -> f / 2
         }
-        canvas.foco(relleno, punto, base(x, 1f, u), ya + (yb - ya) * u, 14 * d, 14 * d, alfa)
-        if (pulso.desde == Desde.AMBOS) {
-            canvas.foco(relleno, punto, base(x, 1f, 1f - u), yb - (yb - ya) * u, 14 * d, 14 * d, alfa)
+        canvas.foco(relleno, luz, base(x, lado, u), ya + (yb - ya) * u, 14 * d, 14 * d, alfa)
+        if (barrido.desde == Desde.AMBOS) {
+            canvas.foco(relleno, luz, base(x, lado, 1f - u), yb - (yb - ya) * u, 14 * d, 14 * d, alfa)
         }
     }
 

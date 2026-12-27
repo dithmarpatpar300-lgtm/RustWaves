@@ -99,6 +99,7 @@ const DEVOLVER: i32 = 2;
 const OLVIDAR: i32 = 3;
 const CONTAR: i32 = 4;
 const ESPERAR: i32 = 5;
+const HEREDAR: i32 = 6;
 /// `anotado` cuando aún no hay nota del volumen.
 const SIN_NOTA: i32 = -1;
 /// `anotado` cuando el silencio es de la persona y aún no se tocó.
@@ -111,7 +112,8 @@ const SU_SILENCIO: i32 = -3;
 /// mueven la PC, y entonces el celular calla en 1 y en silencio, no en 0;
 /// `su_silencio`: si está en silencio y no lo puso el envío. Devuelve 0 nada, 1
 /// anotar y silenciar, 2 devolver, 3 olvidar, 4 contarlo con [`tecla`], 5
-/// esperar a la primera tecla sin tocar nada.
+/// esperar a la primera tecla sin tocar nada, 6 lo mismo en la salida de ahora,
+/// que heredó el silencio de la anotada.
 pub fn volumen(
     anotado: i32,
     salida_anotada: i32,
@@ -125,6 +127,8 @@ pub fn volumen(
         // Android no dice qué volumen tenía: no hay cómo devolverlo.
         SIN_NOTA if quiero && teclas && su_silencio && actual == 0 => ESPERAR,
         SU_SILENCIO if quiero && teclas && salida == salida_anotada && actual > 0 => CONTAR,
+        // Se quitaron los audífonos y el silencio es de todas las salidas.
+        0.. | SU_SILENCIO if quiero && teclas && salida != salida_anotada && actual == 0 => HEREDAR,
         // Con las teclas se anota también el 0, porque una puede subirlo.
         SIN_NOTA if quiero && (actual > 0 || teclas) => SILENCIAR,
         // Ya estaba en 0: no hay nada que devolver después.

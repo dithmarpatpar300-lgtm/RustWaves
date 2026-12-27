@@ -48,11 +48,14 @@ class Hoja(context: Context, private val acciones: Acciones) :
 
     private fun conectado() = Enlace.estado == Nativo.CONECTADO
 
+    /** La PC es de antes: no sabe limpiar la voz ni acercarla. */
+    private fun pcVieja() = conectado() && !Enlace.mejora
+
     override fun clave(): Any = if (pagina == Pagina.ACERCA) {
         acerca.clave()
     } else {
         listOf(
-            Ajustes.voz, conectado(), Enlace.pc, Ajustes.ingles, Ajustes.luz, pregunta != 0L, fino, porBluetooth(),
+            Ajustes.voz, conectado(), Enlace.mejora, Enlace.pc, Ajustes.ingles, Ajustes.luz, pregunta != 0L, fino, porBluetooth(),
             deshacer.hay, Actualizar.nueva, Ajustes.botonPuesto, conTarjeta(),
         )
     }
@@ -103,10 +106,10 @@ class Hoja(context: Context, private val acciones: Acciones) :
     // --- La portada. ---
 
     private fun portada(voz: Voz): Contenido {
-        val deRuido = if (voz.ruido == 0) {
-            tx("Sin quitar ruido", "Noise not removed")
-        } else {
-            tx("Límite de ruido: ", "Noise limit: ") + "${voz.ruido}%"
+        val deRuido = when {
+            voz.limpiar -> tx("Limpia mientras hablas", "Cleans up while you talk")
+            voz.ruido == 0 -> tx("Sin quitar ruido", "Noise not removed")
+            else -> tx("Límite de ruido: ", "Noise limit: ") + "${voz.ruido}%"
         }
         val efecto = nombresDeEfectos().getOrNull(voz.efecto)?.first
         val deEfecto = if (voz.efecto == 0 || efecto == null) tx("Sin efecto", "No effect") else efecto
@@ -303,13 +306,29 @@ class Hoja(context: Context, private val acciones: Acciones) :
             Enlace.pedir(Voz.VOLUMEN, Ajustes.voz.copy(volumen = it))
             suelto()
         }
-        val nivelar = context.filaLlave(
-            tx("Igualar la voz", "Even out the voice"),
+        val deLejos = if (voz.cruda) {
+            val captura = capturas()[voz.captura.coerceIn(0, 2)]
+            tx("Con «$captura» sube menos, para que no pite.", "With “$captura” it raises less, to avoid howling.")
+        } else {
+            tx("Para hablar lejos del celular, o si te oyen bajito.", "For talking away from the phone, or if you sound quiet.")
+        }
+        val notas = listOf(
+            tx("Tu voz sale como la capta el celular.", "Your voice comes out as the phone hears it."),
             tx("Sube lo que dices bajito y baja los gritos.", "Raises quiet words and lowers shouts."),
-            voz.nivelar,
+            deLejos,
+        )
+        val nivelar = context.grupo(
+            tx("Igualar la voz", "Even out the voice"),
+            listOf(tx("No", "Off"), tx("Normal", "Normal"), tx("De lejos", "Far away")),
+            voz.nivel,
+            { it != 2 || !pcVieja() },
+            notas = { notas[it] },
         ) {
-            Enlace.pedir(Voz.NIVELAR, Ajustes.voz.copy(nivelar = it))
+            Enlace.pedir(Voz.NIVELAR or Voz.LEJOS, Ajustes.voz.copy(nivelar = it > 0, lejos = it == 2))
             suelto()
+        }
+        if (pcVieja()) {
+            nivelar.anotar(tx("«De lejos»: actualiza RustWaves en la PC para usarlo.", "“Far away”: update RustWaves on the PC to use it."))
         }
         return Contenido(
             nombreVoz(),
@@ -343,6 +362,32 @@ class Hoja(context: Context, private val acciones: Acciones) :
             setPadding(context.dp(16), context.dp(4), context.dp(8), context.dp(4))
             addView(dicho, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = context.dp(12) })
             addView(boton)
+        }
+    }
+
+    /** Una línea ámbar al pie de un grupo. */
+    private fun LinearLayout.anotar(dicho: String) =
+        addView(context.nota(dicho, OJO), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            topMargin = context.dp(6)
+            bottomMargin = context.dp(2)
+        })
+
+    private fun limpiar(voz: Voz): View {
+        val titulo = tx("Limpiar mientras hablas", "Clean up while you talk")
+        if (voz.lejos) {
+            val porque = tx("Puesto por «De lejos», en «Cómo suena tu voz».", "Turned on by “Far away”, in “How your voice sounds”.")
+            return context.fila(titulo, porque, valor = tx("puesto", "on"))
+        }
+        val nota = if (pcVieja()) {
+            tx("Actualiza RustWaves en la PC para usarlo.", "Update RustWaves on the PC to use it.")
+        } else {
+            tx("Quita ventiladores y calle. Puede cambiar un poco tu voz.", "Removes fans and street noise. May change your voice a little.")
+        }
+        return context.filaLlave(titulo, nota, voz.limpiar) { Enlace.pedir(Voz.LIMPIAR, Ajustes.voz.copy(limpiar = it)) }.apply {
+            if (pcVieja()) {
+                alpha = 0.55f
+                apagar()
+            }
         }
     }
 
@@ -393,7 +438,13 @@ class Hoja(context: Context, private val acciones: Acciones) :
         suBloque = bloqueFino
         return Contenido(
             nombreRuido(),
-            listOfNotNull(aviso(), deLaVoz(listOf(fondo, captura(voz))), deLaVoz(listOf(pitidos(voz))), bloqueFino),
+            listOfNotNull(
+                aviso(),
+                deLaVoz(listOf(limpiar(voz))),
+                deLaVoz(listOf(fondo, captura(voz))),
+                deLaVoz(listOf(pitidos(voz))),
+                bloqueFino,
+            ),
         )
     }
 
@@ -414,20 +465,13 @@ class Hoja(context: Context, private val acciones: Acciones) :
         )
         val grupo = context.grupo(
             tx("Cómo te oye el celular", "How the phone hears you"),
-            listOf(tx("Limpia", "Clean"), tx("Natural", "Natural"), tx("Sin tratar", "Raw")),
+            capturas(),
             if (porBluetooth && voz.captura == Voz.SIN_TRATAR) Voz.NATURAL else voz.captura.coerceIn(0, 2),
             { it != Voz.SIN_TRATAR || sinTratar && !porBluetooth },
             notas = { notas[it] + porque },
         ) { Enlace.pedir(Voz.CAPTURA, Ajustes.voz.copy(captura = it)) }
         if (voz.cruda) {
-            val puesta = context.nota(
-                tx("Protección contra pitidos puesta: ruido desde 20%.", "Howling protection is on: noise from 20%."),
-                OJO,
-            )
-            grupo.addView(puesta, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                topMargin = context.dp(6)
-                bottomMargin = context.dp(2)
-            })
+            grupo.anotar(tx("Protección contra pitidos puesta: ruido desde 20%.", "Howling protection is on: noise from 20%."))
         }
         return grupo
     }
@@ -606,6 +650,8 @@ class Hoja(context: Context, private val acciones: Acciones) :
     private fun nombreVoz() = tx("Cómo suena tu voz", "How your voice sounds")
 
     private fun nombreRuido() = tx("Ruido y pitidos", "Noise and howling")
+
+    private fun capturas() = listOf(tx("Limpia", "Clean"), tx("Natural", "Natural"), tx("Sin tratar", "Raw"))
 
     private fun nombreEfectos() = tx("Efectos de voz", "Voice effects")
 

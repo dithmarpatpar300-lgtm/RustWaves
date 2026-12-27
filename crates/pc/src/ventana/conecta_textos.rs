@@ -5,6 +5,8 @@ use super::textos::aqui;
 pub struct TextosConecta {
     pub revisando: &'static str,
     pub sola: &'static str,
+    /// «Copiar informe», y lo que dice al copiarlo.
+    pub informe: [&'static str; 2],
     pub la_red: &'static str,
     pub el_cortafuegos: &'static str,
     pub el_cable: &'static str,
@@ -44,6 +46,7 @@ pub struct TextosConecta {
 pub const ES: TextosConecta = TextosConecta {
     revisando: "Revisando tu conexión",
     sola: "Lo que esta PC puede comprobar sola.",
+    informe: ["Copiar informe", "Copiado"],
     la_red: "La red",
     el_cortafuegos: "El firewall",
     el_cable: "El cable virtual",
@@ -84,6 +87,7 @@ pub const ES: TextosConecta = TextosConecta {
 pub const EN: TextosConecta = TextosConecta {
     revisando: "Checking your connection",
     sola: "What this PC can check on its own.",
+    informe: ["Copy report", "Copied"],
     la_red: "The network",
     el_cortafuegos: "The firewall",
     el_cable: "The virtual cable",

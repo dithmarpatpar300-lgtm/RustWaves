@@ -56,6 +56,17 @@ pub enum Desde {
     Ambos,
 }
 
+impl Desde {
+    /// El mismo lado en una línea que empieza en la PC.
+    pub fn al_reves(self) -> Desde {
+        match self {
+            Desde::Celular => Desde::Pc,
+            Desde::Pc => Desde::Celular,
+            Desde::Ambos => Desde::Ambos,
+        }
+    }
+}
+
 /// Segundos que tarda la señal en llegar de un extremo al otro.
 const LLEGADA: f32 = 0.45;
 /// El respiro en negro entre la limpieza y la vuelta de la línea gris.
@@ -86,6 +97,11 @@ impl Default for Apagado {
 }
 
 impl Apagado {
+    /// Como queda al rato: la onda entera o la línea sola.
+    fn asentado(vivo: bool) -> Apagado {
+        if vivo { Apagado { p: 0.0, entra: 1.0, despues: 0.0 } } else { Apagado::default() }
+    }
+
     /// `dt` segundos después; `duracion` es lo que tarda en limpiarse.
     pub fn avanzar(&mut self, vivo: bool, dt: f32, duracion: f32) {
         if vivo {
@@ -312,6 +328,57 @@ impl Estela {
     }
 }
 
+/// Cada cuánto viaja la onda del sonido, en segundos: como la de la voz.
+const VIAJE: f64 = 0.030;
+
+/// Lo que se recuerda del sonido que va de un equipo al otro, para dibujar su
+/// onda. Empieza donde suena: 0 es ese equipo y 1, el que lo oye.
+#[derive(Default)]
+pub struct Sonido {
+    pub estela: Estela,
+    pub apagado: Apagado,
+    /// Desde qué punta se limpia: la de quien lo cortó.
+    pub desde: Desde,
+    /// Si lo que suena viene del celular.
+    del_celular: bool,
+    /// El último «Parar» de la PC cuando empezó a sonar: si al cortarse es otro,
+    /// lo paró la PC.
+    pub parar: u16,
+    /// El cuadro en que se dibujó por última vez y a qué hora.
+    visto: (u64, f64),
+    empujada: f64,
+}
+
+impl Sonido {
+    /// Si en el cuadro anterior ya se veía sonar en este mismo sentido.
+    pub fn sigue(&self, cuadro: u64, del_celular: bool) -> bool {
+        self.apagado.p <= 0.0 && cuadro <= self.visto.0 + 1 && self.del_celular == del_celular
+    }
+
+    /// El cuadro número `cuadro`, a la hora `t`. Devuelve si toca empujar la
+    /// estela. Lo que cambió sin que se viera no se cuenta al volver.
+    pub fn avanzar(&mut self, (cuadro, t): (u64, f64), suena: bool, del_celular: bool, corta: Desde, dura: f32) -> bool {
+        let (antes, hora) = std::mem::replace(&mut self.visto, (cuadro, t));
+        let otro = std::mem::replace(&mut self.del_celular, del_celular) != del_celular;
+        if suena && (otro || self.apagado.p > 0.0) {
+            self.estela = Estela::default();
+        }
+        if otro || cuadro > antes + 1 {
+            self.apagado = Apagado::asentado(suena);
+        } else {
+            if !suena && self.apagado.p <= 0.0 {
+                self.desde = corta;
+            }
+            self.apagado.avanzar(suena, (t - hora).clamp(0.0, 0.1) as f32, dura);
+        }
+        let toca = suena && t - self.empujada >= VIAJE;
+        if toca {
+            self.empujada = t;
+        }
+        toca
+    }
+}
+
 impl Default for Voz {
     fn default() -> Voz {
         Voz {
@@ -529,6 +596,67 @@ mod pruebas {
         a.avanzar(true, 0.1, 1.4);
         a.avanzar(false, 0.1, 1.4);
         assert_eq!(a.en_punto(0.98, Desde::Celular), 0.0);
+    }
+
+    /// Un sonido que ya lleva un rato, en el cuadro 40.
+    fn sonando(del_celular: bool) -> Sonido {
+        let mut s = Sonido::default();
+        for n in 0..=40 {
+            if s.avanzar((n, n as f64 * 0.033), true, del_celular, Desde::Celular, 1.4) {
+                s.estela.empujar([0.8; 3], [10.0; 3], Reaccion::Viva);
+            }
+        }
+        s
+    }
+
+    #[test]
+    fn el_sonido_cortado_se_limpia_desde_quien_lo_corto_y_no_desaparece_de_golpe() {
+        for corta in [Desde::Celular, Desde::Pc, Desde::Ambos] {
+            let mut s = sonando(true);
+            assert_eq!((s.apagado.p, s.apagado.en_punto(0.5, s.desde)), (0.0, 1.0));
+            let alto = mayor(&s.estela, 0, 0.0, 1.0);
+            assert!(alto > 0.5);
+            for n in 41..=62 {
+                // Quién lo cortó se decide una vez, al cortarlo.
+                let ahora = if n == 41 { corta } else { Desde::Ambos };
+                assert!(!s.avanzar((n, n as f64 * 0.033), false, true, ahora, 1.4));
+            }
+            assert_eq!((s.desde, mayor(&s.estela, 0, 0.0, 1.0)), (corta, alto));
+            let queda = |x: f32| s.apagado.en_punto(x, s.desde) > 0.0;
+            let espera = match corta {
+                Desde::Celular => (false, true),
+                Desde::Pc => (true, false),
+                Desde::Ambos => (false, false),
+            };
+            assert_eq!((queda(0.05), queda(0.95)), espera, "{corta:?}");
+            for n in 63..=110 {
+                s.avanzar((n, n as f64 * 0.033), false, true, corta, 1.4);
+            }
+            assert!(s.apagado.quieto());
+        }
+    }
+
+    #[test]
+    fn el_sonido_vuelve_a_entrar_sin_restos_del_anterior() {
+        let mut s = sonando(false);
+        for n in 41..=50 {
+            s.avanzar((n, n as f64 * 0.033), false, false, Desde::Pc, 1.4);
+        }
+        s.avanzar((51, 1.7), true, false, Desde::Pc, 1.4);
+        assert_eq!(mayor(&s.estela, 0, 0.0, 1.0), 0.0);
+        assert!(s.apagado.en_punto(0.9, s.desde) == 0.0 && s.apagado.p == 0.0);
+    }
+
+    #[test]
+    fn lo_que_se_corto_sin_verse_no_se_anima_al_volver() {
+        // Se miraba otra página: hubo cuadros sin este dibujo.
+        let mut s = sonando(true);
+        s.avanzar((60, 2.0), false, true, Desde::Pc, 1.4);
+        assert!(s.apagado.quieto());
+        // Y mirar el otro sentido no es cortar nada.
+        let mut s = sonando(true);
+        s.avanzar((41, 1.36), false, false, Desde::Pc, 1.4);
+        assert!(s.apagado.quieto());
     }
 
     #[test]

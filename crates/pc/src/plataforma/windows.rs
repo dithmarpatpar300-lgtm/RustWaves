@@ -28,7 +28,7 @@ use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenC
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
 use windows::Win32::System::Threading::{GetCurrentThreadId, SetProcessShutdownParameters};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -381,6 +381,23 @@ pub fn iniciar_con_la_sesion(si: bool) {
     let _ = unsafe {
         RegSetKeyValueW(HKEY_CURRENT_USER, RUTA, NOMBRE, REG_SZ.0, Some(orden.as_ptr().cast()), (orden.len() * 2) as u32)
     };
+}
+
+/// Qué Windows es, con su compilación: «Windows 11 (26100)».
+pub fn sistema() -> String {
+    let mut valor = [0u16; 16];
+    let mut bytes = size_of_val(&valor) as u32;
+    let clave = w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    let destino = Some(valor.as_mut_ptr().cast());
+    let nombre = w!("CurrentBuildNumber");
+    // SAFETY: `valor` tiene los `bytes` que se declaran.
+    let leido = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, clave, nombre, RRF_RT_REG_SZ, None, destino, Some(&raw mut bytes)) };
+    let largo = valor.iter().position(|c| *c == 0).filter(|_| leido.is_ok()).unwrap_or(0);
+    match String::from_utf16_lossy(&valor[..largo]).parse::<u32>() {
+        // Windows 11 empezó en la 22000.
+        Ok(n) => format!("Windows {} ({n})", if n >= 22_000 { 11 } else { 10 }),
+        Err(_) => "Windows".into(),
+    }
 }
 
 /// Si aquí se puede copiar al portapapeles: si no, «Copiar» no se muestra.

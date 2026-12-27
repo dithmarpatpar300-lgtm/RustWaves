@@ -163,6 +163,9 @@ class Envio : Service() {
     private var anotado = SIN_NOTA
     private var salidaAnotada = 0
 
+    /** Con [SU_SILENCIO]: no es de la persona, quedó de los audífonos que se quitaron. */
+    private var heredado = false
+
     /** Las teclas de volumen mueven la PC: lo último que ella dijo saber. */
     private var teclas = false
 
@@ -212,7 +215,10 @@ class Envio : Service() {
             ENCENDER -> empezar(intent)
             FUENTE -> if (proyeccion != null) cambiar() else parar()
             // «Parar» desde la notificación.
-            else -> parar()
+            else -> {
+                Enlace.paroAqui = true
+                parar()
+            }
         }
         return START_NOT_STICKY
     }
@@ -309,7 +315,10 @@ class Envio : Service() {
 
     /** Nadie lo pidió: la pantalla lo cuenta. */
     private fun cortar() {
-        if (Enlace.enviando) Enlace.envioCortado = true
+        if (Enlace.enviando) {
+            Enlace.envioCortado = true
+            Enlace.paroAqui = true
+        }
         parar()
     }
 
@@ -450,6 +459,13 @@ class Envio : Service() {
             val quiero = Enlace.enviando && Ajustes.silenciar && vigilia and QUE_SUENE == 0 &&
                 !audio.isVolumeFixed && sinFuente < ESPERA_SIN_FUENTE
             oirTeclas(quiero && teclas)
+            // Los audífonos que se callaron volvieron.
+            if (quiero && teclas && salida != salidaAnotada && (anotado >= 0 || anotado == SU_SILENCIO)) {
+                Ajustes.volumenes[salida]?.let {
+                    anotado = it
+                    salidaAnotada = salida
+                }
+            }
             // Con notas, el silencio de ahora puede ser el que puso el envío.
             val suSilencio = Ajustes.volumenes.isEmpty() && audio.isStreamMute(AudioManager.STREAM_MUSIC)
             when (Nativo.volumenEnvio(anotado, salidaAnotada, actual, salida, quiero, teclas, suSilencio)) {
@@ -471,13 +487,19 @@ class Envio : Service() {
                 ESPERAR -> {
                     anotado = SU_SILENCIO
                     salidaAnotada = salida
+                    heredado = false
+                }
+                HEREDAR -> {
+                    if (anotado >= 0) heredado = anotado and MUDO == 0
+                    anotado = SU_SILENCIO
+                    salidaAnotada = salida
                 }
             }
             // Este envío pudo silenciar más de una salida: la de ahora también vuelve.
             if (!quiero) {
+                quitarSilencio()
                 // Lo que la persona haga desde aquí es suyo.
                 if (anotado == SU_SILENCIO) anotado = SIN_NOTA
-                quitarSilencio()
                 devolver(audio, teclas)
             }
             Enlace.envioSilenciado = audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
@@ -529,8 +551,9 @@ class Envio : Service() {
                 ANOTAR -> {
                     // Antes que el disco, para que no suene mientras tanto.
                     mover(AudioManager.ADJUST_MUTE)
-                    if (Ajustes.anotarVolumen(salida, antes or MUDO)) {
-                        anotado = antes or MUDO
+                    val nota = if (heredado) antes else antes or MUDO
+                    if (Ajustes.anotarVolumen(salida, nota)) {
+                        anotado = nota
                         callar(actual)
                     }
                 }
@@ -584,6 +607,10 @@ class Envio : Service() {
      * que tenía. Una sola vez: después, su silencio es de la persona.
      */
     private fun quitarSilencio() {
+        if (anotado == SU_SILENCIO && heredado) {
+            mover(AudioManager.ADJUST_UNMUTE)
+            anotado = SIN_NOTA
+        }
         if (anotado < 0 || anotado and MUDO != 0) return
         val (salida, _) = salidaDeAhora(audio) ?: return
         // La que sí tiene nota vuelve con [devolver].
@@ -645,6 +672,7 @@ class Envio : Service() {
         private const val OLVIDAR = 3
         private const val CONTAR = 4
         private const val ESPERAR = 5
+        private const val HEREDAR = 6
 
         /** En la nota de una salida: la persona la tenía en silencio, y así vuelve. */
         private const val MUDO = 1 shl 8
@@ -679,6 +707,7 @@ class Envio : Service() {
             Enlace.enviando = true
             Enlace.envioCortado = false
             Parlante.callar(context)
+            Enlace.paroAqui = false
             // El diálogo tapó la pantalla y pudo soltarse la conexión.
             Enlace.conectar(context)
             context.startForegroundService(
@@ -689,6 +718,7 @@ class Envio : Service() {
 
         fun apagar(context: Context) {
             querido = false
+            Enlace.paroAqui = true
             // La PC lo sabe ya, antes de lo que se le pida después.
             Enlace.enviando = false
             Enlace.envioCortado = false
