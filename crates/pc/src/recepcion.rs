@@ -1,6 +1,7 @@
 //! Acepta al celular emparejado, mete lo que manda en el colchón, le cuenta
 //! qué hace la PC con su voz y le manda el sonido de la PC si se lo piden.
 
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -24,6 +25,7 @@ use tokio::task::JoinHandle;
 
 use crate::captura::{Capturar, Entrega, Fuente, Guardia};
 use crate::mando::{Mando, Salida};
+use crate::manejada::Turno;
 use crate::{Mezcla, cerrojo};
 
 /// Cada cuánto se repite lo que la PC cuenta de sí: un aviso se puede perder.
@@ -294,6 +296,9 @@ async fn conversar(
         abriendo: None,
     };
     let par = sesion.par();
+    // La música de este celular, manejada desde aquí. Se va con esta tarea,
+    // también si se corta a medias.
+    let manejada = Turno::nuevo(mezcla.clone());
     avisar(Aviso::Conectado(par, sesion.por_codigo()));
     // Al soltarse, también si esta tarea se corta, no queda nada abierto.
     let mut mando = Mando::nuevo(Salida::nueva(sesion.clone(), mezcla.clone(), capturar), mezcla.clone(), par);
@@ -338,12 +343,14 @@ async fn conversar(
     let leer = mezcla.lector_de_bateria();
     let mut leyendo: Option<JoinHandle<Option<(u8, bool)>>> = None;
     let mut bateria_dicha = false;
+    // Fuera del `select!`: dentro empezaría de nuevo en cada vuelta.
+    let mut llevar = pin!(manejada.llevar(&sesion));
     loop {
         tokio::select! {
             datos = sesion.recibir() => {
                 let Ok(datos) = datos else { break };
                 if let Ok(trama) = Trama::leer(&datos) {
-                    cerrojo(&mezcla.colchon).meter(trama, mezcla.inicio.elapsed());
+                    mezcla.meter_voz(trama);
                 } else if let Ok(trama) = Trama::leer_musica(&datos) {
                     cerrojo(&mezcla.colchon_musica).meter(trama, mezcla.inicio.elapsed());
                 } else if let Some(Mensaje::Envio { enviando, fuente, negada, .. }) = Mensaje::leer(&datos) {
@@ -354,7 +361,10 @@ async fn conversar(
                     }
                     avisar(Aviso::Envio { enviando, fuente, negada });
                 } else if let Some(Mensaje::Celular { mic, pedido, nombre }) = Mensaje::leer(&datos) {
-                    (oido, parlante.callado) = (Instant::now(), false);
+                    oido = Instant::now();
+                    if std::mem::replace(&mut parlante.callado, false) {
+                        manejada.presente(true);
+                    }
                     avisar(Aviso::Celular(mic, nombre));
                     // Lo soltado mientras callaba se retoma.
                     parlante.seguir(&mezcla, avisar);
@@ -366,8 +376,12 @@ async fn conversar(
                     // Se contesta cada aviso: el celular marca el ritmo.
                     dicho = contar(visto, volumen_visto, su_equipo);
                     parlante.contar(&mezcla);
+                    if let Some(mirar) = manejada.latido() {
+                        let _ = sesion.enviar(mirar.codificar().into());
+                    }
                     if su_equipo.is_none() && desde.elapsed() >= SIN_EQUIPO {
                         su_equipo = Some(None);
+                        manejada.equipo(None);
                         avisar(Aviso::Equipo(None));
                     }
                 } else if let Some(Mensaje::Mejorar(p)) = Mensaje::leer(&datos) {
@@ -381,6 +395,7 @@ async fn conversar(
                 } else if let Some(Mensaje::Equipo(equipo)) = Mensaje::leer(&datos) {
                     if su_equipo != Some(Some(equipo)) {
                         su_equipo = Some(Some(equipo));
+                        manejada.equipo(Some(equipo));
                         avisar(Aviso::Equipo(Some(equipo)));
                         // La primera sale sin esperar a la siguiente vuelta.
                         if lee_baterias(su_equipo) {
@@ -424,9 +439,14 @@ async fn conversar(
                     // Acompaña al latido: no se contesta.
                     avisar(Aviso::Microfono(clase, respaldo, nombre));
                 } else if let Some(Mensaje::Control(control)) = Mensaje::leer(&datos) {
-                    mando.recibir(control, Instant::now());
+                    // Lo que cuenta de su música va a un sitio, y lo que pide de la
+                    // de esta PC, al otro.
+                    if !manejada.oir(&control) {
+                        mando.recibir(control, Instant::now());
+                    }
                 }
             }
+            () = &mut llevar => {}
             _ = propia.tick() => {
                 let _ = sesion.enviar(Mensaje::DeEstaPc(mezcla.de_esta_pc()).codificar().into());
                 if lee_baterias(su_equipo) {
@@ -448,6 +468,7 @@ async fn conversar(
                 }
                 if !parlante.callado && oido.elapsed() >= SILENCIO {
                     parlante.callado = true;
+                    manejada.presente(false);
                     avisar(Aviso::SinNoticias);
                 }
                 mando.revisar(Instant::now());

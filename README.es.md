@@ -43,7 +43,7 @@ Gratis y de código abierto. Sin cuentas, sin anuncios y sin nube.</p>
   <a href="https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/rustwaves.apk"><img src="docs/imagenes/boton-android-es.svg" width="272" alt="Descargar para Android"></a>
 </p>
 
-Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC lo recibe como un micrófono más. También puedes escuchar en el celular lo que suena en tu PC, o en la PC lo que suena en tu celular. Y desde el celular manejas la música de la PC: pausar, cambiar de canción, moverte por ella y subir o bajar el volumen.
+Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC lo recibe como un micrófono más. También puedes escuchar en el celular lo que suena en tu PC, o en la PC lo que suena en tu celular. Y desde el celular manejas la música de la PC: pausar, cambiar de canción, moverte por ella y subir o bajar el volumen. También al revés: desde la PC pausas la música del celular, cambias de canción y mueves su volumen.
 
 <p align="center">
   <img src="docs/imagenes/voz.png" width="72%" alt="Ventana de RustWaves con la voz llegando">
@@ -86,6 +86,7 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 4. **Para escuchar la PC en el celular:** toca el parlante en el celular.
 5. **Para escuchar el celular en la PC:** en el celular, elige **Enviar** sobre ese mismo botón y tócalo.
 6. **Para manejar la música de la PC:** en la PC, enciende **Puede controlar esta PC** en la pestaña **Celulares**; en el celular, toca el disco junto a tu PC.
+7. **Para manejar la música del celular:** en el celular, enciende **Manejar mi música** en Ajustes › **Desde la PC**; en la PC, usa los botones de **Parlante**.
 
 > [!TIP]
 > Con los dos encendidos, usa audífonos en el celular para que no haya eco. ¿Sin wifi? [Conéctalos por cable](#sin-wifi-por-cable-usb).
@@ -103,7 +104,7 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 
 - **Todo:** todo lo que oirías en la PC, en estéreo. Suena en los dos o, con **Solo el celular**, la PC se calla.
 - **Por app:** eliges qué apps van al celular; el resto se queda en la PC. Al apagar, cada app recupera su volumen; si la cerraste antes, la próxima vez que esté abierta con RustWaves en marcha.
-- Arranca siempre apagado, también al reconectar. Se enciende desde el celular o desde la PC, con la app abierta en el celular.
+- Arranca siempre apagado. Si lo estabas oyendo y la conexión se corta menos de 30 s, sigue solo. Se enciende desde el celular o desde la PC, con la app abierta en el celular.
 
 ## El sonido de tu celular en la PC
 
@@ -127,6 +128,18 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 - **En la barra del sistema de Android,** si lo enciendes en los ajustes: ves y manejas la música sin abrir la app. Con el celular bloqueado se ven el título, el artista y la carátula.
 - Solo en Windows, y solo con los programas que le cuentan a Windows qué suena. Algunos no dejan moverse por la canción o no dicen cuánto dura.
 
+## Controla la música de tu celular
+
+<p align="center"><img src="docs/imagenes/manejar.png" width="72%" alt="Ventana de RustWaves con la canción que suena en el celular, sus botones y su volumen"></p>
+
+- **Desde la PC,** en **Parlante**: pausa, anterior, siguiente y el volumen del celular. En **Micrófono** quedan a mano pausa y siguiente.
+- **En Windows, también sin abrir la ventana:** en el menú del icono junto al reloj, en los controles de música de Windows y con las teclas de música del teclado.
+- **El celular decide:** viene apagado y solo se enciende en él, en Ajustes › **Desde la PC** › **Manejar mi música**. Sigue aunque salgas de la app, con un aviso callado para dejar de hacerlo, y se va solo tras 30 min sin la PC. Gasta algo de batería.
+- **Qué suena:** con Spotify se ven el título, el artista y por dónde va, si enciendes «Device Broadcast Status» en sus ajustes. Con otras apps, su nombre si lo cuentan (Samsung Music sí, YT Music no). La carátula y mover la canción no: Android pide para eso un permiso, y Play Protect puede bloquear las apps de fuera de la tienda que lo piden: en nuestra prueba lo hizo.
+- **Las ondas son de lo que suena de verdad.** Hace falta que RustWaves ya tenga el permiso del micrófono; el micrófono no se enciende.
+- **La música la empiezas tú en el celular.** YT Music sin Premium se calla al dejar de verse: ahí solo se mueve el volumen.
+- Los dos deben tener la 0.6.5 o una posterior; para ver qué suena, la 0.6.6.
+
 ## Si se pierde la conexión
 
 <p align="center">
@@ -135,7 +148,7 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 
 - **Vuelve solo.** Si el router le dio otra dirección a tu PC, el celular la busca por su nombre en tu red, sin leer el código otra vez. Con **Buscar mi PC** la busca al momento.
 - **Te dice qué pasó:** la PC estaba dormida, estuvo apagada, cambió de dirección o cuánto duró el corte. Sin wifi, o en otra red, también lo dice.
-- **Buscar nunca enciende el micrófono.** Tras un corte de más de 30 s, tócalo otra vez.
+- **Buscar nunca enciende el micrófono.** Tras un corte de más de 30 s, tócalo otra vez. Si estabas oyendo la PC, también vuelve sola cuando el corte dura menos de 30 s; si dura más, toca otra vez el parlante.
 - Los dos deben tener la 0.6.4 o una posterior, y haberse conectado una vez con ella. Algunas redes, como las de invitados o las de trabajo, no dejan pasar la pregunta.
 
 ## Sin wifi: por cable USB
@@ -159,7 +172,7 @@ La isla nunca puede encender el micrófono. Los dos programas se hablan dentro d
 > [!WARNING]
 > Probado solo dentro de Windows (WSL, Ubuntu 22.04), donde un celular real se emparejó y su voz llegó al micrófono. Nadie lo ha probado todavía en una PC con Linux de verdad.
 
-- **Solo el micrófono:** la voz del celular llega a tus apps. El parlante y el control de la música, por ahora, son solo de Windows, y el sonido del celular en la PC no se ha probado en Linux.
+- **Solo el micrófono:** la voz del celular llega a tus apps. El parlante y el control de la música de la PC, por ahora, son solo de Windows. El sonido del celular en la PC y los botones para su música no se han probado en Linux.
 - Sin VB-CABLE: RustWaves crea un micrófono llamado **RustWaves** mientras está abierto. Pide PipeWire o PulseAudio.
 - Instala el `.deb` con `sudo apt install ./RustWaves-linux-x64.deb`, o extrae el `.tar.gz` y sigue su `LEEME.txt`.
 - Si tienes cortafuegos, abre el puerto UDP 47800 solo a tu red local.
@@ -173,6 +186,7 @@ La isla nunca puede encender el micrófono. Los dos programas se hablan dentro d
 | 🔊 **Parlante** | El sonido de la PC en el celular, todo o app por app |
 | 📲 **Enviar** | El sonido del celular en la PC, todo o solo las apps que elijas |
 | 🎵 **Controlar la PC** | Pausa, canción, posición y volumen de la música de la PC, desde el celular (Windows) |
+| ⏯️ **Controlar el celular** | Pausa, canción y volumen de la música del celular, desde la PC. En Windows, también con las teclas de música |
 | 🔌 **Por cable** | Sin wifi, por USB, con una página que te guía |
 | 〰️ **Ondas en vivo** | Graves, medios y agudos dibujados con lo que de verdad suena, en las dos pantallas |
 | 🎧 **Elegir micrófono** | El del celular, uno con cable o, desde Android 12, el de tus audífonos Bluetooth |
@@ -222,12 +236,21 @@ La voz, el sonido de la PC, el del celular y el control de la música viajan por
   </picture>
 </p>
 
-**El control de la música**
+**El control de la música de la PC**
 
 <p align="center">
   <picture>
     <source media="(max-width: 640px)" srcset="docs/imagenes/mando-es-movil.svg">
     <img src="docs/imagenes/mando-es.svg" width="720" alt="El camino de una orden: el celular la manda cifrada; la PC con Windows comprueba que es el celular emparejado y que tiene permiso, y se la pasa al programa que suena">
+  </picture>
+</p>
+
+**El control de la música del celular**
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/imagenes/manejo-es-movil.svg">
+    <img src="docs/imagenes/manejo-es.svg" width="720" alt="El camino de una orden: la PC la manda cifrada; el celular comprueba que es su PC emparejada y que tiene permiso, y manda la tecla a la app de música, como unos audífonos">
   </picture>
 </p>
 
@@ -253,11 +276,12 @@ La voz, el sonido de la PC, el del celular y el control de la música viajan por
 
 - **El sonido, el control y todo lo que se cuentan los dos equipos va cifrado** (TLS 1.3), y solo entran equipos emparejados.
 - **El micrófono solo se enciende con un toque en el celular.** La PC no puede encenderlo.
-- **El sonido de la PC solo va a tu celular emparejado** y empieza apagado en cada conexión.
+- **El sonido de la PC solo va a tu celular emparejado** y empieza apagado; solo sigue por su cuenta tras un corte de menos de 30 s, si ya lo oías.
 - **El sonido del celular solo se envía cuando tocas Enviar,** y solo a tu PC emparejada. La PC no puede encenderlo ni elegir qué se manda; solo pararlo.
 - **El celular solo controla la música de la PC si tú lo permites en la PC.** El permiso vale para música y volumen, nada más. Sin permiso, la PC no manda ni los títulos.
+- **La PC solo controla la música del celular si tú lo permites en el celular.** Vale para pausa, cambio de canción y volumen, y solo para esa PC. El celular cuenta si algo suena, su volumen, el nombre de la app y, con Spotify, la canción; las ondas son seis cifras, no el sonido. No sale de tu red.
 - **Para encontrar tu PC, el celular pregunta por su nombre en el wifi en el que esté,** también fuera de casa. Esa pregunta no va cifrada: quien esté en ese wifi puede ver el nombre de tu PC. Solo entra la PC emparejada: se comprueba su huella.
-- **Los dos se cuentan lo justo, cifrado:** la PC, su nombre, sus direcciones en tu red, cuánto lleva encendida y cuándo durmió; y cada uno, su batería. El celular cuenta también el nombre y la batería de los aparatos que tiene conectados, nunca su dirección: desde Android 12, solo si das el permiso; en Android 10 y 11, sin preguntar. No sale de tu red.
+- **Los dos se cuentan lo justo, cifrado:** la PC, su nombre, sus direcciones en tu red, cuánto lleva encendida y cuándo durmió; y cada uno, su batería. El celular cuenta también el nombre y la batería de los aparatos que tiene conectados, nunca su dirección: solo si tocas **Ver batería** y, desde Android 12, das el permiso. No sale de tu red.
 - **No se graba audio** y la PC no escucha fuera de la red local.
 - **Por su cuenta, RustWaves solo usa internet para buscar versiones nuevas:** una vez al día lee un archivo pequeño de GitHub. GitHub ve tu dirección IP, como cuando abres esta página; no se manda nada tuyo. Se apaga en **Ajustes → Aspecto → Actualizaciones**.
 - Las claves se guardan cifradas: por Windows en la PC y con el almacén de claves de Android en el celular. En Linux la clave solo la protege el permiso del archivo.
@@ -305,6 +329,12 @@ Sí: toca la pastilla que está sobre el micrófono. Por Bluetooth la voz tiene 
 <details><summary><b>No puedo controlar la música de la PC</b></summary>
 
 En la PC, abre **Celulares** y enciende **Puede controlar esta PC** en tu celular. Los dos deben tener la 0.6.0 o una posterior. Si un programa no aparece, es que no le cuenta a Windows qué está sonando.
+
+</details>
+
+<details><summary><b>No puedo controlar la música del celular</b></summary>
+
+En el celular, enciende **Manejar mi música** en Ajustes › **Desde la PC**. Los dos deben tener la 0.6.5 o una posterior. Si tocaste **Dejar de hacerlo**, o pasaron más de 30 min sin la PC, abre la app otra vez. Con YT Music sin Premium, los botones solo funcionan mientras esté a la vista.
 
 </details>
 
@@ -372,6 +402,7 @@ cargo build --release --locked -p pc
 - En Linux no se queda junto al reloj: al cerrar la ventana, el micrófono deja de funcionar. En Windows, la X la esconde y se cierra con clic derecho en su icono.
 - Si la PC cambia de dirección en una red que no deja buscarla por su nombre, hay que leer el código otra vez. El celular recuerda las cuatro últimas.
 - No controla la música de una PC con Linux.
+- No muestra la carátula de lo que suena en el celular, ni deja moverse por la canción. El título, solo con Spotify.
 - En Linux no hay parlante, y no está probado en una PC real.
 - Probado solo en Windows 11 y en [estos celulares](#celulares-probados).
 

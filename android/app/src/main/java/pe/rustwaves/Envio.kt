@@ -19,7 +19,6 @@ import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -145,7 +144,7 @@ class Envio : Service() {
     private var fuente = Fuente(null, emptyList())
     private var inicio = 0
     private var despierto: PowerManager.WakeLock? = null
-    private var wifi: WifiManager.WifiLock? = null
+    private var wifi: CandadoWifi? = null
 
     private var vueltas = 0
     private var sinCliente = 0
@@ -262,9 +261,7 @@ class Envio : Service() {
         despierto = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rustwaves:envio")
             .apply { acquire(TOPE_MS) }
-        wifi = getSystemService(WifiManager::class.java)
-            .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "rustwaves:envio")
-            .apply { acquire() }
+        wifi = CandadoWifi(this, "envio")
         vueltas = 0
         sinCliente = 0
         anotado = SIN_NOTA
@@ -301,7 +298,7 @@ class Envio : Service() {
         proyeccion = null
         despierto?.release()
         despierto = null
-        wifi?.release()
+        wifi?.soltar()
         wifi = null
         Enlace.envioSilenciado = false
     }

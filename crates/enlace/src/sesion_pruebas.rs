@@ -68,24 +68,50 @@ fn el_permiso_se_junta_en_silencio_pero_con_tope() {
 // Sostener el cerrojo a través de las esperas es justo lo que se prueba.
 #[expect(clippy::await_holding_lock)]
 async fn lo_que_llega_mientras_se_autoriza_se_descarta() {
-    let s = servidor("carrera", Identidad::nueva().unwrap());
-    let i = s.invitar().unwrap();
-    let yo = Identidad::nueva().unwrap();
-    let config = configuracion_cliente(&yo, i.huella).unwrap();
-    let (_punto, conexion) = intentar(config, i.direccion).await.unwrap();
+    // La PC se arma a mano para ver, desde su lado, qué le ha llegado.
+    let identidad = Identidad::nueva().unwrap();
+    let punto = Endpoint::server(config_servidor(&identidad).unwrap(), "127.0.0.1:0".parse().unwrap()).unwrap();
+    limpiar("carrera");
+    let confianza = Confianza::cargar(&archivo("carrera")).unwrap();
+    let (pendiente, codigo) = Pendiente::nueva(Instant::now()).unwrap();
+    let estado = Arc::new(Mutex::new(Estado { confianza, pendiente: Some(pendiente), abiertas: Vec::new() }));
+    let config = configuracion_cliente(&Identidad::nueva().unwrap(), identidad.huella()).unwrap();
+    let (celular, en_pc) = tokio::join!(intentar(config, punto.local_addr().unwrap()), async {
+        punto.accept().await.unwrap().await.unwrap()
+    });
+    let (_punto, conexion) = celular.unwrap();
 
     // Con el cerrojo tomado, la autorización tarda lo que tarde un disco lento.
-    let freno = cerrojo(&s.estado);
+    let freno = cerrojo(&estado);
     let (mut envio, mut recibo) = conexion.open_bi().await.unwrap();
-    envio.write_all(&codificar(&Saludo::Emparejar(i.codigo))).await.unwrap();
+    envio.write_all(&codificar(&Saludo::Emparejar(codigo))).await.unwrap();
     envio.finish().unwrap();
-    std::thread::sleep(Duration::from_millis(200));
+    // Con el saludo entero ya en la PC, atenderlo va derecho hasta el cerrojo.
+    assert_eq!(timeout(PLAZO, envio.stopped()).await.unwrap().unwrap(), None);
+    let (empieza, empezo) = tokio::sync::oneshot::channel();
+    // En un hilo aparte: parado en el cerrojo no puede frenar a la red.
+    let atiende = tokio::task::spawn_blocking({
+        let (en_pc, estado) = (en_pc.clone(), estado.clone());
+        move || {
+            empieza.send(()).unwrap();
+            tokio::runtime::Handle::current().block_on(saludar(en_pc, &estado))
+        }
+    });
+    timeout(PLAZO, empezo).await.unwrap().unwrap();
+    // Esta pausa no puede hacerla fallar: solo da tiempo a parar en el cerrojo,
+    // para notar si algún día se tirara lo de antes sin haber autorizado aún.
+    tokio::time::sleep(Duration::from_millis(200)).await;
     conexion.send_datagram(Bytes::from_static(b"antes")).unwrap();
-    std::thread::sleep(Duration::from_millis(200));
+    let llego = async {
+        while en_pc.stats().frame_rx.datagram == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    timeout(PLAZO, llego).await.expect("«antes» no llegó a la PC");
     drop(freno);
 
-    assert_eq!(recibo.read_to_end(1).await.unwrap(), [ACEPTADO]);
-    let pc = timeout(PLAZO, s.aceptar()).await.unwrap().unwrap();
+    assert_eq!(timeout(PLAZO, recibo.read_to_end(1)).await.unwrap().unwrap(), [ACEPTADO]);
+    let pc = timeout(PLAZO, atiende).await.unwrap().unwrap().unwrap();
     conexion.send_datagram(Bytes::from_static(b"despues")).unwrap();
     assert_eq!(&timeout(PLAZO, pc.recibir()).await.unwrap().unwrap()[..], b"despues");
     limpiar("carrera");

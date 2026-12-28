@@ -24,6 +24,12 @@ fn un_identificador_inventado_o_cerrado_no_tumba_nada() {
     assert!(!puerta::enviar_musica(id, &[0; 480]));
     assert_eq!((puerta::de_pc(id), puerta::de_pc(99)), (String::new(), String::new()));
     assert_eq!(puerta::callada(99), 0);
+    for n in [99, id] {
+        puerta::obedece_cancion(n, "Spotify".into(), "x".into(), String::new(), -1, i64::MAX);
+        puerta::obedece_aparato(n, -1, true);
+        puerta::obedece_onda(n, &[], -1);
+        assert!(!puerta::obedece_mide(n));
+    }
     puerta::volvio_la_red(id);
     puerta::volvio_la_red(99);
     // Sin nombre no se pregunta a la red, pero el toque se cuenta igual.

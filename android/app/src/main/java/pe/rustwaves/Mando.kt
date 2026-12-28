@@ -63,6 +63,13 @@ class Mando : Service() {
             setSessionActivity(abrir())
             setCallback(
                 object : MediaSession.Callback() {
+                    /**
+                     * Aquí llegan las teclas, no los toques en la tarjeta. La que mandó
+                     * [Obediencia] venía de la PC: no se le devuelve.
+                     */
+                    override fun onMediaButtonEvent(tecla: Intent) =
+                        TeclaNuestra.es(SystemClock.elapsedRealtime()) || super.onMediaButtonEvent(tecla)
+
                     override fun onPlay() = pedir(OrdenPc.SEGUIR)
                     override fun onPause() = pedir(OrdenPc.PAUSAR)
                     override fun onSkipToPrevious() = pedir(OrdenPc.ANTERIOR)

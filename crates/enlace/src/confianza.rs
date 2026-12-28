@@ -28,12 +28,14 @@ impl Confianza {
             .append(true)
             .open(ruta.with_extension("lock"))?;
         bloqueo.try_lock().map_err(|_| Error::EnUso)?;
-        let huellas = match std::fs::read_to_string(ruta) {
-            Ok(texto) => leer(&texto)?,
-            Err(e) if e.kind() == ErrorKind::NotFound => HashSet::new(),
+        // Desde aquí, si algo falla, al soltar la lista el archivo queda libre.
+        let mut lista = Confianza { ruta: ruta.to_owned(), huellas: HashSet::new(), bloqueo: Some(bloqueo) };
+        match std::fs::read_to_string(ruta) {
+            Ok(texto) => lista.huellas = leer(&texto)?,
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
-        };
-        Ok(Confianza { ruta: ruta.to_owned(), huellas, bloqueo: Some(bloqueo) })
+        }
+        Ok(lista)
     }
 
     pub fn contiene(&self, h: &Huella) -> bool {
@@ -64,7 +66,11 @@ impl Confianza {
 
     /// Suelta el archivo; desde aquí ya no se escribe.
     pub(crate) fn soltar(&mut self) {
-        self.bloqueo = None;
+        if let Some(bloqueo) = self.bloqueo.take() {
+            // Cerrar no basta: en Linux un proceso recién creado guarda un
+            // instante su copia del archivo, y con ella el bloqueo.
+            let _ = bloqueo.unlock();
+        }
     }
 
     /// Escribe aparte, fuerza a disco y renombra: o queda lo viejo o lo nuevo.
@@ -84,6 +90,12 @@ impl Confianza {
     }
 }
 
+impl Drop for Confianza {
+    fn drop(&mut self) {
+        self.soltar();
+    }
+}
+
 fn leer(texto: &str) -> Result<HashSet<Huella>, Error> {
     let danado = || Error::Formato("archivo de confianza dañado");
     let mut lineas = texto.lines();
@@ -97,4 +109,29 @@ fn leer(texto: &str) -> Result<HashSet<Huella>, Error> {
         return Err(danado());
     }
     Ok(huellas)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    /// La copia hace de proceso hijo: comparte el archivo abierto, y su bloqueo,
+    /// igual que lo hereda un programa recién lanzado.
+    #[test]
+    fn al_soltar_queda_libre_aunque_un_hijo_guarde_una_copia() {
+        let ruta = std::env::temp_dir().join(format!("rustwaves-unit-{}-hijo.txt", std::process::id()));
+        let copia = |c: &Confianza| c.bloqueo.as_ref().unwrap().try_clone().unwrap();
+
+        let mut primera = Confianza::cargar(&ruta).unwrap();
+        let _hijo = copia(&primera);
+        assert!(matches!(Confianza::cargar(&ruta), Err(Error::EnUso)), "tomado mientras se usa");
+        primera.soltar();
+        let segunda = Confianza::cargar(&ruta).expect("libre tras soltar");
+
+        let _otro_hijo = copia(&segunda);
+        drop(segunda);
+        assert!(Confianza::cargar(&ruta).is_ok(), "libre al dejar de usar la lista");
+
+        let _ = std::fs::remove_file(ruta.with_extension("lock"));
+    }
 }

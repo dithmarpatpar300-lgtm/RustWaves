@@ -13,7 +13,8 @@ use eframe::egui::{
     TouchPhase, ViewportEvent, ViewportId, pos2, vec2,
 };
 use enlace::aparatos::{Aparato as Unido, Bateria, Estuche, Falta};
-use enlace::estado::{App, CAP_MUSICA_A_PC, Clase, Equipo};
+use enlace::control::{Control, Medio, Mira};
+use enlace::estado::{App, CAP_MI_MUSICA, CAP_MUSICA_A_PC, Clase, Equipo};
 use enlace::identidad::Identidad;
 use enlace::sesion::Corte;
 use enlace::voz::{
@@ -29,6 +30,7 @@ use crate::atajo::Cartel;
 use crate::fichas::Ficha;
 use crate::Aparato;
 use crate::conecta::{Categoria, Cortafuegos, Ocupante, PRIVADO, PUBLICO, Red, Regla, Revision, Sistema, UDP};
+use crate::manejada::{Cancion, Mandos, Manejada, Toque, Turno};
 use crate::motor::Llegada;
 use crate::recepcion::Aviso as Recibido;
 
@@ -69,7 +71,7 @@ impl Sistema for Fingido {
 
 struct Anota {
     vista: Rc<RefCell<Vista>>,
-    mezcla: Mezcla,
+    mezcla: Arc<Mezcla>,
     ordenes: Rc<RefCell<Vec<Orden>>>,
 }
 
@@ -78,7 +80,7 @@ impl Fuente for Anota {
         self.vista.borrow().clone()
     }
 
-    fn mezcla(&self) -> &Mezcla {
+    fn mezcla(&self) -> &Arc<Mezcla> {
         &self.mezcla
     }
 
@@ -454,6 +456,8 @@ struct Mesa {
     ventana: Ventana,
     /// Lo que cuenta el motor, para cambiarlo a mitad.
     vista: Rc<RefCell<Vista>>,
+    /// La misma que usa la ventana, para mirar qué se le dice.
+    mezcla: Arc<Mezcla>,
     ordenes: Rc<RefCell<Vec<Orden>>>,
     reloj: f64,
     /// Por dónde pasó el tabulador.
@@ -481,7 +485,8 @@ impl Mesa {
         cambiar(&mut vista);
         let vista = Rc::new(RefCell::new(vista));
         let ordenes = Rc::new(RefCell::new(Vec::new()));
-        let fuente = Anota { vista: vista.clone(), mezcla: Mezcla::nueva(Duration::ZERO), ordenes: ordenes.clone() };
+        let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));
+        let fuente = Anota { vista: vista.clone(), mezcla: mezcla.clone(), ordenes: ordenes.clone() };
         let ctx = Context::default();
         letras::poner(&ctx, Letras::default(), Muestra::Nada);
         let carpeta = std::env::temp_dir().join(format!("rustwaves-toques-{huella}"));
@@ -492,7 +497,8 @@ impl Mesa {
         // A Windows no se le pregunta nada.
         ventana.revision = Revision::con(Arc::new(Fingido::default()));
         ventana.es_usb = |_| false;
-        let mut mesa = Mesa { ctx, ventana, vista, ordenes, reloj: 0.0, pasados: Vec::new(), ordenado: Vec::new() };
+        let mut mesa =
+            Mesa { ctx, ventana, vista, mezcla, ordenes, reloj: 0.0, pasados: Vec::new(), ordenado: Vec::new() };
         mesa.cuadro(Vec::new());
         (mesa, huella)
     }
@@ -1917,7 +1923,8 @@ fn con_un_celular_que_la_busca_se_dice_y_su_ficha_sigue() {
     }
 }
 
-/// Una VPN que toma la red también cambia la dirección, y ahí no la va a encontrar.
+/// En Linux, o al irse la red en que se escuchaba, una VPN también cambia la
+/// dirección, y ahí no la va a encontrar.
 #[test]
 fn si_cambio_por_una_vpn_se_dice_que_se_apague() {
     let (mut mesa, _) = Mesa::con(|v| {
@@ -2015,6 +2022,19 @@ fn sin_cable_la_guia_se_abre_sola_una_vez() {
     mesa.tecla(Key::Escape);
     mesa.asentar();
     assert_eq!(mesa.arriba(), None);
+}
+
+/// Se busca el cable cada tanto: que falte un instante no cambia la pantalla.
+#[test]
+fn si_el_cable_ya_estaba_la_guia_solo_se_abre_hablando() {
+    let (mut mesa, _) = Mesa::con(|v| (v.cable, v.mic) = (true, Mic::Apagado));
+    mesa.asentar();
+    mesa.vista.borrow_mut().cable = false;
+    mesa.asentar();
+    assert_eq!(mesa.arriba(), None);
+    mesa.vista.borrow_mut().mic = Mic::Encendido;
+    mesa.asentar();
+    assert_eq!(mesa.arriba(), Some(Pagina::Guia));
 }
 
 /// En Linux la guía solo habla del micrófono: aún no se captura el sonido.
@@ -2321,12 +2341,6 @@ fn con_la_red_del_cable_publica_se_ofrece_cambiarla() {
         mesa.cuadro(Vec::new());
         assert!(matches!(mesa.mandado().as_slice(), [Orden::Entendido]));
     }
-}
-
-/// La dirección de la propia PC no es la de ningún celular.
-#[test]
-fn la_direccion_propia_no_es_un_celular_por_usb() {
-    assert!(!super::cable::es_usb("127.0.0.1".parse().unwrap()));
 }
 
 /// Sigue pasando cuadros mientras contesta el hilo que pregunta.
@@ -3143,4 +3157,680 @@ fn cerrar_la_ventana_no_pierde_un_olvido_confirmado() {
     assert!(mesa.ventana.olvidando.is_some() && mesa.mandado().is_empty());
     mesa.cerrar();
     assert!(matches!(mesa.mandado().as_slice(), [Orden::Olvidar(h), ..] if *h == huella));
+}
+
+/// La música del celular, sonando y con todo lo que se le puede pedir.
+const SONANDO: Mandos = Mandos {
+    suena: true,
+    pausa: true,
+    anterior: true,
+    siguiente: true,
+    volumen: Some(60),
+    pasos: 0,
+    ondas: false,
+    callo: false,
+};
+/// La esquina de la ficha de «Parlante», y el centro de la tira de «Micrófono».
+const FICHA: Pos2 = pos2(480.0, 248.0);
+const TIRA: f32 = 420.0;
+
+/// La ventana en esa pestaña, con la música del celular así y nada sonando aquí.
+fn mesa_de_musica(pestana: Pestana, manejada: Manejada) -> Mesa {
+    let (mut mesa, _) = Mesa::con(|v| (v.mic, v.manejada) = (Mic::Apagado, manejada));
+    mesa.ventana.pestana = pestana;
+    mesa.asentar();
+    mesa
+}
+
+#[test]
+fn la_ficha_dice_cada_estado_en_el_sitio_de_la_maqueta() {
+    let pausa = Manejada::Hay(Mandos { suena: false, ..SONANDO });
+    let callo = Manejada::Hay(Mandos { suena: false, callo: true, ..SONANDO });
+    let casos = [
+        (
+            Manejada::Hay(SONANDO),
+            ["Suena música en tu celular", "60 %"],
+            ["Your phone is playing music", "60%"],
+            [36.0, 146.0],
+        ),
+        (pausa, ["Música en pausa", "60 %"], ["Music paused", "60%"], [36.0, 146.0]),
+        (
+            callo,
+            ["Tu celular no respondió", "Abre ahí la app de música."],
+            ["Your phone didn’t respond", "Open the music app on it."],
+            [27.0, 46.0],
+        ),
+        (
+            Manejada::NadaSuena,
+            ["Nada suena en tu celular", "Pon una canción y aparecerá aquí."],
+            ["Nothing playing on your phone", "Play a song and it shows up here."],
+            [27.0, 46.0],
+        ),
+        (
+            Manejada::Apagada,
+            ["Abre RustWaves en el celular:", "Ajustes › Desde la PC."],
+            ["Open RustWaves on the phone:", "Settings › From the PC."],
+            [39.0, 55.0],
+        ),
+        (
+            Manejada::DeAntes,
+            ["Maneja la música del celular", "Antes, actualiza la app del celular."],
+            ["Control the phone’s music", "First, update the app on the phone."],
+            [27.0, 46.0],
+        ),
+    ];
+    for (manejada, es, en, alturas) in casos {
+        for (idioma, dice) in [(Idioma::Es, es), (Idioma::En, en)] {
+            let mut mesa = mesa_de_musica(Pestana::Parlante, manejada);
+            mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+            for (que, y) in dice.into_iter().zip(alturas) {
+                let caja = caja_de(&mut mesa, que);
+                let en_su_lado = if que.starts_with("60") { caja.max.x - 748.0 } else { caja.min.x - 552.0 };
+                let alto = caja.center().y - FICHA.y - y;
+                // La caja es la de la tinta: las letras que bajan la corren un poco.
+                assert!(en_su_lado.abs() < 2.0 && alto.abs() < 3.5, "«{que}» {caja:?}");
+            }
+            sin_montarse(&mut mesa, &format!("{manejada:?} {idioma:?}"));
+            assert!(mesa.proximo_cuadro() > CUADRO, "quieta no se redibuja");
+        }
+    }
+    // Sin nada que contar, o sin conexión, no hay ficha.
+    let mut mesa = mesa_de_musica(Pestana::Parlante, Manejada::Nada);
+    let vacia = mesa.escrito().len();
+    let mut mesa = mesa_de_musica(Pestana::Parlante, Manejada::Hay(SONANDO));
+    assert_eq!(mesa.escrito().len(), vacia + 2);
+    mesa.vista.borrow_mut().conexion = Conexion::Perdida;
+    mesa.asentar();
+    assert!(!mesa.se_lee("Suena música"));
+    // Con su sonido en la PC no hay volumen: ya está el de la izquierda.
+    let mut mesa = mesa_de_musica(Pestana::Parlante, Manejada::Hay(Mandos { volumen: None, ..SONANDO }));
+    assert!(mesa.se_lee("Suena música en tu celular") && !mesa.se_lee("60"));
+}
+
+/// La Vista con esa canción del celular, y con la música así.
+fn con_cancion(v: &mut Vista, m: Mandos, [titulo, artista, programa]: [&str; 3], dura: u32) {
+    let (programa, titulo, artista) = (programa.into(), titulo.into(), artista.into());
+    let medio = Medio { id: 1, suena: m.suena, va: dura / 4, dura, programa, titulo, artista, ..Medio::default() };
+    (v.manejada, v.cancion) = (Manejada::Hay(m), Some(Arc::new(Cancion::nueva(medio))));
+}
+
+const MAREA: [&str; 3] = ["Marea alta", "Los Faros", "Spotify"];
+
+#[test]
+fn la_ficha_dice_que_cancion_es_y_por_donde_va() {
+    let pausa = Mandos { suena: false, ..SONANDO };
+    // Lo que se sabe, lo que dice y a qué altura.
+    let casos = [
+        (SONANDO, MAREA, vec![("Marea alta", 27.0), ("Los Faros · Spotify", 46.0)]),
+        (SONANDO, ["Marea alta", "", "Spotify"], vec![("Marea alta", 27.0), ("Spotify", 46.0)]),
+        (SONANDO, ["Marea alta", "Los Faros", ""], vec![("Marea alta", 27.0), ("Los Faros", 46.0)]),
+        (SONANDO, ["Marea alta", "", ""], vec![("Marea alta", 36.0)]),
+        (SONANDO, ["", "", "YouTube"], vec![("YouTube", 27.0), ("Suena en tu celular", 46.0)]),
+        (pausa, MAREA, vec![("Marea alta", 27.0), ("Los Faros · Spotify", 46.0)]),
+        (pausa, ["", "", "YouTube"], vec![("Música en pausa", 36.0)]),
+        (Mandos { callo: true, ..pausa }, MAREA, vec![("Tu celular no respondió", 27.0)]),
+    ];
+    for (mandos, sabe, dice) in casos {
+        let mut mesa = mesa_de_musica(Pestana::Parlante, Manejada::Nada);
+        con_cancion(&mut mesa.vista.borrow_mut(), mandos, sabe, 200_000);
+        mesa.asentar();
+        for (que, y) in dice.into_iter().chain([("0:50", 96.0), ("3:20", 96.0), ("60 %", 174.0)]) {
+            let caja = caja_de(&mut mesa, que);
+            assert!((caja.center().y - FICHA.y - y).abs() < 3.5, "«{que}» {caja:?}");
+        }
+        sin_montarse(&mut mesa, &format!("{sabe:?}"));
+        assert!(mesa.proximo_cuadro() > CUADRO, "sin ondas, solo al cambiar el tiempo");
+        // Los botones bajan con el tiempo.
+        mesa.tocar(FICHA.x + 88.0, FICHA.y + 124.0);
+        assert!(matches!(mesa.mandado().as_slice(), [Orden::Tocar(Toque::Anterior)]));
+        // El tiempo no se toca.
+        mesa.tocar(FICHA.x + 200.0, FICHA.y + 76.0);
+        assert!(mesa.mandado().is_empty());
+    }
+    // Una hora larga, y lo que no cabe acaba en puntos dentro de su sitio.
+    let larga = "Un nombre muy largo que no cabe de ninguna manera en la ficha";
+    let mut mesa = mesa_de_musica(Pestana::Parlante, Manejada::Nada);
+    con_cancion(&mut mesa.vista.borrow_mut(), SONANDO, [larga; 3], 5_054_000);
+    mesa.asentar();
+    assert!(mesa.se_lee("1:24:14") && mesa.se_lee("21:03"));
+    let suyos: Vec<_> = mesa.escrito().into_iter().filter(|(t, c)| t.starts_with("Un nombre") && c.min.x > 480.0).collect();
+    assert!(suyos.len() == 2 && suyos.iter().all(|(_, c)| c.max.x <= 748.5), "{suyos:?}");
+}
+
+/// La ficha más alta cabe entera antes del botón del pie; con un aviso no está.
+#[test]
+fn la_ficha_mas_alta_no_llega_al_boton_del_pie() {
+    let mut mesa = mesa_de_musica(Pestana::Parlante, Manejada::Nada);
+    con_cancion(&mut mesa.vista.borrow_mut(), Mandos { ondas: true, ..SONANDO }, MAREA, 200_000);
+    mesa.asentar();
+    // El botón mide 36, con su texto en medio, y se le dejan 8: la caja del texto
+    // es la de su tinta, que baja un poco más.
+    let pie = caja_de(&mut mesa, "Emparejar otro celular").center().y - 18.0;
+    assert!((pie - (FICHA.y + 196.0) - 8.0).abs() < 3.5, "{pie}");
+    for avisar in AVISOS {
+        let mut mesa = mesa_de_musica(Pestana::Parlante, Manejada::Nada);
+        con_cancion(&mut mesa.vista.borrow_mut(), Mandos { ondas: true, ..SONANDO }, MAREA, 200_000);
+        avisar(&mut mesa.vista.borrow_mut());
+        mesa.asentar();
+        assert!(!mesa.se_lee("Marea alta"));
+    }
+}
+
+#[test]
+fn las_ondas_se_piden_y_se_mueven_solo_mientras_se_ven() {
+    let (mut mesa, _) = Mesa::con(|v| v.mic = Mic::Apagado);
+    let turno = que_se_deja(&mesa);
+    turno.oir(&Control::Permiso { puede: true, visto: 0, caso: enlace::control::Caso::Espera });
+    let pide = |mesa: &mut Mesa| {
+        mesa.cuadro(Vec::new());
+        matches!(turno.latido(), Some(Control::Mirar { baile: true, .. }))
+    };
+    let anima = plataforma::animaciones();
+    let ondas = Mandos { ondas: true, ..SONANDO };
+    for dura in [200_000, 0] {
+        con_cancion(&mut mesa.vista.borrow_mut(), ondas, MAREA, dura);
+        mesa.ventana.pestana = Pestana::Voz;
+        assert!(!pide(&mut mesa), "la tira no las enseña");
+        mesa.ventana.pestana = Pestana::Parlante;
+        assert_eq!(pide(&mut mesa), anima);
+        assert_eq!(mesa.proximo_cuadro() <= CUADRO, anima);
+        // Con su sonido en la PC, las mide ella.
+        mesa.mezcla.fijar_llega_musica(true);
+        assert!(!pide(&mut mesa));
+        mesa.mezcla.fijar_llega_musica(false);
+        // En pausa ni se piden ni se repinta.
+        con_cancion(&mut mesa.vista.borrow_mut(), Mandos { suena: false, ..ondas }, MAREA, dura);
+        mesa.asentar();
+        assert!(!pide(&mut mesa) && mesa.proximo_cuadro() > CUADRO);
+        // Ni si el celular no puede medirlas.
+        con_cancion(&mut mesa.vista.borrow_mut(), SONANDO, MAREA, dura);
+        mesa.asentar();
+        assert!(!pide(&mut mesa) && mesa.proximo_cuadro() > CUADRO);
+    }
+    con_cancion(&mut mesa.vista.borrow_mut(), ondas, MAREA, 0);
+    mesa.cuadro(Vec::new());
+    mesa.ventana.esconder(&mesa.ctx.clone());
+    assert!(!pide(&mut mesa) && !pide(&mut mesa), "escondida");
+}
+
+#[test]
+fn al_cambiar_de_cancion_el_titulo_se_cruza() {
+    let mut mesa = mesa_de_musica(Pestana::Parlante, Manejada::Nada);
+    con_cancion(&mut mesa.vista.borrow_mut(), SONANDO, MAREA, 200_000);
+    mesa.asentar();
+    // La misma, que saltó: nada que cruzar.
+    con_cancion(&mut mesa.vista.borrow_mut(), SONANDO, MAREA, 100_000);
+    mesa.cuadro(Vec::new());
+    let veces = |mesa: &mut Mesa, que: &str| mesa.escrito().iter().filter(|(t, _)| t == que).count();
+    assert_eq!(veces(&mut mesa, "Marea alta"), 1);
+    con_cancion(&mut mesa.vista.borrow_mut(), SONANDO, ["Otra", "Los Faros", "Spotify"], 100_000);
+    mesa.cuadro(Vec::new());
+    let cruza = usize::from(plataforma::animaciones());
+    assert_eq!((veces(&mut mesa, "Marea alta"), veces(&mut mesa, "Otra")), (cruza, 1));
+    assert_eq!(veces(&mut mesa, "Los Faros · Spotify"), 1, "lo que no cambia no parpadea");
+    mesa.asentar();
+    assert_eq!((veces(&mut mesa, "Marea alta"), veces(&mut mesa, "Otra")), (0, 1));
+}
+
+#[test]
+fn el_volumen_del_celular_va_a_sus_pasos_y_no_se_repite() {
+    let manda = |mesa: &mut Mesa| -> Vec<u8> {
+        let suyo = |o: Orden| if let Orden::Tocar(Toque::Volumen(n)) = o { Some(n) } else { None };
+        mesa.mandado().into_iter().filter_map(suyo).collect()
+    };
+    let y = FICHA.y + 146.0;
+    let mut mesa = mesa_de_musica(Pestana::Parlante, Manejada::Hay(Mandos { pasos: 15, ..SONANDO }));
+    mesa.tocar(FICHA.x + 128.0, y);
+    assert_eq!(manda(&mut mesa), [53], "ocho de quince");
+    mesa.tecla(Key::ArrowRight);
+    assert_eq!(manda(&mut mesa), [60]);
+    // Otro redondeo del mismo paso no lo manda otra vez.
+    mesa.vista.borrow_mut().manejada = Manejada::Hay(Mandos { pasos: 15, volumen: Some(54), ..SONANDO });
+    mesa.ventana.pedido_en_ficha = None;
+    mesa.tocar(FICHA.x + 128.0, y);
+    assert!(manda(&mut mesa).is_empty());
+
+    // Con el ratón quieto y un celular que no hace caso, una sola vez.
+    let mut mesa = mesa_de_musica(Pestana::Parlante, Manejada::Hay(SONANDO));
+    let en = pos2(FICHA.x + 128.0, y);
+    mesa.cuadro(vec![Event::PointerMoved(en)]);
+    let boton = |pressed| Event::PointerButton {
+        pos: en,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    mesa.cuadro(vec![boton(true)]);
+    for _ in 0..3 {
+        mesa.ventana.pedido_en_ficha = None;
+        mesa.cuadro(Vec::new());
+    }
+    mesa.cuadro(vec![boton(false)]);
+    assert_eq!(manda(&mut mesa), [50]);
+}
+
+/// Con las letras que se pueden elegir, y con las más anchas que haya, ninguno
+/// de sus textos se corta, se monta ni se sale de su sitio.
+#[test]
+fn lo_de_la_musica_cabe_entero_con_cualquier_letra() {
+    let mas = |l: Letras, p| l.paso(p, 2).expect("de fábrica se puede subir dos");
+    let grandes = letras::Parte::TODAS.into_iter().fold(Letras::default(), mas);
+    let mut casos = vec![
+        ("fábrica", Letras::default()),
+        ("serifa", Letras::default().con_estilo(letras::Estilo::Serifa)),
+        ("todo +2", grandes),
+    ];
+    let anchas = ["Verdana", "Courier New", "DejaVu Sans", "DejaVu Sans Mono"];
+    for ancha in letras::instaladas().into_iter().filter(|n| anchas.contains(n)) {
+        let otra = |l: Letras, p| l.con_fuente(p, letras::Fuente::Otra(ancha)).con_peso(p, 700).con_cursiva(p, true);
+        casos.push((ancha, letras::Parte::TODAS.into_iter().fold(grandes, otra)));
+    }
+    assert!(casos.len() > 3, "no hay ninguna ancha con que probar");
+    let lleno = Mandos { volumen: Some(100), ..SONANDO };
+    let pausa = Mandos { suena: false, ..lleno };
+    let estados = [
+        Manejada::Hay(lleno),
+        Manejada::Hay(pausa),
+        Manejada::Hay(Mandos { callo: true, ..pausa }),
+        Manejada::NadaSuena,
+        Manejada::Apagada,
+        Manejada::DeAntes,
+    ];
+    let mut fallos = Vec::new();
+    for (nombre, letras) in casos {
+        for idioma in [Idioma::Es, Idioma::En] {
+            let t = idioma.textos().musica;
+            let cien = format!("100{}", idioma.textos().por_ciento);
+            let sueltos = [t.tira, t.suena, t.en_pausa, &cien];
+            let suyos = [&sueltos[..], &t.nada, &t.callo, &t.sin_permiso, &t.de_antes].concat();
+            for (pestana, manejada) in
+                estados.map(|m| (Pestana::Parlante, m)).into_iter().chain([(Pestana::Voz, estados[0])])
+            {
+                let mut mesa = mesa_de_musica(pestana, manejada);
+                mesa.ventana.ajustes = Ajustes { letras, ..Ajustes::de_fabrica(idioma) };
+                mesa.asentar();
+                // Lo que hay entre la carátula y el borde, o el botón de pausa.
+                let sitio = match pestana {
+                    Pestana::Voz => Rect::from_min_max(pos2(529.0, 397.0), pos2(684.0, 443.0)),
+                    _ => Rect::from_min_max(pos2(551.0, 249.0), pos2(759.0, 415.0)),
+                };
+                let escrito = mesa.escrito();
+                let de_la_musica: Vec<_> =
+                    escrito.iter().filter(|(t, caja)| suyos.contains(&t.as_str()) && caja.min.x > 480.0).collect();
+                let espera = match manejada {
+                    _ if pestana == Pestana::Voz => 1,
+                    Manejada::Apagada => 3,
+                    Manejada::Hay(m) if m.callo => 3,
+                    _ => 2,
+                };
+                let donde = format!("{nombre} {idioma:?} {manejada:?}");
+                if de_la_musica.len() != espera {
+                    fallos.push(format!("{donde}: se leen {de_la_musica:?}"));
+                }
+                for (i, (que, caja)) in de_la_musica.iter().enumerate() {
+                    if !sitio.contains_rect(*caja) {
+                        fallos.push(format!("{donde}: «{que}» se sale {caja:?}"));
+                    }
+                    if de_la_musica[i + 1..].iter().any(|(_, otra)| caja.shrink(1.0).intersects(*otra)) {
+                        fallos.push(format!("{donde}: «{que}» pisa a otro"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(fallos.is_empty(), "{}", fallos.join("\n"));
+}
+
+#[test]
+fn los_botones_y_el_volumen_de_la_ficha_mandan_lo_suyo() {
+    let en_la_ficha = |mesa: &mut Mesa, x: f32, y: f32| {
+        mesa.tocar(FICHA.x + x, FICHA.y + y);
+        mesa.mandado()
+    };
+    let botones = [(88.0, Toque::Anterior), (140.0, Toque::Pausar), (192.0, Toque::Siguiente)];
+    let mut mesa = mesa_de_musica(Pestana::Parlante, Manejada::Hay(SONANDO));
+    for (x, espera) in botones {
+        let mandado = en_la_ficha(&mut mesa, x, 94.0);
+        assert!(matches!(mandado.as_slice(), [Orden::Tocar(t)] if *t == espera), "{espera:?}");
+    }
+    // Con la barra a la mitad, y luego con las flechas.
+    let mandado = en_la_ficha(&mut mesa, 128.0, 146.0);
+    assert!(matches!(mandado.as_slice(), [Orden::Tocar(Toque::Volumen(50))]));
+    assert!(mesa.se_lee("50"), "no espera al celular para moverse");
+    mesa.tecla(Key::ArrowRight);
+    assert!(matches!(mesa.mandado().as_slice(), [Orden::Tocar(Toque::Volumen(55))]));
+
+    mesa.vista.borrow_mut().manejada = Manejada::Hay(Mandos { suena: false, ..SONANDO });
+    assert!(matches!(en_la_ficha(&mut mesa, 140.0, 94.0).as_slice(), [Orden::Tocar(Toque::Seguir)]));
+    // Uno apagado no manda nada.
+    let apagados = Mandos { pausa: false, anterior: false, siguiente: false, ..SONANDO };
+    mesa.vista.borrow_mut().manejada = Manejada::Hay(apagados);
+    for (x, _) in botones {
+        assert!(en_la_ficha(&mut mesa, x, 94.0).is_empty());
+    }
+}
+
+#[test]
+fn la_tira_va_solo_en_microfono_y_solo_con_algo_que_manejar() {
+    let mut mesa = mesa_de_musica(Pestana::Voz, Manejada::Hay(SONANDO));
+    let caja = caja_de(&mut mesa, "Música del celular");
+    assert!((caja.min.x - 530.0).abs() < 2.0 && (caja.center().y - TIRA).abs() < 2.5, "{caja:?}");
+    for (x, espera) in [(700.0, Toque::Pausar), (736.0, Toque::Siguiente)] {
+        mesa.tocar(x, TIRA);
+        assert!(matches!(mesa.mandado().as_slice(), [Orden::Tocar(t)] if *t == espera), "{espera:?}");
+    }
+    // Con canción, el título y el artista; sin ella, la app.
+    con_cancion(&mut mesa.vista.borrow_mut(), SONANDO, MAREA, 200_000);
+    mesa.asentar();
+    for (que, y) in [("Marea alta", 412.0), ("Los Faros", 429.0)] {
+        let caja = caja_de(&mut mesa, que);
+        assert!((caja.min.x - 530.0).abs() < 2.0 && (caja.center().y - y).abs() < 3.0, "«{que}» {caja:?}");
+    }
+    con_cancion(&mut mesa.vista.borrow_mut(), SONANDO, ["", "", "YouTube"], 0);
+    mesa.asentar();
+    assert!((caja_de(&mut mesa, "YouTube").center().y - TIRA).abs() < 3.0);
+    assert!(!mesa.se_lee("Música del celular"));
+    mesa.vista.borrow_mut().cancion = None;
+    mesa.asentar();
+    mesa.ventana.pestana = Pestana::Senal;
+    assert!(!mesa.se_lee("Música del celular"), "«Señal» no cambia");
+    for otra in [Manejada::Nada, Manejada::DeAntes, Manejada::Apagada, Manejada::NadaSuena] {
+        let mut mesa = mesa_de_musica(Pestana::Voz, otra);
+        assert!(!mesa.se_lee("Música del celular"), "{otra:?}");
+    }
+}
+
+#[test]
+fn lo_de_la_musica_se_maneja_con_el_teclado() {
+    for (pestana, id, espera, en) in [
+        (Pestana::Parlante, "musica-anterior", Toque::Anterior, pos2(568.0, 342.0)),
+        (Pestana::Parlante, "musica-pausa", Toque::Pausar, pos2(620.0, 342.0)),
+        (Pestana::Parlante, "musica-siguiente", Toque::Siguiente, pos2(672.0, 342.0)),
+        (Pestana::Voz, "tira-pausa", Toque::Pausar, pos2(700.0, TIRA)),
+        (Pestana::Voz, "tira-siguiente", Toque::Siguiente, pos2(736.0, TIRA)),
+    ] {
+        let mut mesa = mesa_de_musica(pestana, Manejada::Hay(SONANDO));
+        mesa.tabular_hasta(id);
+        assert!(mesa.aro().is_some_and(|a| a.center() == en), "{id}: {:?}", mesa.aro());
+        mesa.tecla(Key::Enter);
+        assert!(matches!(mesa.mandado().as_slice(), [Orden::Tocar(t)] if *t == espera), "{id}");
+    }
+    let mut mesa = mesa_de_musica(Pestana::Parlante, Manejada::Hay(SONANDO));
+    mesa.tabular_hasta("musica-volumen");
+}
+
+/// Los tres avisos que caen en el sitio de la ficha.
+const AVISOS: [fn(&mut Vista); 3] = [
+    |v| v.por_cable = true,
+    |v| (v.llegada, v.volumen_musica) = (Llegada::Negada(String::new()), 80),
+    |v| (v.mic, v.parlante, v.oido) = (Mic::Encendido, true, true),
+];
+
+#[test]
+fn si_un_aviso_ocupa_el_sitio_manda_y_la_ficha_vuelve() {
+    for (n, avisar) in AVISOS.into_iter().enumerate() {
+        let mut mesa = mesa_de_musica(Pestana::Parlante, Manejada::Hay(SONANDO));
+        let antes = mesa.vista.borrow().clone();
+        avisar(&mut mesa.vista.borrow_mut());
+        // Al instante: a medio irse quedaría debajo del aviso.
+        assert!(!mesa.se_lee("Suena música en tu celular"), "{n}");
+        sin_montarse(&mut mesa, &format!("aviso {n}"));
+        *mesa.vista.borrow_mut() = antes;
+        mesa.asentar();
+        assert!(mesa.se_lee("Suena música en tu celular"), "{n}");
+    }
+    // El del cable en «Micrófono» acaba antes de la tira.
+    let (mut mesa, _) = Mesa::con(|v| (v.por_cable, v.manejada) = (true, Manejada::Hay(SONANDO)));
+    assert!(mesa.se_lee("Windows suena por") && mesa.se_lee("Música del celular"));
+    sin_montarse(&mut mesa, "aviso y tira");
+}
+
+#[test]
+fn la_ficha_y_la_tira_asoman_y_se_van_sin_mover_lo_demas() {
+    // Cuánto se ve de ese texto, de 0 a 1.
+    let se_ve = |mesa: &mut Mesa, que: &str| {
+        let entrada = mesa.entrada(Vec::new());
+        let ventana = &mut mesa.ventana;
+        let mut salida = mesa.ctx.run_ui(entrada, |ui| ventana.dibujar(ui));
+        salida.textures_delta.clear();
+        let suyo = salida.shapes.iter().find_map(|c| match &c.shape {
+            Shape::Text(t) if t.galley.text() == que => {
+                let tinta = t.galley.rows.iter().flat_map(|f| &f.visuals.mesh.vertices);
+                tinta.map(|v| f32::from(v.color.a()) / 255.0).reduce(f32::max)
+            }
+            _ => None,
+        });
+        suyo.unwrap_or(0.0)
+    };
+    for (pestana, que) in [(Pestana::Parlante, "Suena música en tu celular"), (Pestana::Voz, "Música del celular")] {
+        let mut mesa = mesa_de_musica(pestana, Manejada::Nada);
+        // Los vacíos no tienen caja que comparar.
+        let con_letras = |mesa: &mut Mesa| {
+            let mut escrito = mesa.escrito();
+            escrito.retain(|(texto, _)| !texto.is_empty());
+            escrito
+        };
+        let antes = con_letras(&mut mesa);
+        for (manejada, queda) in [(Manejada::Hay(SONANDO), 1.0), (Manejada::Nada, 0.0)] {
+            mesa.vista.borrow_mut().manejada = manejada;
+            // Cuadros de 0,05 s: a los tres sigue de camino y a los cinco ya está.
+            let pasos: Vec<f32> = (0..6).map(|_| se_ve(&mut mesa, que)).collect();
+            if plataforma::animaciones() {
+                assert!(pasos[..3].iter().all(|p| *p > 0.0 && *p < 1.0), "{que}: {pasos:?}");
+            } else {
+                assert_eq!(pasos[0], queda, "de golpe");
+            }
+            assert_eq!(pasos[5], queda, "{que}: {pasos:?}");
+            let ahora = con_letras(&mut mesa);
+            assert!(antes.iter().all(|texto| ahora.contains(texto)), "algo se movió");
+        }
+        assert_eq!(con_letras(&mut mesa).len(), antes.len());
+        // Al llegar a la pestaña ya está puesta: no asoma otra vez.
+        mesa.ventana.pestana = Pestana::Senal;
+        mesa.cuadro(Vec::new());
+        mesa.vista.borrow_mut().manejada = Manejada::Hay(SONANDO);
+        mesa.cuadro(Vec::new());
+        mesa.ventana.pestana = pestana;
+        assert_eq!(se_ve(&mut mesa, que), 1.0);
+        // Y lo que ya se fue no se ve irse.
+        mesa.ventana.pestana = Pestana::Senal;
+        mesa.cuadro(Vec::new());
+        mesa.vista.borrow_mut().manejada = Manejada::Nada;
+        mesa.cuadro(Vec::new());
+        mesa.ventana.pestana = pestana;
+        assert_eq!(se_ve(&mut mesa, que), 0.0);
+    }
+}
+
+/// Sin que se mire, el celular no cuenta nada: se dice que se mira aunque aún no
+/// haya ficha, y se deja de decir en cuanto su sitio no se ve.
+#[test]
+fn se_dice_al_celular_solo_mientras_se_ve_el_sitio() {
+    let (mut mesa, _) = Mesa::nueva();
+    let turno = Turno::nuevo(mesa.mezcla.clone());
+    let version = Version { mayor: 0, menor: 6, parche: 5 };
+    turno.equipo(Some(Equipo { version, capacidades: CAP_MI_MUSICA, android: 0 }));
+    let mira = |mesa: &mut Mesa| {
+        mesa.cuadro(Vec::new());
+        matches!(turno.latido(), Some(Control::Mirar { que: Mira::Hoja, .. }))
+    };
+    assert!(mira(&mut mesa), "en «Micrófono», sin nada aún");
+    mesa.ventana.pestana = Pestana::Senal;
+    assert!(!mira(&mut mesa), "en «Señal»");
+    mesa.ventana.pestana = Pestana::Parlante;
+    assert!(mira(&mut mesa), "en «Parlante», sin nada aún");
+    mesa.vista.borrow_mut().por_cable = true;
+    assert!(!mira(&mut mesa), "la tapa el aviso");
+    mesa.vista.borrow_mut().por_cable = false;
+    mesa.ventana.sitio = Sitio::Celulares;
+    assert!(!mira(&mut mesa), "en «Celulares»");
+    mesa.ventana.sitio = Sitio::Voz;
+    mesa.mirar(&[Pagina::Guia]);
+    assert!(!mira(&mut mesa), "bajo la ayuda");
+    mesa.mirar(&[]);
+    assert!(mira(&mut mesa));
+
+    // Escondida, también en el último cuadro que se dibuja.
+    mesa.ventana.esconder(&mesa.ctx.clone());
+    assert!(!mira(&mut mesa) && !mira(&mut mesa), "escondida");
+    mesa.ventana.escondida = false;
+    assert!(mira(&mut mesa));
+
+    // Minimizada no se dibuja: solo corre lo que se atiende en cada pase.
+    let mut entrada = mesa.entrada(Vec::new());
+    entrada.viewports.entry(ViewportId::ROOT).or_default().minimized = Some(true);
+    let ventana = &mut mesa.ventana;
+    mesa.ctx.run_ui(entrada, |ui| ventana.seguir(ui.ctx())).textures_delta.clear();
+    assert!(matches!(turno.latido(), Some(Control::Mirar { que: Mira::Nada, .. })), "minimizada");
+}
+
+/// Un celular de verdad conectado a esa mesa, que se deja manejar.
+fn que_se_deja(mesa: &Mesa) -> Turno {
+    let turno = Turno::nuevo(mesa.mezcla.clone());
+    let version = Version { mayor: 0, menor: 6, parche: 5 };
+    turno.equipo(Some(Equipo { version, capacidades: CAP_MI_MUSICA, android: 0 }));
+    turno
+}
+
+/// Si a ese celular se le dice que se le está mirando.
+fn le_miran(turno: &Turno) -> bool {
+    matches!(turno.latido(), Some(Control::Mirar { que: Mira::Hoja, .. }))
+}
+
+#[test]
+fn con_el_menu_abierto_el_celular_cuenta_aunque_no_haya_ventana() {
+    let (mut mesa, reloj) = Mesa::con_reloj(|v| (v.mic, v.manejada) = (Mic::Apagado, Manejada::Hay(SONANDO)));
+    mesa.ventana.escondida = true;
+    let turno = que_se_deja(&mesa);
+    mesa.cuadro(Vec::new());
+    assert!(!le_miran(&turno));
+    reloj.pedidos.borrow_mut().push(Evento::Menu(LUGAR));
+    mesa.cuadro(Vec::new());
+    assert!(le_miran(&turno), "abierto");
+    // Abrirlo otra vez en otro sitio no lo deja sin mirar.
+    reloj.pedidos.borrow_mut().push(Evento::Menu(LUGAR));
+    mesa.cuadro(Vec::new());
+    assert!(le_miran(&turno));
+    mesa.ventana.elegir_en_el_menu("Abrir RustWaves");
+    mesa.cuadro(Vec::new());
+    mesa.ventana.escondida = true;
+    mesa.cuadro(Vec::new());
+    assert!(mesa.ventana.menu.is_none() && !le_miran(&turno), "cerrado");
+}
+
+/// Unos controles de mentira: apuntan lo que se les pone y piden lo que se deje.
+#[derive(Clone, Default)]
+struct ControlesFalsos {
+    puestos: Rc<RefCell<Vec<Option<Puestos>>>>,
+    pedidos: Rc<RefCell<Vec<Toque>>>,
+}
+
+impl Controles for ControlesFalsos {
+    fn poner(&self, que: Option<Puestos>) {
+        self.puestos.borrow_mut().push(que);
+    }
+
+    fn toque(&self) -> Option<Toque> {
+        self.pedidos.borrow_mut().pop()
+    }
+}
+
+/// Una mesa escondida con sus controles, y con la música del celular así.
+fn mesa_con_controles(manejada: Manejada) -> (Mesa, ControlesFalsos) {
+    let (mut mesa, _) = Mesa::con_reloj(|v| (v.mic, v.manejada) = (Mic::Apagado, manejada));
+    let controles = ControlesFalsos::default();
+    mesa.ventana.escondida = true;
+    mesa.ventana = mesa.ventana.con_controles(Box::new(controles.clone()));
+    mesa.cuadro(Vec::new());
+    (mesa, controles)
+}
+
+#[test]
+fn los_controles_van_solo_mientras_haya_algo_que_manejar() {
+    let ultimo = |c: &ControlesFalsos| c.puestos.borrow().last().cloned().flatten();
+    let mandos = Mandos { volumen: None, ..SONANDO };
+    let puestos = Puestos { titulo: "Música del celular".into(), artista: "Uno".into(), mandos };
+    let (mut mesa, controles) = mesa_con_controles(Manejada::Nada);
+    let poner = |mesa: &mut Mesa, manejada| {
+        mesa.vista.borrow_mut().manejada = manejada;
+        mesa.cuadro(Vec::new());
+    };
+    for sin in [Manejada::DeAntes, Manejada::Apagada, Manejada::NadaSuena] {
+        poner(&mut mesa, sin);
+        assert!(controles.puestos.borrow().is_empty(), "{sin:?}: ni ponerlos ni quitarlos");
+    }
+    poner(&mut mesa, Manejada::Hay(SONANDO));
+    assert_eq!(*controles.puestos.borrow(), [Some(puestos.clone())]);
+    // Que cambie el volumen, que ahí no sale, no los toca.
+    poner(&mut mesa, Manejada::Hay(Mandos { volumen: Some(10), ..SONANDO }));
+    assert_eq!(controles.puestos.borrow().len(), 1);
+    let pausa = Mandos { suena: false, ..mandos };
+    poner(&mut mesa, Manejada::Hay(pausa));
+    assert_eq!(ultimo(&controles).map(|p| p.mandos), Some(pausa), "en pausa siguen");
+    mesa.ventana.ajustes.idioma = Idioma::En;
+    mesa.cuadro(Vec::new());
+    assert_eq!(ultimo(&controles).map(|p| p.titulo).as_deref(), Some("Phone music"));
+
+    // Con canción, su título y su artista; lo que no se sabe, con el celular. Que
+    // avance, que calle o que sus pasos sean otros no es nada nuevo.
+    for (sabe, dice) in [
+        (MAREA, ["Marea alta", "Los Faros"]),
+        (["Marea alta", "", "Spotify"], ["Marea alta", "Uno"]),
+        (["", "", "Spotify"], ["Spotify", "Uno"]),
+    ] {
+        con_cancion(&mut mesa.vista.borrow_mut(), SONANDO, sabe, 200_000);
+        mesa.cuadro(Vec::new());
+        let puesto = ultimo(&controles).unwrap();
+        assert_eq!([&puesto.titulo, &puesto.artista], dice);
+        let van = controles.puestos.borrow().len();
+        con_cancion(&mut mesa.vista.borrow_mut(), Mandos { ondas: true, pasos: 15, ..SONANDO }, sabe, 100_000);
+        mesa.cuadro(Vec::new());
+        assert_eq!(controles.puestos.borrow().len(), van);
+    }
+    mesa.vista.borrow_mut().cancion = None;
+
+    // Se quitan sin permiso, sin ningún botón que valga y sin conexión.
+    let nada_vale = Mandos { pausa: false, anterior: false, siguiente: false, ..SONANDO };
+    for sin in [Manejada::Apagada, Manejada::Hay(nada_vale)] {
+        poner(&mut mesa, sin);
+        assert_eq!(ultimo(&controles), None, "{sin:?}");
+        poner(&mut mesa, Manejada::Hay(SONANDO));
+        assert!(ultimo(&controles).is_some());
+    }
+    mesa.vista.borrow_mut().conexion = Conexion::Perdida;
+    mesa.cuadro(Vec::new());
+    assert_eq!(ultimo(&controles), None, "sin conexión");
+    mesa.vista.borrow_mut().conexion = Conexion::Conectado;
+    mesa.cuadro(Vec::new());
+    assert!(ultimo(&controles).is_some());
+    mesa.ventana.cierre(&mesa.ctx.clone(), true);
+    mesa.cuadro(Vec::new());
+    assert_eq!(ultimo(&controles), None, "al cerrar");
+}
+
+#[test]
+fn los_botones_de_los_controles_mandan_lo_suyo() {
+    let (mut mesa, controles) = mesa_con_controles(Manejada::Hay(SONANDO));
+    for toque in [Toque::Pausar, Toque::Seguir, Toque::Anterior, Toque::Siguiente] {
+        controles.pedidos.borrow_mut().push(toque);
+        mesa.cuadro(Vec::new());
+        assert!(matches!(mesa.mandado().as_slice(), [Orden::Tocar(t)] if *t == toque), "{toque:?}");
+    }
+}
+
+#[test]
+fn con_controles_el_celular_cuenta_aunque_nadie_abra_la_ventana() {
+    let (mut mesa, _) = mesa_con_controles(Manejada::Nada);
+    let turno = que_se_deja(&mesa);
+    let mira = |mesa: &mut Mesa, turno: &Turno| {
+        mesa.cuadro(Vec::new());
+        le_miran(turno)
+    };
+    // Como al iniciar con Windows: aún no se supo nada de su música.
+    assert!(mira(&mut mesa, &turno), "recién abierto");
+    drop(turno);
+    let turno = que_se_deja(&mesa);
+    assert!(mira(&mut mesa, &turno), "tras un corte");
+    mesa.ventana.cierre(&mesa.ctx.clone(), true);
+    assert!(!mira(&mut mesa, &turno), "al cerrar");
 }

@@ -17,6 +17,7 @@ mod celulares;
 mod conecta;
 mod conecta_textos;
 mod configurar;
+mod controles;
 mod deshacer;
 mod guia;
 mod guia_textos;
@@ -35,6 +36,7 @@ pub(crate) mod letras;
 mod letras_textos;
 mod llegada;
 mod menu;
+mod musica;
 mod ondas;
 mod parlante;
 mod pasos;
@@ -78,6 +80,7 @@ use crate::conecta::Ocupante;
 use crate::motor::{Conexion, Motor, Opciones, Orden, Oyente, Vista};
 use crate::{EN_PANTALLA, Mezcla, captura, cerrojo, plataforma};
 
+pub use self::controles::{Controles, Puestos};
 pub use self::isla::{MicDicho, ParaIsla, Pide};
 pub use self::menu::{Estado, Evento, Lugar, Reloj};
 pub use self::sitios::Hoja;
@@ -96,7 +99,7 @@ const LIMPIEZA: f32 = 1.4;
 /// De dónde salen los datos: el motor, o uno de mentira para revisar el dibujo.
 pub trait Fuente {
     fn vista(&self) -> Vista;
-    fn mezcla(&self) -> &Mezcla;
+    fn mezcla(&self) -> &Arc<Mezcla>;
     fn ordenar(&self, orden: Orden);
 }
 
@@ -105,7 +108,7 @@ impl Fuente for Motor {
         Motor::vista(self)
     }
 
-    fn mezcla(&self) -> &Mezcla {
+    fn mezcla(&self) -> &Arc<Mezcla> {
         &self.mezcla
     }
 
@@ -275,6 +278,8 @@ pub struct Ventana {
     prueba_desde: Option<Instant>,
     /// La guía ya se abrió sola porque faltaba el cable.
     avisado_cable: bool,
+    /// El cable ya se vio desde que se abrió.
+    visto_cable: bool,
     avisado_bateria: bateria::Avisado,
     /// Al emparejar, se está mirando qué revisar.
     no_conecta: bool,
@@ -314,6 +319,20 @@ pub struct Ventana {
     /// Si una dirección es la del internet que comparte un celular por USB.
     es_usb: fn(IpAddr) -> bool,
     cable: cable::Cable,
+    /// La ficha y la tira de la música del celular, y si en este cuadro se ve el
+    /// sitio de una de ellas.
+    asomos: (musica::Asomo, musica::Asomo),
+    mira_musica: bool,
+    /// Cómo bailan las ondas de la ficha, y si en este cuadro las tiene que medir
+    /// el celular.
+    baile: musica::Baile,
+    baila_musica: bool,
+    /// El volumen que se le pidió en la ficha y aún no se ve puesto, y el último
+    /// mandado con el toque de ahora.
+    pedido_en_ficha: Option<(u8, Instant)>,
+    mandado_en_ficha: Option<u8>,
+    /// Los controles de música del sistema, donde los hay.
+    controles: Option<controles::Asidos>,
     /// Las letras que ya tiene egui, y cuál se ajusta en «Por partes».
     letras_puestas: (Letras, Muestra),
     parte: ParteDeLetras,
@@ -378,6 +397,7 @@ impl Ventana {
             deshacer: None,
             prueba_desde: None,
             avisado_cable: false,
+            visto_cable: false,
             avisado_bateria: bateria::Avisado::default(),
             no_conecta: false,
             sitio: Sitio::Voz,
@@ -400,8 +420,15 @@ impl Ventana {
             atajo_puesto: None,
             atajo_ocupado: false,
             revision: crate::conecta::Revision::con(Arc::new(crate::conecta::Real)),
-            es_usb: cable::es_usb,
+            es_usb: crate::red::es_usb,
             cable: cable::Cable::default(),
+            asomos: Default::default(),
+            mira_musica: false,
+            baile: Default::default(),
+            baila_musica: false,
+            pedido_en_ficha: None,
+            mandado_en_ficha: None,
+            controles: None,
         }
     }
 
@@ -534,6 +561,8 @@ impl Ventana {
         self.seguir_atajo(ctx);
         self.contar(ctx);
         self.contar_a_la_isla();
+        self.seguir_controles();
+        self.dejar_de_mirar_tapada(ctx);
     }
 
     /// Cerrar despacio: el celular se entera ya y la onda se apaga aquí, si se
@@ -766,8 +795,11 @@ impl Ventana {
         self.estrenar(vista.recien);
         // Con el celular dentro y sin cable, la voz no llega a ningún sitio:
         // la guía se abre sola, una vez.
+        // Si ya estaba y falta un instante con el micrófono apagado, no se salta a nada.
+        self.visto_cable |= vista.conexion == Conexion::Conectado && vista.cable;
+        let importa = !self.visto_cable || vista.mic == Mic::Encendido;
         let sin_cable = vista.conexion == Conexion::Conectado && !vista.cable && !vista.sin_salida;
-        if sin_cable && !self.avisado_cable && !self.emparejando {
+        if sin_cable && importa && !self.avisado_cable && !self.emparejando {
             self.avisado_cable = true;
             if self.pila.parte() != Some(Parte::Ayuda) {
                 self.tocar_parte(Parte::Ayuda);
@@ -825,6 +857,8 @@ impl Ventana {
                 }
             }
         }
+
+        self.decir_si_se_mira(&ctx);
 
         // Sin nada que se mueva no se vuelve a dibujar hasta que pase algo.
         // Las ondas del parlante también se mueven, si se están viendo.
@@ -921,6 +955,11 @@ pub fn abrir(mut opciones: Opciones) -> Result<(), String> {
                 // Sin icono no habría cómo volver a ella.
                 None if escondida => ventana.volver(&ctx),
                 None => {}
+            }
+            #[cfg(windows)]
+            if let Some(suya) = crate::bandeja::con_titulo(TITULO) {
+                let controles = crate::controles::DeWindows::nuevos(suya, despertar(ctx.clone()));
+                ventana = ventana.con_controles(Box::new(controles));
             }
             ventana.avisar_abierto = Some(carpeta.join(ABIERTO));
             Ok(Box::new(match busqueda {

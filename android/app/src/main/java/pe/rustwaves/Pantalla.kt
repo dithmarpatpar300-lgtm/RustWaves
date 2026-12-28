@@ -24,6 +24,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.SpannableStringBuilder
@@ -288,11 +289,13 @@ class Pantalla : Activity(), Hoja.Acciones {
     override fun onStart() {
         super.onStart()
         Enlace.visible = true
+        Enlace.debajo = false
         // El permiso pudo darse en Ajustes mientras tanto; si aún falta, se vuelve a pedir.
         if (Enlace.aviso in PERMISOS) Enlace.aviso = null
         // Mientras tanto se pudo quitar o poner una app.
         appsDe = null
         Mando.abierta()
+        Obediencia.abierta()
         Enlace.mirarAparatos()
         Enlace.pc = Boveda(this).leer()?.pc
         if (Enlace.pc != null) conRed { Enlace.conectar(this) }
@@ -306,6 +309,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         // Salir de la app (atrás, inicio) no la destruye: hay que despedirse aquí.
         if (!isChangingConfigurations) {
             Enlace.visible = false
+            Enlace.debajo = !getSystemService(PowerManager::class.java).isInteractive
             if (!Enlace.hablando) Enlace.cerrar()
         }
         // En la barra del sistema se sigue viendo, pero nada baila.
@@ -415,6 +419,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         baile.mirar(medio?.suena == true)
         if (encima == null) disco.mirar(medio, nueva.enlazado)
         Mando.encender(this)
+        Obediencia.encender(this)
         (encima as? HojaPaginas)?.mirar()
         (encima as? ListaMic)?.mirar()
         (encima as? ListaOir)?.mirar()
@@ -1342,6 +1347,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         Envio.apagar(this)
         Microfono.silenciar(this)
         Mando.apagar(this)
+        Obediencia.apagar(this)
         Enlace.olvidar(this)
         Enlace.aviso = null
         cerrarHoja()
@@ -1746,6 +1752,11 @@ class Pantalla : Activity(), Hoja.Acciones {
 
     override fun pedirCercanos() {
         if (OidoAparatos.conPermiso(this)) return
+        if (Build.VERSION.SDK_INT < 31) {
+            // Android ya lo concedió al instalar: el permiso es este toque.
+            Ajustes.aparatos = true
+            return Enlace.mirarAparatos()
+        }
         if (Ajustes.sinCercanos) return darCercanos()
         val explicar = shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)
         cercanosPedido = if (explicar) 0L else SystemClock.elapsedRealtime()

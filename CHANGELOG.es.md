@@ -4,7 +4,69 @@
 
 Qué cambió en cada versión de [RustWaves](README.es.md), qué se midió y qué sigue sin probar. La más nueva va primero.
 
-Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, la 0.6.0 y la 0.6.1 dos días después, y la 0.6.2, la 0.6.3 y la 0.6.4 tres. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, la 0.6.0 y la 0.6.1 dos días después, y la 0.6.2, la 0.6.3, la 0.6.4 y la 0.6.6 tres. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+
+## 0.6.6 · 2026-12-27
+
+La PC dice qué suena en tu celular, y el volumen va parejo.
+
+**Nuevo**
+
+- **Qué canción suena, con Spotify:** título y artista en **Parlante**, en **Micrófono** y en el menú del icono junto al reloj; por dónde va, en **Parlante** y en ese menú. El título y el artista salen también en los controles de música de Windows. Enciende «Device Broadcast Status» en los ajustes de Spotify; en el celular, Ajustes › **Desde la PC** te dice si ya llega.
+- **Con otras apps, su nombre,** si avisan a Android de que suenan. Samsung Music lo hace. YT Music no: ahí solo dice que suena música en tu celular.
+- **Ondas de lo que suena en el celular,** medidas de verdad y quietas si no suena nada. El celular manda seis cifras, no el sonido. Hace falta que RustWaves ya tenga el permiso del micrófono; el micrófono no se enciende.
+- **«Tu celular no respondió»:** la PC lo dice si pides seguir y no empieza a sonar nada, como con YT Music y la pantalla apagada.
+- **Oyendo la PC, un corte de hasta 30 s ya no apaga el sonido:** el celular espera callado y sigue solo. Si mientras tanto te quitaste los audífonos, no suena por el altavoz.
+
+**Corregido**
+
+- **El volumen del celular desde la PC** no se movía en algunos puntos de la barra y saltaba en otros. Ahora la barra solo se para donde el celular puede. En los Samsung que lo permiten, va de 1 en 1.
+- Si tocabas otro botón antes de que el celular contestara, ese toque se podía perder.
+- En Windows, encender o apagar una VPN en la PC cortaba la conexión aunque el wifi siguiera igual.
+- Si VB-CABLE desaparecía un momento, la voz se quedaba en los altavoces. Ahora vuelve al cable sola.
+- En Windows, la salida de la voz quedaba abierta sin celular ni micrófono, y eso puede impedir que la PC se suspenda. Ahora se abre al hablar y se suelta después.
+- Al despertar la PC se repetían de golpe las tareas atrasadas.
+- En Android 10 a 13, el wifi podía ahorrar energía con la pantalla apagada mientras pasaba sonido.
+
+**Todavía no**
+
+- **La carátula, ni mover la canción desde la PC,** ni el título de otras apps. Todo eso pide el «acceso a notificaciones», y Play Protect puede bloquear las apps de fuera de la tienda que lo piden: en nuestra prueba lo hizo.
+- En la ventana de la PC, los títulos en japonés, chino, coreano, árabe y otras escrituras se ven como cuadros.
+- Si enciendes **Manejar mi música** sin haberle dado a RustWaves el permiso de notificaciones, el aviso callado no se ve. Se apaga igual en Ajustes o quitando la app de recientes.
+- Spotify solo avisa cuando algo cambia: al conectar a media canción, el título llega con la siguiente, o al pausar y seguir.
+- Actualiza los dos: con una anterior en uno de ellos no se ve qué suena. Desde la 0.6.4 recibes también lo de la 0.6.5, que no se publicó aparte.
+- **Probada solo en un Galaxy S26 Ultra con Windows 11:** la canción de Spotify, el volumen de 0 a 10, YT Music con la pantalla apagada y un corte del wifi. Otros celulares y otras apps, sin probar. Lo de Android 10 a 13, la suspensión de la PC, la VPN y VB-CABLE que vuelve no se han visto con equipos reales. No se ha medido cuánta batería gastan las ondas.
+
+## 0.6.5 · llegó con la 0.6.6
+
+La PC maneja la música de tu celular.
+
+**Nuevo**
+
+- **Pausa, sigue y cambia de canción en el celular sin tocarlo.** En la PC, **Parlante** tiene los botones y el volumen del celular, y **Micrófono**, pausa y siguiente. Mientras no suena nada, **Parlante** lo dice.
+- **También fuera de la ventana, en Windows:** en el menú del icono junto al reloj, en los controles de música de Windows y con las teclas de música del teclado. Ahí hay pausa, anterior y siguiente; el volumen, solo en **Parlante**.
+- **Lo permites tú, en el celular:** Ajustes › **Desde la PC** › **Manejar mi música**. Viene apagado y la PC no puede encenderlo. Vale solo para esa PC: si emparejas otra vez, vuelve a estar apagado.
+- **Sigue aunque salgas de la app,** con un aviso callado. Con **Dejar de hacerlo** para hasta que la abras otra vez; si lo tocas con la app a la vista, apaga también el permiso, igual que en Ajustes. Se va solo tras 30 min sin la PC, o si quitas la app de recientes.
+
+**Corregido**
+
+- En Android 10 y 11, el nombre y la batería de tus audífonos y tu reloj se veían en la PC sin que lo pidieras. Ahora también ahí hace falta tocar **Ver batería**.
+- Un reloj que ya habías quitado del cargador podía seguir saliendo como «cargando» al volver a la app.
+- El estuche de los Galaxy Buds se olvidaba en cada conexión. Ahora se recuerda hasta una hora, sin el rayo de carga: pudo cambiar mientras tanto.
+- Si la PC volvía con otra dirección mientras el celular la esperaba por detrás, abrir la app no la buscaba otra vez por su nombre. Ahora sí.
+- En Linux, al cambiar de red podía salir por un instante «ya hay un RustWaves abierto» sin que lo hubiera.
+
+**Todavía no**
+
+- Los dos equipos necesitan la 0.6.5. Si la PC tiene una anterior, el celular te pide actualizarla y no gasta batería en esperarla.
+- **YT Music sin Premium** se calla al dejar de verse, y desde la PC no se puede despertar: ahí solo se mueve el volumen.
+- Empieza tú la música en el celular: la PC no elige canciones ni abre apps. Android tampoco dice si un cambio de canción llegó.
+- Mientras **Parlante** muestra un aviso en la columna derecha, como el del eco cuando hablas y oyes la PC a la vez, sus botones y el volumen no salen. Quedan los de **Micrófono**, el menú y las teclas.
+- Si suena música en los dos, Windows decide a cuál le llegan las teclas del teclado.
+- Si el celular está oyendo la PC y tiene la música de la PC en la barra del sistema, los botones salen apagados: esas teclas le llegarían a RustWaves. Siguen así al dejar de oírla, hasta que vuelvas a poner música en el celular. Mientras envía su sonido a la PC, su volumen se mueve con la barra de siempre.
+- **Probada solo en un Galaxy S26 Ultra:** con la pantalla apagada, Samsung Music y Spotify obedecieron en todo. YT Music, sin Premium, solo a la vista. Otras apps y otros celulares, sin probar.
+- Mantener la conexión gasta algo de batería; no se ha medido cuánta.
+- En Linux están los botones de la ventana, pero no el menú del reloj, los controles del sistema ni las teclas, y nadie lo ha usado en un escritorio Linux real.
 
 ## 0.6.4 · 2026-12-27
 

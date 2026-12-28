@@ -1,6 +1,6 @@
 //! Lo que se lee, en español y en inglés.
 
-use super::{actualizar_textos, cable_textos, conecta_textos, guia_textos, hojas_textos, letras_textos, menu};
+use super::{actualizar_textos, cable_textos, conecta_textos, guia_textos, hojas_textos, letras_textos, menu, musica};
 
 /// El texto de cada sistema: en Linux no se habla de lo que es de Windows.
 pub(super) const fn aqui<T: Copy>(windows: T, linux: T) -> T {
@@ -21,6 +21,7 @@ pub struct Textos {
     pub novedad: &'static actualizar_textos::TextosActualizar,
     pub letras: &'static letras_textos::TextosLetras,
     pub menu: &'static menu::TextosMenu,
+    pub musica: &'static musica::TextosMusica,
     pub parlante: &'static str,
     pub t_par_no: &'static str,
     pub t_par_suena: &'static str,
@@ -238,6 +239,7 @@ const ES: Textos = Textos {
     novedad: &actualizar_textos::ES,
     letras: &letras_textos::ES,
     menu: &menu::ES,
+    musica: &musica::ES,
     parlante: "Parlante",
     t_par_no: "El celular no está escuchando",
     t_par_suena: "Tu PC suena en el celular",
@@ -420,6 +422,7 @@ const EN: Textos = Textos {
     novedad: &actualizar_textos::EN,
     letras: &letras_textos::EN,
     menu: &menu::EN,
+    musica: &musica::EN,
     parlante: "Speaker",
     t_par_no: "The phone isn't listening",
     t_par_suena: "Your PC plays on the phone",

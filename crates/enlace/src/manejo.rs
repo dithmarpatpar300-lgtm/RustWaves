@@ -19,6 +19,9 @@ use crate::sesion::Sesion;
 const REPITE: Duration = Duration::from_millis(200);
 /// Sin confirmar este tiempo se olvida: nada queda para cuando vuelva la señal.
 const PLAZO: Duration = Duration::from_secs(1);
+/// Lo mismo si ya dijo que la tiene y está en ello: la música puede tardar 2 s en
+/// hacer caso, y falta que llegue la noticia.
+const PLAZO_EN_ELLO: Duration = Duration::from_millis(2_500);
 /// Como mucho 20 valores de una barra por segundo.
 const ENTRE_VALORES: Duration = Duration::from_millis(50);
 /// Sin otro aviso de baile este tiempo, el borde se aquieta.
@@ -52,6 +55,10 @@ pub struct EnControl {
     pub pc: Option<Volumen>,
     pub solo_celular: bool,
     pub programas: Vec<Programa>,
+    /// Cuántos pasos tiene su volumen; 0, no lo dijo.
+    pub pasos: u8,
+    /// Puede mandar las bandas de lo que suena.
+    pub ondas: bool,
 }
 
 /// Una orden o una barra movida que la PC aún no confirma.
@@ -59,6 +66,8 @@ struct Pendiente {
     n: u16,
     aviso: Control,
     desde: Instant,
+    /// Cuándo se olvida.
+    limite: Instant,
     /// Cuándo toca mandarlo otra vez.
     sale: Instant,
 }
@@ -69,6 +78,11 @@ impl Pendiente {
     }
 
     fn vencido(&self, ahora: Instant) -> bool {
+        ahora >= self.limite
+    }
+
+    /// Lleva tanto que ya no estorba a otra.
+    fn tarda(&self, ahora: Instant) -> bool {
         ahora >= self.desde + PLAZO
     }
 
@@ -82,7 +96,7 @@ impl Pendiente {
 
     /// Cuándo hay que volver a mirarlo.
     fn vence(&self) -> Instant {
-        self.sale.min(self.desde + PLAZO)
+        self.sale.min(self.limite)
     }
 }
 
@@ -114,6 +128,8 @@ struct Suyo {
     pc: Option<Volumen>,
     solo_celular: bool,
     programas: Vec<Programa>,
+    pasos: u8,
+    ondas: bool,
     baile: Option<([u8; 6], Instant)>,
     caratula: Option<(u16, Vec<u8>)>,
     orden: Option<Pendiente>,
@@ -241,8 +257,14 @@ impl Manejo {
         let ahora = Instant::now();
         let mut d = self.datos();
         d.vencer(ahora);
-        let cuenta =
-            matches!(aviso, Control::Medio(_) | Control::Medios(_) | Control::Volumenes { .. } | Control::Baile(_));
+        let cuenta = matches!(
+            aviso,
+            Control::Medio(_)
+                | Control::Medios(_)
+                | Control::Volumenes { .. }
+                | Control::Baile(_)
+                | Control::Aparato { .. }
+        );
         // Sigue contando algo que ya no se mira: no le llegó el «nada».
         if cuenta && d.que == Mira::Nada {
             d.sesion.decir = true;
@@ -256,7 +278,12 @@ impl Manejo {
             Control::Permiso { puede: true, visto, caso } => {
                 s.puede = Some(true);
                 let resultado = match caso {
-                    Caso::Espera => return,
+                    Caso::Espera => {
+                        if let Some(p) = s.suyo.orden.as_mut().filter(|p| p.n == visto) {
+                            p.limite = p.desde + PLAZO_EN_ELLO;
+                        }
+                        return;
+                    }
                     Caso::Hecho => Resultado::Hecha,
                     Caso::SinRespuesta => Resultado::SinRespuesta,
                 };
@@ -286,6 +313,7 @@ impl Manejo {
                 (s.suyo.pc, s.suyo.solo_celular, s.suyo.programas) = (pc, solo_celular, programas);
             }
             Control::Baile(bandas) => s.suyo.baile = Some((bandas, ahora)),
+            Control::Aparato { pasos, ondas } => (s.suyo.pasos, s.suyo.ondas) = (pasos, ondas),
             // Lo que manda el celular no lo manda la PC.
             Control::Mirar { .. } | Control::Mandar { .. } | Control::Mover { .. } => {}
         }
@@ -361,14 +389,16 @@ impl Manejo {
     }
 
     /// Una orden a la música, de una en una. Sin permiso o con otra
-    /// en camino no hace nada; un salto sí reemplaza al salto anterior.
+    /// en camino no hace nada; un salto sí reemplaza al salto anterior, y
+    /// cualquiera, a la que lleva más de un segundo en ello.
     pub fn mandar(&self, programa: u16, orden: Orden) {
         let ahora = Instant::now();
         let mut d = self.datos();
         d.vencer(ahora);
         let s = &mut d.sesion;
         let salto = if let Orden::IrA(ms) = orden { Some(Salto { ms, hecho: None }) } else { None };
-        let ocupada = s.suyo.orden.as_ref().is_some_and(|p| salto.is_none() || !p.es_salto());
+        let ocupada =
+            s.suyo.orden.as_ref().is_some_and(|p| !p.tarda(ahora) && (salto.is_none() || !p.es_salto()));
         if !s.sabe || s.puede != Some(true) || ocupada {
             return;
         }
@@ -381,7 +411,7 @@ impl Manejo {
         let n = s.n_orden.checked_add(1).unwrap_or(1);
         s.n_orden = n;
         let aviso = Control::Mandar { n, programa, orden };
-        s.suyo.orden = Some(Pendiente { n, aviso, desde: ahora, sale: ahora });
+        s.suyo.orden = Some(Pendiente { n, aviso, desde: ahora, limite: ahora + PLAZO, sale: ahora });
         s.suyo.ultima = (Resultado::Esperando, n);
         self.cambio.notify_one();
     }
@@ -401,7 +431,7 @@ impl Manejo {
         s.n_mover = n;
         let aviso = Control::Mover { n, programa, valor };
         let sale = s.movido.map_or(ahora, |antes| ahora.max(antes + ENTRE_VALORES));
-        s.suyo.mover = Some(Pendiente { n, aviso, desde: ahora, sale });
+        s.suyo.mover = Some(Pendiente { n, aviso, desde: ahora, limite: ahora + PLAZO, sale });
         self.cambio.notify_one();
     }
 
@@ -435,7 +465,7 @@ impl Manejo {
             }
         }
         let (orden, medios, solo_celular) = (s.ultima, s.medios.clone(), s.solo_celular);
-        EnControl { puede, orden, medio, medios, pc, solo_celular, programas }
+        EnControl { puede, orden, medio, medios, pc, solo_celular, programas, pasos: s.pasos, ondas: s.ondas }
     }
 
     /// La carátula de número `numero`, si es la que ha llegado.
@@ -470,5 +500,68 @@ mod pruebas {
             manejo.equipo(equipo(suya));
             assert_eq!(manejo.latido(), Some(Control::Mirar { que: Mira::Hoja, baile: false, programa: 0 }));
         }
+    }
+
+    const SI: Control = Control::Permiso { puede: true, visto: 0, caso: Caso::Espera };
+
+    fn celular() -> Manejo {
+        let manejo = Manejo::nuevo(CAP_MI_MUSICA);
+        manejo.mirar(Mira::Hoja, true, None, true);
+        manejo.equipo(Equipo { version: "0.6.6".parse().unwrap(), capacidades: CAP_MI_MUSICA, android: 0 });
+        manejo.oir(SI);
+        manejo
+    }
+
+    /// Como si esa orden se hubiera dado hace un rato.
+    fn atrasar(manejo: &Manejo, cuanto: Duration) {
+        let mut d = manejo.datos();
+        let orden = d.sesion.suyo.orden.as_mut().unwrap();
+        (orden.desde, orden.limite) = (orden.desde - cuanto, orden.limite - cuanto);
+    }
+
+    #[test]
+    fn a_la_que_esta_en_ello_se_la_espera_mas() {
+        let ms = Duration::from_millis;
+        for (en_ello, pasan, queda) in [
+            (false, ms(900), Resultado::Esperando),
+            (false, ms(1_100), Resultado::SinRespuesta),
+            (true, ms(2_300), Resultado::Esperando),
+            (true, ms(2_600), Resultado::SinRespuesta),
+        ] {
+            let manejo = celular();
+            manejo.mandar(0, Orden::Seguir);
+            if en_ello {
+                manejo.oir(Control::Permiso { puede: true, visto: 1, caso: Caso::Espera });
+            }
+            atrasar(&manejo, pasan);
+            assert_eq!(manejo.ver().orden, (queda, 1), "{en_ello}, {pasan:?}");
+        }
+    }
+
+    /// La que se contesta tarde no deja mudos a los otros botones.
+    #[test]
+    fn otra_orden_reemplaza_a_la_que_tarda() {
+        let manejo = celular();
+        manejo.mandar(0, Orden::Seguir);
+        manejo.oir(Control::Permiso { puede: true, visto: 1, caso: Caso::Espera });
+        manejo.mandar(0, Orden::Siguiente);
+        assert_eq!(manejo.ver().orden, (Resultado::Esperando, 1));
+        atrasar(&manejo, Duration::from_millis(1_100));
+        manejo.mandar(0, Orden::Siguiente);
+        manejo.oir(Control::Permiso { puede: true, visto: 1, caso: Caso::SinRespuesta });
+        assert_eq!(manejo.ver().orden, (Resultado::Esperando, 2));
+    }
+
+    /// Lo que dijo de sí mismo se va con el permiso, como lo demás.
+    #[test]
+    fn sus_pasos_y_sus_ondas_duran_lo_que_el_permiso() {
+        let manejo = celular();
+        let dice = |m: &Manejo| (m.ver().pasos, m.ver().ondas);
+        assert_eq!(dice(&manejo), (0, false));
+        manejo.oir(Control::Aparato { pasos: 15, ondas: true });
+        assert_eq!(dice(&manejo), (15, true));
+        manejo.oir(Control::Permiso { puede: false, visto: 0, caso: Caso::Espera });
+        manejo.oir(Control::Aparato { pasos: 15, ondas: true });
+        assert_eq!(dice(&manejo), (0, false));
     }
 }

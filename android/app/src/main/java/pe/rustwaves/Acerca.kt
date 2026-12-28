@@ -84,12 +84,8 @@ class Acerca(private val context: Context, private val repintar: () -> Unit) {
         return Contenido(titulo(), listOf(context.bloque(listOf(marca(), autor())), context.bloque(filas)))
     }
 
-    /** Si la PC es anterior a este celular. Una 0.4.0 o más vieja nunca dice su versión. */
-    private fun pcVieja(): Boolean {
-        if (Enlace.estado != Nativo.CONECTADO) return false
-        val suya = Enlace.versionPc
-        return if (suya.isEmpty()) Enlace.mirarPc() and Nativo.PC_DICHO != 0L else anterior(suya, propia)
-    }
+    /** Si la PC es anterior a este celular. */
+    private fun pcVieja() = Enlace.pcAnteriorA(propia)
 
     // --- Quién lo hizo. ---
 
@@ -358,18 +354,6 @@ class Acerca(private val context: Context, private val repintar: () -> Unit) {
 
     private fun enMegas(bytes: Long): String =
         String.format(if (Ajustes.ingles) Locale.US else Locale.forLanguageTag("es-ES"), "%.1f", bytes / 1e6)
-
-    /** Si la versión `a` es anterior a `b`, número a número. */
-    private fun anterior(a: String, b: String): Boolean {
-        val suyos = a.split('.').map { it.toIntOrNull() ?: 0 }
-        val propios = b.split('.').map { it.toIntOrNull() ?: 0 }
-        for (i in 0 until 3) {
-            val x = suyos.getOrElse(i) { 0 }
-            val y = propios.getOrElse(i) { 0 }
-            if (x != y) return x < y
-        }
-        return false
-    }
 
     companion object {
         private const val WEB = "https://github.com/dithmarpatpar300-lgtm/RustWaves"

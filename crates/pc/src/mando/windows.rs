@@ -31,6 +31,7 @@ use windows::core::{HSTRING, Result as Hecho};
 use super::foobar;
 use super::{Barras, Encargo, Pedido, Pedir, Sonando, al_celular, cabe, escoger, legible, mover_programa};
 use crate::cerrojo;
+use crate::controles::{es_rustwaves, este_archivo};
 use crate::porapp::{Mezclador, Sesiones, copiado};
 
 /// Lo que se le cree a un salto si el programa no cuenta su sitio nuevo.
@@ -268,6 +269,8 @@ fn pedir_datos(id: u16, reproductor: &Reproductor, a: &Sender<Suceso>) {
 /// Los controles de Windows, con los avisos de qué programas hay.
 struct Musica {
     gestor: Gestor,
+    /// Cómo se llama el archivo de este programa, para no contarse a sí mismo.
+    este: String,
     avisos: [Option<i64>; 2],
 }
 
@@ -286,14 +289,17 @@ impl Musica {
             })),
         ]
         .map(Result::ok);
-        Some(Musica { gestor, avisos })
+        Some(Musica { gestor, este: este_archivo(), avisos })
     }
 
+    /// Los de la PC. RustWaves también pone los suyos, pero son los del celular:
+    /// contárselos sería enseñarle su propia música como si sonara aquí.
     fn abiertos(&self) -> Vec<(String, Reproductor)> {
         let Ok(lista) = self.gestor.GetSessions() else { return Vec::new() };
         (0..lista.Size().unwrap_or(0))
             .filter_map(|i| lista.GetAt(i).ok())
             .filter_map(|r| Some((r.SourceAppUserModelId().ok()?.to_string(), r)))
+            .filter(|(aumid, _)| !es_rustwaves(aumid, &self.este))
             .collect()
     }
 
@@ -422,8 +428,11 @@ impl Mirador {
 
     fn actual(&self) -> Option<&Oido> {
         let ids: Vec<u16> = self.oidos.iter().map(|o| o.id).collect();
-        let aumid = self.musica.as_ref().and_then(Musica::el_de_windows);
-        let de_windows = self.oidos.iter().find(|o| Some(&o.aumid) == aumid.as_ref()).map(|o| o.id);
+        let abiertos: Vec<(u16, &str)> = self.oidos.iter().map(|o| (o.id, o.aumid.as_str())).collect();
+        let antes = self.cancion.as_ref().map(|(id, ..)| *id);
+        let suena = |id| self.oidos.iter().any(|o| o.id == id && o.suena());
+        let de_windows =
+            self.musica.as_ref().and_then(|m| de_la_pc(&m.el_de_windows()?, &m.este, &abiertos, antes, suena));
         let id = escoger(&ids, de_windows, self.elegido)?;
         self.oidos.iter().find(|o| o.id == id)
     }
@@ -577,6 +586,25 @@ impl Mirador {
         };
         self.leyendo = thread::Builder::new().name("caratula".into()).spawn(leer).is_ok().then(Instant::now);
     }
+}
+
+/// El de la PC, según a quién señala Windows. Cuando lo último que sonó es la
+/// música del celular señala a RustWaves, que aquí no cuenta: vale uno que suene
+/// y, si ninguno, el que ya se controlaba `antes`, para que pausarlo no lo cambie
+/// por otro.
+fn de_la_pc(
+    senala: &str,
+    este: &str,
+    abiertos: &[(u16, &str)],
+    antes: Option<u16>,
+    suena: impl Fn(u16) -> bool,
+) -> Option<u16> {
+    let cual = if es_rustwaves(senala, este) {
+        abiertos.iter().min_by_key(|(id, _)| (!suena(*id), Some(*id) != antes))
+    } else {
+        abiertos.iter().find(|(_, aumid)| *aumid == senala)
+    };
+    cual.map(|(id, _)| *id)
 }
 
 /// Si se puede leer otra carátula: la anterior acabó o se dio por colgada, y no
@@ -750,6 +778,23 @@ mod pruebas {
         assert_eq!(a_medida(8000, 1, 320), (320, 1));
     }
 
+    #[test]
+    fn si_windows_senala_a_rustwaves_se_controla_otro_de_la_pc() {
+        let abiertos = [(1, "Chrome"), (2, "Spotify.exe"), (3, "foobar2000.exe")];
+        let cual = |senala, antes, suenan: &[u16]| de_la_pc(senala, "ondas.exe", &abiertos, antes, |id| suenan.contains(&id));
+        for propia in ["rustwaves.exe", r"D:\Descargas\ondas.exe"] {
+            assert_eq!(cual(propia, None, &[2]), Some(2), "el que suena");
+            assert_eq!(cual(propia, Some(1), &[2]), Some(2), "aunque antes fuera otro");
+            assert_eq!(cual(propia, Some(3), &[2, 3]), Some(3), "si suenan dos, el de antes");
+            assert_eq!(cual(propia, Some(2), &[]), Some(2), "en pausa no se cambia");
+            assert_eq!(cual(propia, Some(9), &[]), Some(1), "el de antes ya no está");
+            assert_eq!(de_la_pc(propia, "ondas.exe", &[], Some(2), |_| false), None);
+        }
+        // Al que señala de verdad se le hace caso, suene o no.
+        assert_eq!(cual("Spotify.exe", Some(3), &[1]), Some(2));
+        assert_eq!(cual("otro.exe", Some(3), &[1]), None);
+    }
+
     /// Con la música de verdad: solo a mano (`--ignored`). No cambia nada y no
     /// imprime ni títulos ni artistas.
     #[test]
@@ -789,6 +834,101 @@ mod pruebas {
         thread::sleep(Duration::from_millis(500));
         assert!(vista.lista);
         assert_eq!((Arc::strong_count(&foto), Arc::strong_count(&vivo)), (1, 1), "el hilo sigue vivo");
+    }
+
+    /// Pone unos segundos los controles de música de RustWaves, desde una ventana
+    /// escondida, y los toca como los tocaría Windows: solo a mano (`--ignored`),
+    /// porque los enseña todo programa que mire la música, como Radixdot. No
+    /// toca los de nadie más.
+    #[test]
+    #[ignore = "pone unos controles de música en esta PC"]
+    fn los_controles_de_rustwaves_salen_responden_y_no_se_leen_como_musica_de_la_pc() {
+        use crate::controles::DeWindows;
+        use crate::manejada::{Mandos, Toque};
+        use crate::ventana::{Controles, Puestos};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, WINDOW_EX_STYLE,
+            WS_OVERLAPPEDWINDOW,
+        };
+        use windows::core::w;
+
+        /// Atiende la ventana hasta que se cumpla; `false` si no llega.
+        fn hasta(mut listo: impl FnMut() -> bool) -> bool {
+            let fin = Instant::now() + Duration::from_secs(4);
+            while Instant::now() < fin {
+                let mut mensaje = MSG::default();
+                // SAFETY: los mensajes de este hilo, a sus ventanas.
+                unsafe {
+                    while PeekMessageW(&mut mensaje, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&mensaje);
+                    }
+                }
+                if listo() {
+                    return true;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            false
+        }
+
+        // SAFETY: una ventana de este hilo, de una clase de Windows, que no se enseña.
+        let ventana = unsafe {
+            let (nada, como) = (WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW);
+            CreateWindowExW(nada, w!("STATIC"), w!("RustWaves"), como, 0, 0, 100, 100, None, None, None, None)
+        }
+        .unwrap();
+        let (a, _llegan) = mpsc::channel();
+        let musica = Musica::abrir(&a).expect("sin controles de Windows");
+        // La suya, entre todas las que hay.
+        let suya = || -> Option<Reproductor> {
+            let lista = musica.gestor.GetSessions().ok()?;
+            (0..lista.Size().ok()?).filter_map(|i| lista.GetAt(i).ok()).find(|r| {
+                r.SourceAppUserModelId().is_ok_and(|id| es_rustwaves(&id.to_string(), &musica.este))
+            })
+        };
+        let marcha = || suya()?.GetPlaybackInfo().ok()?.PlaybackStatus().ok();
+        assert!(suya().is_none(), "ya había uno abierto");
+
+        let controles = DeWindows::nuevos(ventana.0 as isize, || {});
+        let (volumen, pasos, ondas, callo) = (None, 0, false, false);
+        let mandos = Mandos { suena: true, pausa: true, anterior: false, siguiente: true, volumen, pasos, ondas, callo };
+        let que = Puestos { titulo: "Música del celular".into(), artista: "Pixel 8".into(), mandos };
+        controles.poner(Some(que.clone()));
+        assert!(hasta(|| marcha() == Some(Marcha::Playing)), "no salieron");
+        let id = suya().unwrap().SourceAppUserModelId().unwrap().to_string();
+        println!("Windows la llama por su archivo: {}", id.eq_ignore_ascii_case(&musica.este));
+        assert!(musica.abiertos().iter().all(|(otro, _)| *otro != id), "se lee a sí misma");
+        let dice = || {
+            let datos = esperar(Instant::now() + PLAZO, |l| suya().unwrap().TryGetMediaPropertiesAsync()?.when(l))?;
+            Some((datos.Title().ok()?.to_string(), datos.Artist().ok()?.to_string()))
+        };
+        assert_eq!(dice(), Some(("Música del celular".into(), "Pixel 8".into())));
+        let botones = suya().unwrap().GetPlaybackInfo().unwrap().Controls().unwrap();
+        assert!(botones.IsPauseEnabled().unwrap() && botones.IsNextEnabled().unwrap());
+        assert!(!botones.IsPreviousEnabled().unwrap(), "ese no lo hay");
+
+        let mut toques = Vec::new();
+        for (n, pedir) in [Reproductor::TryPauseAsync, Reproductor::TrySkipNextAsync].into_iter().enumerate() {
+            let _ = pedir(&suya().unwrap());
+            assert!(hasta(|| {
+                toques.extend(controles.toque());
+                toques.len() > n
+            }));
+        }
+        assert_eq!(toques, [Toque::Pausar, Toque::Siguiente]);
+
+        controles.poner(Some(Puestos { mandos: Mandos { suena: false, ..mandos }, ..que.clone() }));
+        assert!(hasta(|| marcha() == Some(Marcha::Paused)), "no pasó a pausa");
+        controles.poner(None);
+        assert!(hasta(|| suya().is_none()), "no se quitaron");
+        // Se pueden volver a poner, y al soltarlos se van.
+        controles.poner(Some(que));
+        assert!(hasta(|| marcha() == Some(Marcha::Playing)), "no volvieron");
+        assert_eq!(dice(), Some(("Música del celular".into(), "Pixel 8".into())));
+        drop(controles);
+        assert!(hasta(|| suya().is_none()), "se quedaron puestos");
+        // SAFETY: la creó este hilo.
+        let _ = unsafe { DestroyWindow(ventana) };
     }
 
     #[test]

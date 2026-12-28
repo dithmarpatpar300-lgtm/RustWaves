@@ -16,8 +16,8 @@ use enlace::aparatos::{Aparato, Bateria, DeEstaPc, Estuche, Falta, MAX_BATERIAS}
 use enlace::confianza::Confianza;
 use enlace::control::{Caso, Control, Fuente, Medio, Mira, Orden, Programa, Volumen};
 use enlace::estado::{
-    App, CAP_BATERIAS, CAP_CONTROL, CAP_MEJORAS, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase,
-    Equipo, Escucha, Mensaje, Mic, Modo,
+    App, CAP_BATERIAS, CAP_CONTROL, CAP_MEJORAS, CAP_MI_MUSICA, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP,
+    CAP_VOLUMEN, Clase, Equipo, Escucha, Mensaje, Mic, Modo,
 };
 use novedad::Version;
 use enlace::identidad::{Huella, Identidad};
@@ -441,7 +441,7 @@ fn el_celular_y_la_pc_se_dicen_que_son() {
     let capacidades = CAP_MUSICA_A_PC | CAP_VOLUMEN | CAP_MEJORAS | CAP_BATERIAS | control;
     let suyo = Equipo { version: Version::ESTA, capacidades, android: 0 };
     hasta("el celular sabe qué PC es", || cliente.equipo() == Some(suyo));
-    let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC | CAP_BATERIAS;
+    let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC | CAP_BATERIAS | CAP_MI_MUSICA;
     let del_celular =Equipo { version: Version::ESTA, capacidades, android: 0 };
     hasta("la PC sabe qué celular es", || *pc.oido.equipo.lock().unwrap() == Some(del_celular));
 }
@@ -1404,6 +1404,119 @@ fn el_programa_elegido_vale_mientras_la_pc_lo_siga_contando() {
     ensena(3);
     sigue(&otra, 0);
     puerta::cerrar(id);
+}
+
+/// Al revés: la PC maneja la música del celular, con los números que ve Kotlin.
+#[test]
+fn el_celular_obedece_a_su_pc_solo_con_permiso() {
+    let mut pc = Pc::abrir("obedece");
+    let sesiones = pc_que_corta(&mut pc);
+    let (id, _) = puerta::emparejar(&puerta::identidad_nueva().unwrap(), &pc.qr(), "").unwrap();
+    let sesion = sesiones.recv_timeout(Duration::from_secs(2)).unwrap();
+    let mira = |sesion: &Sesion| contar(sesion, Control::Mirar { que: Mira::Hoja, baile: false, programa: 0 });
+    let manda = |sesion: &Sesion, n| contar(sesion, Control::Mandar { n, programa: 0, orden: Orden::Siguiente });
+    let permiso = |sesion: &Sesion, que: &str| {
+        del_control(&pc, sesion, que, |c| match c {
+            Control::Permiso { puede, visto, caso } => Some((puede, visto, caso)),
+            _ => None,
+        })
+    };
+    let no = (false, 0, Caso::Espera);
+    // Lo que se cuenta sin permiso no sale nunca.
+    puerta::obedece_suena(id, 2, true);
+    puerta::obedece_volumen(id, 40, false);
+    mira(&sesion);
+    assert_eq!(permiso(&sesion, "que no puede"), no);
+    manda(&sesion, 1);
+    assert_eq!(permiso(&sesion, "que sigue sin poder"), no);
+    assert_eq!(puerta::obedece_esperar(id), 0);
+    // Darlo se cuenta solo, y con él, lo que suena y el volumen.
+    puerta::obedece_permiso(id, true);
+    puerta::obedece_suena(id, 1, true);
+    puerta::obedece_volumen(id, 40, true);
+    assert_eq!(permiso(&sesion, "que ya puede"), (true, 0, Caso::Espera));
+    mira(&sesion);
+    del_control(&pc, &sesion, "lo que suena y el volumen", |c| match c {
+        Control::Volumenes { visto: 0, pc: Some(Volumen { valor: 40, mudo: true }), .. } => Some(()),
+        _ => None,
+    });
+    // Los pasos que no caben no se dicen, y una duración imposible no se sabe.
+    let aparato = |que: &str| {
+        del_control(&pc, &sesion, que, |c| match c {
+            Control::Aparato { pasos, ondas } => Some((pasos, ondas)),
+            _ => None,
+        })
+    };
+    puerta::obedece_aparato(id, 150, false);
+    assert_eq!(aparato("sus pasos"), (150, false));
+    puerta::obedece_aparato(id, 256, false);
+    assert_eq!(aparato("que no lo dice"), (0, false));
+    let canta = |dura| {
+        let [programa, titulo, artista] = ["Spotify", "Marea\nalta", "Los Faros"].map(String::from);
+        puerta::obedece_cancion(id, programa, titulo, artista, dura, 61_000);
+        del_control(&pc, &sesion, "la canción", |c| match c {
+            Control::Medio(Some(m)) if !m.programa.is_empty() => Some((m.titulo, m.artista, m.dura, m.va)),
+            _ => None,
+        })
+    };
+    assert_eq!(canta(180_000), ("Mareaalta".into(), "Los Faros".into(), 180_000, 61_000));
+    assert_eq!(canta(-1), ("Mareaalta".into(), "Los Faros".into(), 0, 0));
+    // Las ondas, solo mientras la PC las mira y suena.
+    assert!(!puerta::obedece_mide(id));
+    contar(&sesion, Control::Mirar { que: Mira::Hoja, baile: true, programa: 0 });
+    puerta::obedece_suena(id, 2, true);
+    hasta("hay que medir", || puerta::obedece_mide(id));
+    puerta::obedece_onda(id, &[128; 1024], 48_000_000);
+    let quieta = del_control(&pc, &sesion, "las ondas", |c| match c {
+        Control::Baile(cifras) => Some(cifras),
+        _ => None,
+    });
+    assert_eq!(quieta[..3], [0; 3]);
+    vaciar(&pc, &sesion);
+    // Una orden, y un volumen con su valor en el segundo byte.
+    manda(&sesion, 1);
+    let orden = puerta::obedece_esperar(id);
+    assert_eq!(orden & 0xFF, 4);
+    assert!(puerta::obedece_vale(id, orden));
+    // Antes de decir que está hecha: los dos avisos podrían salir en uno.
+    assert_eq!(permiso(&sesion, "que llegó"), (true, 1, Caso::Espera));
+    puerta::obedece_resultado(id, orden, true);
+    assert_eq!(permiso(&sesion, "que está hecha"), (true, 1, Caso::Hecho));
+    contar(&sesion, Control::Mover { n: 7, programa: 0, valor: 75 });
+    let volumen = puerta::obedece_esperar(id);
+    assert_eq!((volumen & 0xFF, volumen >> 8 & 0xFF), (5, 75));
+    puerta::obedece_volumen(id, 73, false);
+    puerta::obedece_resultado(id, volumen, true);
+    del_control(&pc, &sesion, "el volumen que quedó", |c| match c {
+        Control::Volumenes { visto: 7, pc: Some(Volumen { valor: 73, mudo: false }), .. } => Some(()),
+        _ => None,
+    });
+    // Quitarlo a mitad de una orden.
+    manda(&sesion, 2);
+    let orden = puerta::obedece_esperar(id);
+    assert!(puerta::obedece_vale(id, orden));
+    puerta::obedece_permiso(id, false);
+    assert!(!puerta::obedece_vale(id, orden));
+    del_control(&pc, &sesion, "que ya no puede", |c| {
+        matches!(c, Control::Permiso { puede: false, visto: 0, caso: Caso::Espera }).then_some(())
+    });
+    // El permiso sigue tras un corte, que es con la misma PC; lo pedido, no.
+    puerta::obedece_permiso(id, true);
+    manda(&sesion, 3);
+    let orden = puerta::obedece_esperar(id);
+    assert!(puerta::obedece_vale(id, orden));
+    sesion.cerrar();
+    let otra = sesiones.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(!puerta::obedece_vale(id, orden));
+    mira(&otra);
+    assert_eq!(permiso(&otra, "que puede, al volver"), (true, 0, Caso::Espera));
+    // Cerrar no aguarda a quien espera, y ese ya no encuentra a nadie.
+    let espera = spawn(move || puerta::obedece_esperar(id));
+    sleep(Duration::from_millis(50));
+    puerta::cerrar(id);
+    assert_eq!(espera.join().unwrap(), 0);
+    assert_eq!(puerta::obedece_esperar(id), i64::from(puerta::SIN_CLIENTE));
+    assert!(!puerta::obedece_vale(id, orden));
 }
 
 /// Lo que ve Kotlin, línea por línea.

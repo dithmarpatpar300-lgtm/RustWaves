@@ -93,6 +93,11 @@ object Ajustes {
         get() = datos.getBoolean("sinCercanos", false)
         set(valor) = datos.edit().putBoolean("sinCercanos", valor).apply()
 
+    /** Se tocó «Seguir» para ver la batería de los aparatos. Solo cuenta antes de Android 12, que no lo pregunta. */
+    var aparatos: Boolean
+        get() = datos.getBoolean("aparatos", false)
+        set(valor) = datos.edit().putBoolean("aparatos", valor).apply()
+
     // --- Lo que se envía a la PC. ---
 
     /** El sentido del botón de la izquierda: enviar a la PC o, si no, oírla. */

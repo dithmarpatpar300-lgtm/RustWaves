@@ -43,7 +43,7 @@ Free and open source. No accounts, no ads and no cloud.</p>
   <a href="https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/rustwaves.apk"><img src="docs/imagenes/boton-android-en.svg" width="272" alt="Download for Android"></a>
 </p>
 
-Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC receives it as one more microphone. You can also hear your PC's sound on the phone, or your phone's sound on the PC. And you run the PC's music from the phone: pause, change songs, move through them and turn the volume up or down.
+Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC receives it as one more microphone. You can also hear your PC's sound on the phone, or your phone's sound on the PC. And you run the PC's music from the phone: pause, change songs, move through them and turn the volume up or down. It works the other way too: from the PC you pause the phone's music, change songs and move its volume.
 
 <p align="center">
   <img src="docs/imagenes/voice.png" width="72%" alt="RustWaves window with a voice coming in">
@@ -86,6 +86,7 @@ Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm
 4. **To hear the PC on the phone:** tap the speaker on the phone.
 5. **To hear the phone on the PC:** on the phone, pick **Send** above that same button and tap it.
 6. **To run the PC's music:** on the PC, turn on **Can control this PC** in the **Phones** tab; on the phone, tap the disc next to your PC.
+7. **To run the phone's music:** on the phone, turn on **Control my music** in Settings › **From the PC**; on the PC, use the buttons in **Speaker**.
 
 > [!TIP]
 > With both on, wear headphones on the phone to avoid echo. No Wi-Fi? [Connect them by cable](#no-wi-fi-by-usb-cable).
@@ -103,7 +104,7 @@ Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm
 
 - **All:** everything you would hear on the PC, in stereo. Keep it playing on both, or **Phone only** to mute the PC.
 - **By app:** pick which apps go to the phone; the rest stays on the PC. Each app gets its volume back when you turn it off; if you closed it first, the next time it is open while RustWaves runs.
-- It always starts off, also after reconnecting. Turn it on from the phone or from the PC, with the app open on the phone.
+- It always starts off. If you were hearing it and the connection drops for under 30 s, it carries on by itself. Turn it on from the phone or from the PC, with the app open on the phone.
 
 ## Your phone's sound on the PC
 
@@ -127,6 +128,18 @@ Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm
 - **In Android's system bar,** if you turn it on in the settings: see and run the music without opening the app. The title, artist and cover show while the phone is locked.
 - Windows only, and only with programs that tell Windows what is playing. Some don't let you move through the song or don't say how long it is.
 
+## Control your phone's music
+
+<p align="center"><img src="docs/imagenes/manage.png" width="72%" alt="RustWaves window with the song playing on the phone, its buttons and its volume"></p>
+
+- **From the PC,** in **Speaker**: pause, previous, next and the phone's volume. **Microphone** keeps pause and next at hand.
+- **On Windows, also without opening the window:** in the menu of the icon next to the clock, in Windows' own media controls and with the keyboard's media keys.
+- **The phone decides:** it comes turned off and can only be turned on there, in Settings › **From the PC** › **Control my music**. It goes on when you leave the app, with a silent notification to stop it, and leaves by itself after 30 min without the PC. It uses some battery.
+- **What is playing:** with Spotify you see the title, the artist and how far along it is, if you turn on "Device Broadcast Status" in its settings. With other apps, their name if they tell it (Samsung Music does, YT Music does not). Not the cover, nor moving through the song: Android requires a permission for that, and Play Protect may block apps from outside the store that ask for it: in our test it did.
+- **The waves are of what is really playing.** RustWaves must already have the microphone permission; the microphone is not turned on.
+- **You start the music on the phone.** YT Music without Premium goes silent when it is no longer on screen: there, only the volume moves.
+- Both need 0.6.5 or later; to see what is playing, 0.6.6.
+
 ## If the connection drops
 
 <p align="center">
@@ -135,7 +148,7 @@ Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm
 
 - **It comes back on its own.** If the router gave your PC another address, the phone looks for it by name on your network, without scanning the code again. **Find my PC** looks right away.
 - **It tells you what happened:** the PC was asleep, it was off, it changed address, or how long the drop lasted. With no Wi-Fi, or on another network, it says so too.
-- **Searching never turns the microphone on.** After more than 30 s out, tap it again.
+- **Searching never turns the microphone on.** After more than 30 s out, tap it again. If you were hearing the PC, that also comes back by itself when the drop lasts under 30 s; after that, tap the speaker again.
 - Both need 0.6.4 or later, and to have connected once with it. Some networks, such as guest or work ones, do not let the question through.
 
 ## No Wi-Fi: by USB cable
@@ -159,7 +172,7 @@ The island can never turn the microphone on. The two apps talk inside your PC, w
 > [!WARNING]
 > Tried only inside Windows (WSL, Ubuntu 22.04), where a real phone paired and its voice reached the microphone. Nobody has tried it yet on a real Linux PC.
 
-- **Microphone only:** your phone's voice reaches your apps. The speaker and the music control are Windows only for now, and the phone's sound on the PC is untested on Linux.
+- **Microphone only:** your phone's voice reaches your apps. The speaker and the control of the PC's music are Windows only for now. The phone's sound on the PC and the buttons for its music are untested on Linux.
 - No VB-CABLE: RustWaves creates a microphone called **RustWaves** while it is open. It needs PipeWire or PulseAudio.
 - Install the `.deb` with `sudo apt install ./RustWaves-linux-x64.deb`, or extract the `.tar.gz` and follow its `LEEME.txt`.
 - With a firewall on, open UDP port 47800 to your local network only.
@@ -173,6 +186,7 @@ The island can never turn the microphone on. The two apps talk inside your PC, w
 | 🔊 **Speaker** | The PC's sound on the phone, all of it or app by app |
 | 📲 **Send** | The phone's sound on the PC, everything or only the apps you pick |
 | 🎵 **Control the PC** | Pause, song, position and volume of the PC's music, from the phone (Windows) |
+| ⏯️ **Control the phone** | Pause, song and volume of the phone's music, from the PC. On Windows, also with the media keys |
 | 🔌 **By cable** | Without Wi-Fi, over USB, with a page that guides you |
 | 〰️ **Live waves** | Bass, mids and treble drawn from what is really sounding, on both screens |
 | 🎧 **Choose the microphone** | The phone's, a wired one or, from Android 12, your Bluetooth headset |
@@ -222,12 +236,21 @@ Your voice, the PC's sound, the phone's sound and the music control travel over 
   </picture>
 </p>
 
-**The music control**
+**The control of the PC's music**
 
 <p align="center">
   <picture>
     <source media="(max-width: 640px)" srcset="docs/imagenes/mando-en-movil.svg">
     <img src="docs/imagenes/mando-en.svg" width="720" alt="Where a command goes: the phone sends it encrypted; the Windows PC checks that it comes from the paired phone and that it has permission, and hands it to the program that is playing">
+  </picture>
+</p>
+
+**The control of the phone's music**
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/imagenes/manejo-en-movil.svg">
+    <img src="docs/imagenes/manejo-en.svg" width="720" alt="Where a command goes: the PC sends it encrypted; the phone checks that it comes from its paired PC and that it has permission, and sends the key to the music app, as headphones do">
   </picture>
 </p>
 
@@ -253,11 +276,12 @@ Your voice, the PC's sound, the phone's sound and the music control travel over 
 
 - **The sound, the controls and everything the two devices tell each other are encrypted** (TLS 1.3), and only paired devices get in.
 - **The microphone only turns on with a tap on the phone.** The PC cannot turn it on.
-- **The PC's sound only goes to your paired phone** and starts off on every connection.
+- **The PC's sound only goes to your paired phone** and starts off; it only carries on by itself after a drop of under 30 s, if you were already hearing it.
 - **The phone's sound is only sent when you tap Send,** and only to your paired PC. The PC cannot turn it on or choose what is sent; it can only stop it.
 - **The phone only controls the PC's music if you allow it on the PC.** The permission covers music and volume, nothing else. Without it, the PC does not even send the titles.
+- **The PC only controls the phone's music if you allow it on the phone.** It covers pause, song change and volume, and only for that PC. The phone tells whether something is playing, its volume, the name of the app and, with Spotify, the song; the waves are six numbers, not the sound. None of it leaves your network.
 - **To find your PC, the phone asks for its name on whatever Wi-Fi it is on,** away from home too. That question is not encrypted: anyone on that Wi-Fi can see your PC's name. Only the paired PC gets in: its fingerprint is checked.
-- **They tell each other only what is needed, encrypted:** the PC, its name, its addresses on your network, how long it has been on and when it slept; and each one, its battery. The phone also tells the name and battery of the devices connected to it, never their address: from Android 12 on, only if you give permission; on Android 10 and 11, without asking. It never leaves your network.
+- **They tell each other only what is needed, encrypted:** the PC, its name, its addresses on your network, how long it has been on and when it slept; and each one, its battery. The phone also tells the name and battery of the devices connected to it, never their address: only if you tap **See battery** and, from Android 12 on, give permission. It never leaves your network.
 - **No audio is recorded** and the PC does not listen outside the local network.
 - **On its own, RustWaves only uses the internet to look for new versions:** once a day, one small file is read from GitHub. GitHub sees your IP address, as when you open this page; nothing of yours is sent. Turn it off under **Settings → Look → Updates**.
 - Keys are stored encrypted: by Windows on the PC and with Android's Keystore on the phone. On Linux the key is only protected by file permissions.
@@ -305,6 +329,12 @@ Yes: tap the pill above the microphone. Over Bluetooth the voice has call qualit
 <details><summary><b>I can't control the PC's music</b></summary>
 
 On the PC, open **Phones** and turn on **Can control this PC** for your phone. Both need version 0.6.0 or later. If a program does not show up, it is not telling Windows what is playing.
+
+</details>
+
+<details><summary><b>I can't control the phone's music</b></summary>
+
+On the phone, turn on **Control my music** in Settings › **From the PC**. Both need version 0.6.5 or later. If you tapped **Stop**, or more than 30 min went by without the PC, open the app again. With YT Music without Premium, the buttons only work while it is on screen.
 
 </details>
 
@@ -372,6 +402,7 @@ cargo build --release --locked -p pc
 - On Linux it does not stay in the system tray: closing the window stops the microphone. On Windows, the X hides it, and you quit by right-clicking its icon.
 - If the PC changes address on a network that does not let the phone look for it by name, you have to scan the code again. The phone remembers the last four.
 - It does not control the music of a Linux PC.
+- It does not show the cover of what is playing on the phone, nor let you move through the song. The title, only with Spotify.
 - On Linux there is no speaker, and it is untested on a real PC.
 - Tested only on Windows 11 and on [these phones](#tested-phones).
 

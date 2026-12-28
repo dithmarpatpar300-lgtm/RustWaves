@@ -13,6 +13,8 @@ pub mod microfono;
 pub mod motivo;
 mod musica;
 pub mod novedades;
+mod obedece;
+mod ondas;
 pub mod puerta;
 
 pub use crate::cliente::{Busqueda, Cliente, EnPc, Estado, PcGuardada};

@@ -4,7 +4,69 @@
 
 What changed in each version of [RustWaves](README.md), what was measured and what is still untested. Newest first.
 
-The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, 0.6.0 and 0.6.1 two days later, and 0.6.2, 0.6.3 and 0.6.4 three. None of them had weeks of use before the next one. Times are UTC−5.
+The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, 0.6.0 and 0.6.1 two days later, and 0.6.2, 0.6.3, 0.6.4 and 0.6.6 three. None of them had weeks of use before the next one. Times are UTC−5.
+
+## 0.6.6 · 2026-12-27
+
+The PC says what is playing on your phone, and the volume keeps in step.
+
+**New**
+
+- **Which song is playing, with Spotify:** title and artist in **Speaker**, in **Microphone** and in the menu of the icon next to the clock; how far along it is, in **Speaker** and in that menu. The title and artist also show in Windows' own media controls. Turn on "Device Broadcast Status" in Spotify's settings; on the phone, Settings › **From the PC** tells you whether it is arriving.
+- **With other apps, their name,** if they tell Android they are playing. Samsung Music does. YT Music does not: there it only says that music is playing on your phone.
+- **Waves of what plays on the phone,** really measured, and still when nothing plays. The phone sends six numbers, not the sound. RustWaves must already have the microphone permission; the microphone is not turned on.
+- **"Your phone didn’t respond":** the PC says so if you ask it to resume and nothing starts playing, as with YT Music and the screen off.
+- **While hearing the PC, a drop of up to 30 s no longer turns the sound off:** the phone waits in silence and carries on by itself. If you took your headphones off meanwhile, it does not play through the phone's speaker.
+
+**Fixed**
+
+- **The phone's volume from the PC** did not move at some points of the bar and jumped at others. Now the bar only stops where the phone can. On Samsung phones that allow it, it goes 1 by 1.
+- If you pressed another button before the phone answered, that press could be lost.
+- On Windows, turning a VPN on or off on the PC cut the connection even if the Wi-Fi had not changed.
+- If VB-CABLE disappeared for a moment, your voice stayed on the speakers. Now it goes back to the cable by itself.
+- On Windows, the voice output stayed open with no phone or microphone, and that can keep the PC from sleeping. Now it opens when you talk and is released afterwards.
+- When the PC woke up, its overdue tasks ran all at once.
+- On Android 10 to 13, the Wi-Fi could save power with the screen off while sound was going through.
+
+**Not yet**
+
+- **The cover, moving through the song from the PC,** or the title from other apps. All of that needs "notification access", and Play Protect may block apps from outside the store that ask for it: in our test it did.
+- In the PC window, titles in Japanese, Chinese, Korean, Arabic and other scripts show as boxes.
+- If you turn on **Control my music** without having given RustWaves the notification permission, the silent notification does not show. You can still turn it off in Settings or by swiping the app away from recents.
+- Spotify only tells when something changes: if you connect mid-song, the title arrives with the next one, or when you pause and resume.
+- Update both: with an earlier version on either one you do not see what is playing. Coming from 0.6.4 you also get what 0.6.5 brought, which was not published on its own.
+- **Tried only on one Galaxy S26 Ultra with Windows 11:** the song from Spotify, the volume from 0 to 10, YT Music with the screen off and a Wi-Fi drop. Other phones and other apps are untested. The Android 10 to 13 fix, the PC going to sleep, the VPN and VB-CABLE coming back have not been seen on real devices. How much battery the waves use has not been measured.
+
+## 0.6.5 · came with 0.6.6
+
+The PC controls the music on your phone.
+
+**New**
+
+- **Pause, resume and change songs on the phone without touching it.** On the PC, **Speaker** has the buttons and the phone's volume, and **Microphone** has pause and next. While nothing is playing, **Speaker** says so.
+- **Outside the window too, on Windows:** in the menu of the icon next to the clock, in Windows' own media controls and with the keyboard's media keys. Those have pause, previous and next; the volume is only in **Speaker**.
+- **You allow it, on the phone:** Settings › **From the PC** › **Control my music**. It comes turned off and the PC cannot turn it on. It is only for that PC: if you pair again, it is off again.
+- **It goes on when you leave the app,** with a silent notification. **Stop** ends it until you open the app again; if you tap it with the app on screen, it also turns the permission off, just like in Settings. It leaves by itself after 30 min without the PC, or if you swipe the app away from recents.
+
+**Fixed**
+
+- On Android 10 and 11, the name and battery of your headphones and watch showed on the PC without you asking. Now you have to tap **See battery** there too.
+- A watch you had already taken off its charger could still show as "charging" when you came back to the app.
+- The Galaxy Buds case was forgotten on every connection. Now it is remembered for up to an hour, without the charging bolt: it may have changed meanwhile.
+- If the PC came back with another address while the phone was waiting for it in the background, opening the app did not look for it by name again. Now it does.
+- On Linux, changing networks could briefly show that RustWaves was already open when it was not.
+
+**Not yet**
+
+- Both devices need 0.6.5. If the PC has an earlier one, the phone asks you to update it and spends no battery waiting for it.
+- **YT Music without Premium** goes silent when it is no longer on screen, and the PC cannot wake it up: there, only the volume moves.
+- Start the music on the phone yourself: the PC does not pick songs or open apps. Android does not say whether a song change got through, either.
+- While **Speaker** shows a notice in the right column, like the one about echo when you talk and hear the PC at once, its buttons and the volume are not there. The ones in **Microphone**, the menu and the keys remain.
+- If music is playing on both, Windows decides which one gets the keyboard's keys.
+- If the phone is hearing the PC and has the PC's music in the system bar, the buttons are greyed out: those keys would reach RustWaves instead. They stay that way after you stop hearing it, until you play music on the phone again. While the phone sends its sound to the PC, its volume moves with the usual bar.
+- **Tried only on one Galaxy S26 Ultra:** with the screen off, Samsung Music and Spotify obeyed everything. YT Music, without Premium, only while on screen. Other apps and other phones are untested.
+- Staying connected uses some battery; how much has not been measured.
+- On Linux the window's buttons are there, but not the clock menu, the system's media controls or the keys, and nobody has used it on a real Linux desktop.
 
 ## 0.6.4 · 2026-12-27
 

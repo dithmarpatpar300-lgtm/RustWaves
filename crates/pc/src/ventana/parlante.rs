@@ -417,12 +417,18 @@ impl Ventana {
         ui.painter().galley(pos2(der - galera.size().x, y - galera.size().y / 2.0), galera, color);
         fila(ui, y, Icono::Altavoz, t.parlante, color, "", color);
 
-        let caja = if v.por_cable { self.aviso_cable(ui, rect, caja.max.y + 8.0, t) } else { caja };
-        if del_celular && matches!(v.llegada, Llegada::Negada(_)) {
-            aviso(ui, rect, caja.max.y + 8.0, t.aviso_negada);
-        } else if habla && suena(v) {
-            aviso(ui, rect, caja.max.y + 8.0, t.aviso_dos);
+        let hueco = caja.max.y + 8.0;
+        let caja = if v.por_cable { self.aviso_cable(ui, rect, hueco, t) } else { caja };
+        let dice = if del_celular && matches!(v.llegada, Llegada::Negada(_)) {
+            Some(t.aviso_negada)
+        } else {
+            (habla && suena(v)).then_some(t.aviso_dos)
+        };
+        if let Some(dice) = dice {
+            aviso(ui, rect, caja.max.y + 8.0, dice);
         }
+        // Un aviso y la ficha no caben a la vez.
+        self.ficha_de_musica(ui, rect, hueco, t, v, !v.por_cable && dice.is_none());
 
         let zona = Rect::from_min_max(pos2(rect.min.x, rect.max.y - 36.0), rect.max);
         if piezas::boton(ui, "otro", zona, t.otro, Tono::Normal) {

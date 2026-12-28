@@ -69,12 +69,15 @@ class Hoja(context: Context, private val acciones: Acciones) :
         Pagina.ACERCA -> acerca.clave()
         // Hace cuánto se supo solo se dice en horas.
         Pagina.DESDE_PC -> listOf(
-            conectado(), Ajustes.ingles, Ajustes.letras, OidoAparatos.conPermiso(context), Enlace.baterias.map { it.copy(hace = it.hace / 60) },
+            conectado(), puedeTocarMusica(), Boveda(context).musica, Obediencia.conTitulo,
+            Enlace.pcAnteriorA(SABE_MANEJAR), Enlace.pcAnteriorA(SABE_TITULOS),
+            Ajustes.ingles, Ajustes.letras, OidoAparatos.conPermiso(context),
+            Enlace.baterias.map { it.copy(hace = it.hace / 60) },
         )
         else -> listOf(
             Ajustes.voz, conectado(), Enlace.mejora, Enlace.pc, Ajustes.ingles, Ajustes.luz, pregunta != 0L, fino, porBluetooth(),
             deshacer.hay, Actualizar.nueva, Ajustes.botonPuesto, conTarjeta(), Ajustes.letras, abierta,
-            TusFuentes.todas, mala,
+            TusFuentes.todas, mala, Boveda(context).musica,
         )
     }
 
@@ -174,7 +177,11 @@ class Hoja(context: Context, private val acciones: Acciones) :
                     ancha = true,
                 ),
                 ficha(Pagina.LETRAS, R.drawable.ic_letras, nombreLetras(), comoLetras(), ancha = true),
-                ficha(Pagina.DESDE_PC, R.drawable.ic_pc, nombreDesdeLaPc(), queVeLaPc(), ancha = true),
+                ficha(
+                    Pagina.DESDE_PC, R.drawable.ic_pc, nombreDesdeLaPc(),
+                    if (Boveda(context).musica) tx("Encendido", "On") else tx("Apagado", "Off"),
+                    ancha = true,
+                ),
                 botonRapido(),
                 if (conTarjeta()) tarjeta() else null,
                 ficha(
@@ -798,23 +805,73 @@ class Hoja(context: Context, private val acciones: Acciones) :
 
     // --- Desde la PC. ---
 
-    /** Lo mismo que ve la PC de este celular: sin ella no hay lista. */
-    private fun desdeLaPc(): Contenido {
-        val rotulo = context.rotulo(queVeLaPc(), 0)
-        aviso(tx("Conéctate a la PC para verlas.", "Connect to the PC to see them."))?.let {
-            return Contenido(nombreDesdeLaPc(), listOf(rotulo, it))
+    /** Qué puede hacer la PC aquí y qué ve: la música y las baterías. */
+    private fun desdeLaPc() = Contenido(nombreDesdeLaPc(), manejarMusica() + lasBaterias())
+
+    /** El permiso es para esta PC: darlo pide estar conectado; quitarlo, no. */
+    private fun puedeTocarMusica() = conectado() || Boveda(context).musica
+
+    private fun manejarMusica(): List<View> {
+        val llave = context.filaLlave(
+            tx("Manejar mi música", "Control my music"),
+            tx("Solo pausa, cambio de canción y volumen.", "Only pause, song change and volume."),
+            Boveda(context).musica,
+        ) {
+            Boveda(context).musica = it
+            // Lo enciende la pantalla, en su siguiente mirada.
+            if (it) Obediencia.abierta() else Obediencia.apagar(context)
         }
+        // Es un permiso: ningún toque vale con otra app dibujada encima.
+        llave.filterTouchesWhenObscured = true
+        val puede = puedeTocarMusica()
+        val dicho = when {
+            !puede -> tx("Conéctate a la PC para encenderlo.", "Connect to the PC to turn it on.")
+            Enlace.pcAnteriorA(SABE_MANEJAR) -> tx("Antes, actualiza RustWaves en la PC.", "First, update RustWaves on the PC.")
+            else -> tx(
+                "Sigue conectado aunque salgas de la app. Gasta algo de batería.",
+                "Stays connected when you leave the app. Uses some battery.",
+            )
+        }
+        // Una PC de antes recibe el título y no lo enseña: ahí la fila mentiría.
+        val conTitulos = Boveda(context).musica && !Enlace.pcAnteriorA(SABE_TITULOS)
+        val filas = if (conTitulos) listOf(llave, deSpotify()) else listOf(llave)
+        return listOf(context.bloque(filas, apagado = !puede), alPie(dicho))
+    }
+
+    /** Spotify no cuenta qué suena hasta que se lo piden en sus ajustes: aquí se ve si ya lo hace. */
+    private fun deSpotify(): View {
+        val llega = Obediencia.conTitulo
+        val nota = if (llega) {
+            tx("Tu PC ve el título, el artista y el tiempo.", "Your PC sees the title, the artist and the time.")
+        } else {
+            tx(
+                "En Spotify, abre sus ajustes y enciende «Device Broadcast Status».",
+                "In Spotify, open its settings and turn on “Device Broadcast Status”.",
+            )
+        }
+        val visto = if (llega) context.icono(R.drawable.ic_bien, 20, 0xFF3DDC84.toInt()) else null
+        // El lector de pantalla la lee entera, como a la de arriba.
+        return context.fila(tx("El título, con Spotify", "The title, with Spotify"), nota, mando = visto)
+            .apply { isScreenReaderFocusable = true }
+    }
+
+    private fun alPie(dicho: String) =
+        context.nota(dicho, tamano = 13f).apply { setPadding(context.dp(16), context.dp(4), context.dp(16), context.dp(4)) }
+
+    /** Lo mismo que ve la PC de este celular: sin ella no hay lista. */
+    private fun lasBaterias(): List<View> {
+        val rotulo = context.rotulo(queVeLaPc(), 8)
+        aviso(tx("Conéctate a la PC para verlas.", "Connect to the PC to see them."))?.let { return listOf(rotulo, it) }
         val (propias, suyas) = Enlace.baterias.partition { it.clase == BateriaAqui.CELULAR }
         val propia = propias.firstOrNull() ?: BateriaAqui(BateriaAqui.CELULAR, "", null)
         val filas = if (OidoAparatos.conPermiso(context)) suyas.map(::deBateria) else listOf(sinPermiso())
-        val pie = context.nota(
+        val pie = alPie(
             tx(
                 "Solo mientras están conectados. Salen los aparatos unidos a este celular.",
                 "Only while connected. Shows the devices linked to this phone.",
             ),
-            tamano = 13f,
-        ).apply { setPadding(context.dp(16), context.dp(4), context.dp(16), context.dp(4)) }
-        return Contenido(nombreDesdeLaPc(), listOf(rotulo, context.bloque(listOf(deBateria(propia)) + filas), pie))
+        )
+        return listOf(rotulo, context.bloque(listOf(deBateria(propia)) + filas), pie)
     }
 
     private fun deBateria(cual: BateriaAqui): View {
@@ -833,12 +890,19 @@ class Hoja(context: Context, private val acciones: Acciones) :
         return FilaBateria(context, R.drawable.ic_audifonos, nombre, ver).apply { pintar(null, nota, "$nombre, $nota") }
     }
 
-    /** Antes de que pregunte Android: para qué es el permiso. */
+    /** Antes de que pregunte Android: para qué es el permiso. Hasta Android 11 no pregunta y basta con «Seguir». */
     private fun cercanos(): Contenido {
-        val dicho = tx(
-            "Android pide el permiso «Dispositivos cercanos» para leerla. RustWaves no busca otros aparatos.",
-            "Android asks for the “Nearby devices” permission to read it. RustWaves doesn't look for other devices.",
-        )
+        val dicho = if (Build.VERSION.SDK_INT >= 31) {
+            tx(
+                "Android pide el permiso «Dispositivos cercanos» para leerla. RustWaves no busca otros aparatos.",
+                "Android asks for the “Nearby devices” permission to read it. RustWaves doesn't look for other devices.",
+            )
+        } else {
+            tx(
+                "Tu PC verá su nombre y su batería. RustWaves no busca otros aparatos.",
+                "Your PC will see their name and battery. RustWaves doesn't look for other devices.",
+            )
+        }
         val texto = context.nota(dicho, 0xFFCFCFCF.toInt(), 13.5f).apply { setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(8)) }
         val dejar = context.boton(tx("Ahora no", "Not now")) { volver() }
         val seguir = context.boton(tx("Seguir", "Continue"), Tono.BLANCO) {

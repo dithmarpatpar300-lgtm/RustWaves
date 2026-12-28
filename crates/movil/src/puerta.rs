@@ -8,13 +8,15 @@ use audio::MUESTRAS_MUSICA;
 use audio::bandas::Bandas;
 use enlace::Error;
 use enlace::aparatos::{Aparato, Bateria, Estuche, Falta, MAX_FALTA};
-use enlace::control::{Mira, Orden};
+use enlace::control::{Mira, Orden, Volumen};
 use enlace::estado::{CAP_CONTROL, CAP_PARLANTE, Clase, Escucha, Mic, Modo};
 use enlace::identidad::Identidad;
 use enlace::voz::Voz;
 use novedad::Version;
 
 use crate::cliente::{Busqueda, Cliente, Estado, PcGuardada};
+use crate::obedece::{Cancion, Encargo, Que, Suena};
+use crate::ondas;
 
 /// Lo que responde `estado` para un número que no existe.
 pub const SIN_CLIENTE: i32 = -1;
@@ -357,10 +359,9 @@ pub fn onda_pc(pcm: &[i16]) -> i64 {
 
 fn empacar(bandas: &Mutex<Bandas>, muestras: impl Iterator<Item = f32>) -> i64 {
     let mut bandas = bandas.lock().unwrap_or_else(|e| e.into_inner());
-    let [graves, medios, agudos] = bandas.medir(muestras).map(|n| n * 255.0);
-    let [grave, medio, agudo] = bandas.ritmos().map(|r| r * 6.0);
-    let bytes = [graves, medios, agudos, grave, medio, agudo, 0.0, 0.0];
-    i64::from_le_bytes(bytes.map(|v| v.round() as u8))
+    let niveles = bandas.medir(muestras);
+    let [a, b, c, d, e, f] = ondas::empacar(niveles, bandas.ritmos());
+    i64::from_le_bytes([a, b, c, d, e, f, 0, 0])
 }
 
 /// `que`: 0 nada, 1 la barra, 2 la hoja. `programa`: -1, el que ya estaba; 0, el
@@ -470,6 +471,118 @@ pub fn control_baile(id: i64) -> i64 {
         return 0;
     };
     i64::from_le_bytes([a, b, c, d, e, f, 0, 0])
+}
+
+/// Si la PC puede manejar la música de aquí. Al quitarlo se olvida también lo
+/// que se contó con [`obedece_suena`], [`obedece_cancion`], [`obedece_volumen`]
+/// y [`obedece_aparato`].
+pub fn obedece_permiso(id: i64, puede: bool) {
+    if let Some(cliente) = cliente(id) {
+        cliente.obediencia.permitir(puede);
+    }
+}
+
+/// `que`: 0 nada, 1 en pausa, 2 sonando. `botones`: las teclas le llegarían.
+/// Sin permiso no se guarda.
+pub fn obedece_suena(id: i64, que: i32, botones: bool) {
+    let que = match que {
+        0 => None,
+        1 | 2 => Some(Suena { suena: que == 2, botones }),
+        _ => return,
+    };
+    if let Some(cliente) = cliente(id) {
+        cliente.obediencia.suena(que);
+    }
+}
+
+/// Qué app suena y, si se sabe, qué canción; sin `programa`, nada. `dura` y `va`,
+/// en milisegundos: lo que no quepa vale 0. Sin permiso no se guarda.
+pub fn obedece_cancion(id: i64, programa: String, titulo: String, artista: String, dura: i64, va: i64) {
+    let ms = |cuanto: i64| u32::try_from(cuanto).unwrap_or(0);
+    if let Some(cliente) = cliente(id) {
+        let cancion = Cancion { programa, titulo, artista, dura: ms(dura), va: ms(va) };
+        cliente.obediencia.cancion(Some(cancion).filter(|c| !c.programa.is_empty()));
+    }
+}
+
+/// `pasos`, los de su volumen; los que no caben en un byte no se dicen. `ondas`:
+/// puede medir lo que suena. Sin permiso no se guarda.
+pub fn obedece_aparato(id: i64, pasos: i32, ondas: bool) {
+    if let Some(cliente) = cliente(id) {
+        cliente.obediencia.aparato(u8::try_from(pasos).unwrap_or(0), ondas);
+    }
+}
+
+/// Si hay que medir las ondas de lo que suena aquí: hay permiso, suena y la PC las
+/// está viendo.
+pub fn obedece_mide(id: i64) -> bool {
+    cliente(id).is_some_and(|c| c.obediencia.mide())
+}
+
+/// Un trozo de lo que suena aquí: muestras de 8 bits sin signo, a `milihercios`.
+/// A la PC le llegan seis cifras; el trozo no se guarda.
+pub fn obedece_onda(id: i64, onda: &[u8], milihercios: i32) {
+    if let Some(cliente) = cliente(id) {
+        cliente.obediencia.onda(onda, milihercios);
+    }
+}
+
+/// `valor`: de 0 a 100; otro, no se puede mover. Sin permiso no se guarda.
+pub fn obedece_volumen(id: i64, valor: i32, mudo: bool) {
+    let valor = u8::try_from(valor).ok().filter(|v| *v <= 100);
+    if let Some(cliente) = cliente(id) {
+        cliente.obediencia.volumen(valor.map(|valor| Volumen { valor, mudo }));
+    }
+}
+
+/// Lo siguiente que cumplir; 0 si en medio segundo no hubo nada, y
+/// [`SIN_CLIENTE`] si el número no existe. El formato está en `Nativo.kt`.
+pub fn obedece_esperar(id: i64) -> i64 {
+    // Se espera sin el cliente en la mano: cerrarlo no aguarda por esto.
+    let Some(obediencia) = cliente(id).map(|c| c.obediencia.clone()) else {
+        return i64::from(SIN_CLIENTE);
+    };
+    obediencia.esperar().map_or(0, a_numero)
+}
+
+/// Si ese encargo todavía hay que cumplirlo.
+pub fn obedece_vale(id: i64, encargo: i64) -> bool {
+    let (Some(cliente), Some(encargo)) = (cliente(id), de_numero(encargo)) else {
+        return false;
+    };
+    cliente.obediencia.vale(encargo)
+}
+
+pub fn obedece_resultado(id: i64, encargo: i64, hecho: bool) {
+    if let (Some(cliente), Some(encargo)) = (cliente(id), de_numero(encargo)) {
+        cliente.obediencia.acabar(encargo, hecho);
+    }
+}
+
+/// Un encargo en un número, del byte más bajo al más alto: qué, el volumen, el
+/// número con que se pidió (dos) y la época (cuatro), que solo llega a 31 bits.
+fn a_numero(encargo: Encargo) -> i64 {
+    let (que, valor) = match encargo.que {
+        Que::Pausar => (1, 0),
+        Que::Seguir => (2, 0),
+        Que::Anterior => (3, 0),
+        Que::Siguiente => (4, 0),
+        Que::Volumen(valor) => (5, valor),
+    };
+    que | i64::from(valor) << 8 | i64::from(encargo.n) << 16 | i64::from(encargo.epoca) << 32
+}
+
+fn de_numero(numero: i64) -> Option<Encargo> {
+    let [que, valor, n0, n1, epoca @ ..] = numero.to_le_bytes();
+    let que = match que {
+        1 => Que::Pausar,
+        2 => Que::Seguir,
+        3 => Que::Anterior,
+        4 => Que::Siguiente,
+        5 => Que::Volumen(valor),
+        _ => return None,
+    };
+    Some(Encargo { que, n: u16::from_le_bytes([n0, n1]), epoca: u32::from_le_bytes(epoca) })
 }
 
 pub fn cerrar(id: i64) {

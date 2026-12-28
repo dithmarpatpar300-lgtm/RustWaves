@@ -730,6 +730,123 @@ pub extern "system" fn Java_pe_rustwaves_Nativo_versionPc<'a>(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_obedecePermiso<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    puede: jboolean,
+) {
+    puerta::obedece_permiso(id, puede);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_obedeceSuena<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    que: jint,
+    botones: jboolean,
+) {
+    puerta::obedece_suena(id, que, botones);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_obedeceCancion<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    programa: JString<'a>,
+    titulo: JString<'a>,
+    artista: JString<'a>,
+    dura: jlong,
+    va: jlong,
+) {
+    env.with_env(|env| -> Result<_, Error> {
+        let (titulo, artista) = (titulo.try_to_string(env)?, artista.try_to_string(env)?);
+        puerta::obedece_cancion(id, programa.try_to_string(env)?, titulo, artista, dura, va);
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_obedeceAparato<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    pasos: jint,
+    ondas: jboolean,
+) {
+    puerta::obedece_aparato(id, pasos, ondas);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_obedeceMide<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+) -> jboolean {
+    puerta::obedece_mide(id)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_obedeceOnda<'a>(
+    mut env: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    onda: JByteArray<'a>,
+    milihercios: jint,
+) {
+    env.with_env(|env| -> Result<_, Error> {
+        puerta::obedece_onda(id, &env.convert_byte_array(&onda)?, milihercios);
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_obedeceVolumen<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    valor: jint,
+    mudo: jboolean,
+) {
+    puerta::obedece_volumen(id, valor, mudo);
+}
+
+/// Bloquea su hilo hasta medio segundo.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_obedeceEsperar<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+) -> jlong {
+    puerta::obedece_esperar(id)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_obedeceVale<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    encargo: jlong,
+) -> jboolean {
+    puerta::obedece_vale(id, encargo)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_obedeceResultado<'a>(
+    _: EnvUnowned<'a>,
+    _: JObject<'a>,
+    id: jlong,
+    encargo: jlong,
+    hecho: jboolean,
+) {
+    puerta::obedece_resultado(id, encargo, hecho);
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_pe_rustwaves_Nativo_cerrar<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) {
     puerta::cerrar(id);
 }

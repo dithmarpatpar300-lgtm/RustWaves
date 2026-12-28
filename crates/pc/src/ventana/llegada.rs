@@ -26,6 +26,17 @@ pub(super) const VUELTA: Duration = Duration::from_secs(5);
 /// Lo que la barra enseña el volumen pedido sin que el motor lo haya puesto.
 pub(super) const PEDIDO: Duration = Duration::from_secs(1);
 
+/// El volumen que enseña una barra. Mientras el motor lo pone, manda lo pedido:
+/// no salta ni se repite. Con un plazo: el celular pudo cambiarlo justo después y
+/// eso no se vería.
+pub(super) fn mientras_se_pone(ui: &Ui, pedido: &mut Option<(u8, Instant)>, puesto: u8) -> u8 {
+    *pedido = pedido.filter(|(n, t)| *n != puesto && t.elapsed() < PEDIDO);
+    if let Some((_, cuando)) = pedido {
+        ui.ctx().request_repaint_after(PEDIDO.saturating_sub(cuando.elapsed()));
+    }
+    pedido.map_or(puesto, |(n, _)| n)
+}
+
 /// Si la música del celular está llegando ahora mismo.
 pub(super) fn llega(v: &Vista) -> bool {
     v.conexion == Conexion::Conectado && v.llega()
@@ -118,13 +129,7 @@ impl Ventana {
     }
 
     fn volumen_del_celular(&mut self, ui: &Ui, rect: Rect, t: &Textos, v: &Vista) {
-        // Mientras el motor lo pone, manda lo pedido: no salta ni se repite. Con
-        // un plazo: el celular pudo cambiarlo justo después y eso no se vería.
-        self.volumen_pedido = self.volumen_pedido.filter(|(n, t)| *n != v.volumen_musica && t.elapsed() < PEDIDO);
-        if let Some((_, cuando)) = self.volumen_pedido {
-            ui.ctx().request_repaint_after(PEDIDO.saturating_sub(cuando.elapsed()));
-        }
-        let valor = self.volumen_pedido.map_or(v.volumen_musica, |(n, _)| n);
+        let valor = mientras_se_pone(ui, &mut self.volumen_pedido, v.volumen_musica);
         let y = rect.max.y - 112.0;
         let izq = rect.center().x - 135.0;
         piezas::icono(ui, Icono::Altavoz, pos2(izq + 12.0, y), 24.0, SUAVE);

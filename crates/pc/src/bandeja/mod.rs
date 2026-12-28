@@ -38,7 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
-pub use self::marco::{Marco, tapar};
+pub use self::marco::{Marco, con_titulo, tapar};
 use crate::atajo::{Cartel, Teclas};
 use crate::cerrojo;
 use crate::ventana::{Estado, Evento, Lugar, ParaIsla, Reloj};

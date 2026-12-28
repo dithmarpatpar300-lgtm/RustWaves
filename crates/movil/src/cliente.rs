@@ -14,8 +14,9 @@ use bytes::{Bytes, BytesMut};
 use enlace::Error;
 use enlace::aparatos::{Aparato, Bateria, MAX_BATERIAS, MAX_NOMBRE_PC, Suspension};
 use enlace::estado::{
-    App, CAP_BATERIAS, CAP_CONTROL, CAP_MEJORAS, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase,
-    Equipo, Escucha, LATIDO_HABLANDO, LATIDO_QUIETO, Mensaje, Mic, Modo, Pedido, SILENCIO, es_posterior,
+    App, CAP_BATERIAS, CAP_CONTROL, CAP_MEJORAS, CAP_MI_MUSICA, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP,
+    CAP_VOLUMEN, Clase, Equipo, Escucha, LATIDO_HABLANDO, LATIDO_QUIETO, Mensaje, Mic, Modo, Pedido, SILENCIO,
+    es_posterior,
 };
 use enlace::identidad::{Huella, Identidad};
 use enlace::invitacion::Invitacion;
@@ -31,6 +32,7 @@ use tokio::task::JoinHandle;
 use crate::buscar::{Red, Vuelta};
 use crate::envio::{Cola, Subida, volumen_pedido};
 use crate::musica::Musica;
+use crate::obedece::Obediencia;
 
 /// Sin contestar este tiempo al abrir, se avisa que no se encuentra la PC.
 const PACIENCIA: Duration = Duration::from_secs(10);
@@ -282,6 +284,8 @@ pub struct Cliente {
     subida: Mutex<Subida>,
     /// Controlar la PC.
     pub(crate) mando: Arc<Manejo>,
+    /// Que la PC controle la música de aquí.
+    pub(crate) obediencia: Arc<Obediencia>,
 }
 
 /// Lo que cada trama reutiliza, para no pedir memoria cien veces por segundo.
@@ -385,18 +389,19 @@ impl Cliente {
         let musica = Arc::new(Mutex::new(musica));
         let subida = Subida::nueva().map_err(|_| Error::Formato("no se pudo preparar el códec"))?;
         let mando = Arc::new(Manejo::nuevo(CAP_CONTROL));
+        let obediencia = Arc::<Obediencia>::default();
         let tarea = entorno.spawn(mantener(
             identidad,
             enlace.clone(),
             cambio.clone(),
             aviso.clone(),
             musica.clone(),
-            mando.clone(),
+            Sentidos { mando: mando.clone(), obediencia: obediencia.clone() },
             red,
         ));
         let voz = Voz { codificador: voz, seq: 0, paquete: BytesMut::with_capacity(RESERVA) };
         let (voz, subida) = (Mutex::new(voz), Mutex::new(subida));
-        Ok(Cliente { entorno: Some(entorno), tarea, enlace, cambio, aviso, voz, musica, subida, mando })
+        Ok(Cliente { entorno: Some(entorno), tarea, enlace, cambio, aviso, voz, musica, subida, mando, obediencia })
     }
 
     /// Busca la PC ya: pregunta por su nombre, si lo sabe, y vuelve a empezar por
@@ -726,6 +731,8 @@ impl Cliente {
 
 impl Drop for Cliente {
     fn drop(&mut self) {
+        // Quien esté esperando un encargo ya no recoge ninguno.
+        self.obediencia.permitir(false);
         // Primero se para quien mantiene la conexión, para que no la reabra.
         self.tarea.abort();
         if let Some(sesion) = cerrojo(&self.enlace).sesion.take() {
@@ -739,8 +746,20 @@ impl Drop for Cliente {
     }
 }
 
+/// El control en los dos sentidos: manejar la PC, y que ella maneje lo de aquí.
+struct Sentidos {
+    mando: Arc<Manejo>,
+    obediencia: Arc<Obediencia>,
+}
+
 /// Mientras la sesión viva: cuenta cómo está el micrófono y escucha a la PC.
-async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify, musica: &Mutex<Musica>, mando: &Manejo) {
+async fn conversar(
+    sesion: &Sesion,
+    enlace: &Mutex<Enlace>,
+    cambio: &Notify,
+    musica: &Mutex<Musica>,
+    Sentidos { mando, obediencia }: &Sentidos,
+) {
     let mut proximo = tokio::time::Instant::now();
     // Las baterías que se le dijeron a la PC en esta conexión, y cuándo.
     let mut contadas = Vec::new();
@@ -792,7 +811,11 @@ async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify, mus
                         cerrojo(enlace).equipo = Some(equipo);
                         mando.equipo(equipo);
                     }
-                    Some(Mensaje::Control(control)) => mando.oir(control),
+                    // Son los mismos en los dos sentidos: cada uno deja los que no le tocan.
+                    Some(Mensaje::Control(control)) => {
+                        obediencia.oir(&control);
+                        mando.oir(control);
+                    }
                     // De lo que trae, solo la de la propia PC.
                     Some(Mensaje::Baterias(baterias)) => {
                         let suya = baterias.iter().find(|b| b.aparato == Aparato::Equipo);
@@ -865,7 +888,7 @@ async fn conversar(sesion: &Sesion, enlace: &Mutex<Enlace>, cambio: &Notify, mus
             (celular, mejorar, microfono, oir, callar, elegir, envio, volumen, baterias)
         };
         // Si no salen, el siguiente latido los repite.
-        let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC | CAP_BATERIAS;
+        let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC | CAP_BATERIAS | CAP_MI_MUSICA;
         let soy = Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades, android: ANDROID.load(Ordering::Relaxed) });
         // El volumen, tras el envío: sin él la PC no lo atiende.
         let pendientes = mejorar.into_iter().chain(microfono).chain(oir).chain(callar).chain(elegir).chain(envio).chain(volumen);
@@ -1004,7 +1027,7 @@ async fn mantener(
     cambio: Arc<Notify>,
     aviso: Arc<Notify>,
     musica: Arc<Mutex<Musica>>,
-    mando: Arc<Manejo>,
+    sentidos: Sentidos,
     red: Red,
 ) {
     loop {
@@ -1012,11 +1035,13 @@ async fn mantener(
         if let Some(sesion) = abierta {
             // Lo del control vive lo que la charla: al acabar, se suelta.
             tokio::select! {
-                () = conversar(&sesion, &enlace, &cambio, &musica, &mando) => {}
-                () = mando.llevar(&sesion) => {}
+                () = conversar(&sesion, &enlace, &cambio, &musica, &sentidos) => {}
+                () = sentidos.mando.llevar(&sesion) => {}
+                () = sentidos.obediencia.llevar(&sesion) => {}
             }
-            mando.cortar();
-            // La música no sigue sola tras un corte.
+            sentidos.mando.cortar();
+            sentidos.obediencia.cortar();
+            // Al volver no debe sonar lo de antes del corte; quien la oía la pide otra vez.
             cerrojo(&musica).vaciar();
             let mut e = cerrojo(&enlace);
             // Lo que no llegó a la PC se olvida: al volver manda lo suyo.

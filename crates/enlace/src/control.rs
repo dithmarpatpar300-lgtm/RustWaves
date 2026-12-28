@@ -13,6 +13,7 @@ const DE_LOS_VOLUMENES: u8 = 17;
 const DEL_MANDAR: u8 = 18;
 const DEL_MOVER: u8 = 19;
 const DEL_BAILE: u8 = 20;
+const DEL_APARATO: u8 = 24;
 
 /// Bytes de cada texto, como mucho: todo aviso cabe en un datagrama.
 pub const MAX_TITULO: usize = 120;
@@ -129,6 +130,9 @@ pub enum Control {
     /// La PC: alturas de graves, medios y agudos de lo que suena, y sus ritmos.
     /// Nunca es sonido.
     Baile([u8; 6]),
+    /// Quien obedece: cuántos pasos tiene su volumen (0, no lo dice) y si puede
+    /// medir lo que suena para mandar [`Control::Baile`].
+    Aparato { pasos: u8, ondas: bool },
 }
 
 fn si(bits: u8, cual: u8) -> bool {
@@ -262,6 +266,7 @@ impl Control {
                 con(DEL_MOVER, &[n0, n1, p0, p1, *valor])
             }
             Control::Baile(bandas) => con(DEL_BAILE, bandas),
+            Control::Aparato { pasos, ondas } => con(DEL_APARATO, &[*pasos, u8::from(*ondas)]),
         }
     }
 
@@ -352,6 +357,10 @@ impl Control {
                 Some(Control::Mover { n, programa, valor: l.volumen()? })
             }
             DEL_BAILE => l.tomar().map(Control::Baile),
+            DEL_APARATO => {
+                let [pasos, ondas @ 0..=1] = l.tomar()? else { return None };
+                Some(Control::Aparato { pasos, ondas: ondas == 1 })
+            }
             _ => None,
         }
     }
@@ -403,6 +412,8 @@ mod pruebas {
             Control::Mandar { n: 2, programa: 40_000, orden: Orden::IrA(3_599_999) },
             Control::Mover { n: 40_000, programa: 0, valor: 100 },
             Control::Baile([0, 255, 3, 4, 5, 6]),
+            Control::Aparato { pasos: 150, ondas: true },
+            Control::Aparato { pasos: 0, ondas: false },
         ]
     }
 
@@ -460,6 +471,7 @@ mod pruebas {
             &[2, 19, 0, 0, 0, 1, 50], // mover sin número
             &[2, 19, 0, 1, 0, 1, 101], // de más
             &[2, 21, 0, 0, 0, 0, 0, 0], // el que sigue
+            &[2, 24, 15, 2],          // ondas
         ] {
             assert_eq!(Mensaje::leer(malo), None, "{malo:?}");
         }

@@ -32,9 +32,20 @@
 //! app», con `porappmas`; cuatro, todas elegidas, con `porappcuatro`. Con `dejadeoir` y `dejadellegar` suena 3 s y se
 //! corta, para ver cómo se limpia la onda.
 //!
+//! La música del celular manejada desde aquí, en `parlante` (la ficha) y en `voz`
+//! (la tira): `musica`, `musicapausa`, `musicasinvolumen` (su sonido llega a la
+//! PC), `musicasinsaltar` (con botones apagados), `musicanada`, `musicaapagada`,
+//! `musicavieja`, `musicaaviso` (un aviso ocupa su sitio) y `musicatuya`, con
+//! otra letra. Según lo que se sepa de ella: `musicaapp` (solo la app),
+//! `musicaondas` y `musicaondaspausa` (sin duración), `musicasinondas`,
+//! `musicasinsaber` y `musicapausasinsaber`, `musicalarga` (no cabe), `musicacien`
+//! (el volumen lleno) y `musicacallo` (no hizo caso).
+//!
 //! El menú de junto al reloj (solo en Windows), abierto en medio de la pantalla
 //! y sin poner el icono: `menu`, `menumudo`, `menuoye`, `menumusica`,
-//! `menunueva` y `menunadie`.
+//! `menunueva` y `menunadie`; con la música del celular manejada desde aquí,
+//! `menusuena`, `menupausa`, `menusinsaltar`, `menuapp`, `menusinsaber` y
+//! `menularga`. Los controles de música de Windows no se ponen nunca.
 
 use std::f32::consts::TAU;
 use std::net::IpAddr;
@@ -47,11 +58,13 @@ use eframe::egui::ViewportId;
 use novedad::{Archivo, Aviso, Novedad, Version};
 use pc::actualizar::{Busqueda, Cambio, Copia, Vista as Busquedas, ahora};
 use enlace::aparatos::{Aparato as Unido, Bateria, Estuche, Falta};
+use enlace::control::Medio;
 use enlace::estado::{App, CAP_MUSICA_A_PC, Clase, Equipo, Mic, Modo};
 use enlace::identidad::Identidad;
 use enlace::voz::{CAPTURA, Captura, LEJOS, LIMPIAR, Voz};
 use pc::conecta::{Categoria, Cortafuegos, PRIVADO, Red, Regla, Sistema, UDP};
 use pc::fichas::{self, Fecha, Ficha};
+use pc::manejada::{Cancion, Mandos, Manejada, Toque};
 use pc::motor::{Conexion, FalloCodigo, Llegada, Orden, VIGENCIA_QR, Vista};
 use pc::ventana::{Fuente, Hoja, Pestana, Ventana, como_abrir};
 use pc::{Aparato, Mezcla, cerrojo};
@@ -155,7 +168,7 @@ impl Fuente for Mentira {
         cerrojo(&self.vista).clone()
     }
 
-    fn mezcla(&self) -> &Mezcla {
+    fn mezcla(&self) -> &Arc<Mezcla> {
         &self.mezcla
     }
 
@@ -195,6 +208,16 @@ impl Fuente for Mentira {
             Orden::PararMusica => {
                 self.mezcla.parar_musica();
                 cerrojo(&self.vista).llegada = Llegada::Cortado;
+            }
+            Orden::Tocar(toque) => {
+                if let Manejada::Hay(mandos) = &mut cerrojo(&self.vista).manejada {
+                    match toque {
+                        Toque::Pausar => mandos.suena = false,
+                        Toque::Seguir => mandos.suena = true,
+                        Toque::Volumen(volumen) => mandos.volumen = Some(volumen),
+                        Toque::Anterior | Toque::Siguiente => {}
+                    }
+                }
             }
             Orden::SalidaMusica(salida) => {
                 let mut v = cerrojo(&self.vista);
@@ -381,6 +404,49 @@ fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
                 v.salida_musica = Some("Salida 7".into());
             }
         }
+        // La música que suena en el celular, manejada desde aquí.
+        "musica" | "musicapausa" | "musicasinvolumen" | "musicasinsaltar" | "musicaaviso" | "musicatuya"
+        | "musicaapp" | "musicalarga" | "musicacien" | "musicasinondas" | "musicaondas" | "musicaondaspausa"
+        | "musicasinsaber" | "musicapausasinsaber" | "musicacallo" | "menusuena" | "menupausa" | "menusinsaltar"
+        | "menuapp" | "menusinsaber" | "menularga" => {
+            (v.mic, v.por_cable) = (Mic::Apagado, estado == "musicaaviso");
+            if estado == "musicasinvolumen" {
+                (v.llegada, v.volumen_musica) = (Llegada::Suena, 80);
+            }
+            let salta = !estado.ends_with("sinsaltar");
+            let suena = !estado.contains("pausa") && estado != "musicacallo";
+            let volumen = if estado == "musicacien" { 100 } else { 60 };
+            v.manejada = Manejada::Hay(Mandos {
+                suena,
+                pausa: true,
+                anterior: salta,
+                siguiente: salta,
+                volumen: (estado != "musicasinvolumen").then_some(volumen),
+                pasos: 15,
+                ondas: !matches!(estado, "musicasinondas" | "musicasinsaber" | "musicapausasinsaber" | "musicacallo"),
+                callo: estado == "musicacallo",
+            });
+            let (titulo, artista, programa, dura) = match estado {
+                "musicaapp" | "menuapp" => ("", "", "YouTube", 0),
+                "musicaondas" | "musicaondaspausa" => ("Marea alta", "Los Faros", "Spotify", 0),
+                "musicalarga" | "menularga" => (
+                    "La noche en que apagamos todas las luces del puerto",
+                    "Orquesta Imaginaria del Malecón",
+                    "YouTube Music",
+                    5_054_000,
+                ),
+                _ => ("Marea alta", "Los Faros", "Spotify", 221_000),
+            };
+            let sabida = !estado.ends_with("sinsaber") && estado != "musicacallo";
+            v.cancion = sabida.then(|| {
+                let (programa, titulo, artista) = (programa.into(), titulo.into(), artista.into());
+                let (va, id) = (dura / 5 * 2, 1);
+                Arc::new(Cancion::nueva(Medio { id, suena, va, dura, programa, titulo, artista, ..Medio::default() }))
+            });
+        }
+        "musicanada" => (v.mic, v.manejada) = (Mic::Apagado, Manejada::NadaSuena),
+        "musicaapagada" => (v.mic, v.manejada) = (Mic::Apagado, Manejada::Apagada),
+        "musicavieja" => (v.mic, v.manejada) = (Mic::Apagado, Manejada::DeAntes),
         // La primera vez, y «Cómo configurarlo» en sus otras dos caras.
         "emparejarsinred" => (v.invitacion, v.sin_red) = (Some(invitacion()), true),
         "ayudapar" => (v.parlante, v.oido, v.mic) = (true, true, Mic::Apagado),
@@ -464,7 +530,7 @@ fn main() -> Result<(), eframe::Error> {
     let letras = match estado.as_str() {
         "partescambiada" => "estilo=serifa\nparte=titulos,,1,,cursiva\nparte=notas,Arial,1,700,cursiva\n",
         "letrasgrande" => "tamano=130\n",
-        "letrastuya" => TUYA,
+        "letrastuya" | "musicatuya" => TUYA,
         "letrasguardada" | "partesguardada" => &format!("{TUYA}en-su-lugar=equipo\n"),
         "letrasserifa" => "estilo=serifa\n",
         "mudada150" | "perdidabusca150" => "tamano=150\n",
@@ -498,6 +564,8 @@ fn main() -> Result<(), eframe::Error> {
     }
     mezcla.fijar_senal(3);
     mezcla.fijar_cable(true);
+    // Sin celular que mida las ondas de su música, valen las de aquí.
+    mezcla.fijar_llega_musica(true);
     let suya = mezcla.clone();
     thread::spawn(move || sonar(&suya));
 
@@ -540,7 +608,10 @@ fn main() -> Result<(), eframe::Error> {
         Box::new(move |cc| {
             let ctx = cc.egui_ctx.clone();
             thread::spawn(move || {
-                thread::sleep(Duration::from_secs(2));
+                // El menú se cierra en cuanto algo le quita el teclado: va sin espera.
+                if !estado.starts_with("menu") {
+                    thread::sleep(Duration::from_secs(2));
+                }
                 let antes = match estado.as_str() {
                     "dejadeoir" => Some("suena"),
                     "dejadellegar" => Some("llega"),

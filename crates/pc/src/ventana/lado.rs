@@ -11,7 +11,7 @@ use super::piezas::{
     self, BAJA, BUENA, Icono, MEDIA, NADA, Opcion, SUAVE, TEXTO, Tono, VOZ, cifra, letra, negrita, raya, texto,
 };
 use super::textos::{Idioma, Textos};
-use super::{Momento, Sitio, Ventana};
+use super::{Momento, Pestana, Sitio, Ventana};
 use crate::motor::{Conexion, Orden, Vista};
 use crate::{CABLE_SALIDA, plataforma};
 
@@ -145,10 +145,14 @@ impl Ventana {
         }
 
         // Con el aviso del cable no caben los ajustes: quedan en la tuerca.
-        if v.por_cable {
-            self.aviso_cable(ui, rect, caja.max.y + 8.0, t);
+        let caja = if v.por_cable {
+            self.aviso_cable(ui, rect, caja.max.y + 8.0, t)
         } else {
-            self.ajustes_a_mano(ui, rect, caja.max.y + 8.0, t);
+            self.ajustes_a_mano(ui, rect, caja.max.y + 8.0, t)
+        };
+        // «Señal» lleva la misma columna, pero sin la tira.
+        if self.pestana == Pestana::Voz {
+            self.tira_de_musica(ui, rect, caja.max.y, t, v);
         }
 
         let zona = Rect::from_min_max(pos2(rect.min.x, rect.max.y - 36.0), rect.max);
@@ -175,8 +179,8 @@ impl Ventana {
         caja
     }
 
-    /// Iniciar con Windows, la luz y el idioma.
-    fn ajustes_a_mano(&mut self, ui: &mut Ui, rect: Rect, arriba: f32, t: &Textos) {
+    /// Iniciar con Windows, la luz y el idioma. Devuelve la tarjeta.
+    fn ajustes_a_mano(&mut self, ui: &mut Ui, rect: Rect, arriba: f32, t: &Textos) -> Rect {
         let x = rect.min.x + 12.0..=rect.max.x - 12.0;
         let (izq, der) = (*x.start(), *x.end());
         let caja = Rect::from_min_size(pos2(rect.min.x, arriba), vec2(rect.width(), 132.0));
@@ -204,5 +208,6 @@ impl Ventana {
             let idioma = if n == 0 { Idioma::Es } else { Idioma::En };
             self.guardar(Ajustes { idioma, ..self.ajustes });
         }
+        caja
     }
 }

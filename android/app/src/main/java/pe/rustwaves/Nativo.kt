@@ -383,4 +383,63 @@ object Nativo {
 
     /** Lo que baila en la PC, empaquetado como [ondaPc]; 0 si no llega. */
     external fun controlBaile(id: Long): Long
+
+    // --- Que la PC controle la música de aquí. Lo imposible se ignora. ---
+
+    /** Qué pide un encargo de [obedeceEsperar] (sus bits 0 a 7). */
+    const val OBEDECE_PAUSAR = 1
+    const val OBEDECE_SEGUIR = 2
+    const val OBEDECE_ANTERIOR = 3
+    const val OBEDECE_SIGUIENTE = 4
+    const val OBEDECE_VOLUMEN = 5
+
+    /**
+     * Si la PC puede. Apagado en cada cliente nuevo; se conserva si la conexión se
+     * corta y vuelve. Al quitarlo no queda nada en cola y se olvida lo contado: al
+     * darlo, primero esto y después lo demás: [obedeceSuena], [obedeceCancion],
+     * [obedeceVolumen] y [obedeceAparato].
+     */
+    external fun obedecePermiso(id: Long, puede: Boolean)
+
+    /** Lo que suena (`que`: 0 nada, 1 en pausa, 2 sonando) y si las teclas le llegarían. */
+    external fun obedeceSuena(id: Long, que: Int, botones: Boolean)
+
+    /**
+     * Qué app suena y qué canción, lo que se sepa; con `programa` vacío, nada. `dura`
+     * (0, no se sabe) y `va`, por dónde va ahora, en milisegundos: desde ahí avanza
+     * sola mientras [obedeceSuena] diga que suena.
+     */
+    external fun obedeceCancion(id: Long, programa: String, titulo: String, artista: String, dura: Long, va: Long)
+
+    /** Cuántos pasos tiene el volumen de aquí, y si se pueden medir las ondas de lo que suena. */
+    external fun obedeceAparato(id: Long, pasos: Int, ondas: Boolean)
+
+    /** Si hay que medir las ondas de lo que suena: hay permiso, suena y la PC las está viendo. */
+    external fun obedeceMide(id: Long): Boolean
+
+    /**
+     * Un trozo de lo que suena, como lo da Visualizer: 8 bits sin signo, a `milihercios`.
+     * A la PC solo le llegan seis cifras.
+     */
+    external fun obedeceOnda(id: Long, onda: ByteArray, milihercios: Int)
+
+    /** El volumen de la música, de 0 a 100; -1, ahora no se puede mover. */
+    external fun obedeceVolumen(id: Long, valor: Int, mudo: Boolean)
+
+    /**
+     * Lo siguiente que cumplir. Bloquea su hilo medio segundo como mucho: nunca el
+     * principal. 0, nada todavía; [SIN_CLIENTE], ya no hay cliente. Si no, bits 0 a
+     * 7, qué ([OBEDECE_PAUSAR] y los que siguen); 8 a 15, el volumen, de 0 a 100; el
+     * número entero es el `encargo` de [obedeceVale] y [obedeceResultado].
+     */
+    external fun obedeceEsperar(id: Long): Long
+
+    /** Si todavía hay que cumplirlo: se pregunta justo antes de tocar nada. */
+    external fun obedeceVale(id: Long, encargo: Long): Boolean
+
+    /**
+     * Qué pasó. Si a los 2 s nadie lo dijo, es que no hizo caso. En un volumen,
+     * primero [obedeceVolumen] con el que quedó y después esto.
+     */
+    external fun obedeceResultado(id: Long, encargo: Long, hecho: Boolean)
 }

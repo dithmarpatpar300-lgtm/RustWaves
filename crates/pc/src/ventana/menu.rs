@@ -14,11 +14,13 @@ use novedad::Version;
 use super::bateria::Toca;
 use super::isla::{ParaIsla, Pide};
 use super::lado::nombre;
+use super::musica::{self, EnMenu, alto_de_bloque, cancion, mandos, sin_volumen};
 use super::piezas::{self, BUENA, ENLACE, Icono, MEDIA, TEXTO, VOZ, con_alfa, fuerte, letra, negrita, recortado, texto, velo};
 use super::sitios::{Pagina, Parte};
 use super::textos::Textos;
 use super::{Momento, Ventana, llegada};
 use crate::atajo::{Cartel, Teclas};
+use crate::manejada::{self, Cancion, Mandos, Toque};
 use crate::motor::{Conexion, Orden, Vista};
 use crate::{cerrojo, plataforma};
 
@@ -90,6 +92,8 @@ pub struct TextosMenu {
     pub en_silencio: &'static str,
     pub oye: &'static str,
     pub musica: &'static str,
+    /// Lo que dice el bloque para manejarla, si no se sabe qué es.
+    pub bloque: &'static str,
     pub nadie: &'static str,
     pub actualizar: &'static str,
     pub abrir: &'static str,
@@ -107,6 +111,7 @@ pub const ES: TextosMenu = TextosMenu {
     en_silencio: "Micrófono en silencio",
     oye: "El celular oye la PC",
     musica: "Suena la música del celular",
+    bloque: "Música",
     nadie: "Abre RustWaves en tu celular",
     actualizar: "Actualizar a la",
     abrir: "Abrir RustWaves",
@@ -123,6 +128,7 @@ pub const EN: TextosMenu = TextosMenu {
     en_silencio: "Microphone muted",
     oye: "The phone is hearing the PC",
     musica: "Playing the phone's music",
+    bloque: "Music",
     nadie: "Open RustWaves on your phone",
     actualizar: "Update to",
     abrir: "Open RustWaves",
@@ -142,6 +148,8 @@ pub(super) struct Cabecera {
     quien: String,
     punto: Color32,
     conectado: bool,
+    /// Lo que dice el bloque de la música, si no se sabe qué es.
+    bloque: &'static str,
 }
 
 const GRIS: Color32 = Color32::from_rgb(0x8c, 0x8c, 0x8c);
@@ -162,11 +170,13 @@ pub(super) fn cabecera(v: &Vista, momento: Momento, senal: u8, t: &Textos) -> Ca
         _ if llegada::llega(v) => (Estado::Bien, m.musica, BUENA),
         _ if v.oido => (Estado::Bien, m.oye, BUENA),
         Momento::Llamada => (Estado::Bien, t.t_llamada, GRIS),
+        // La que suena allá y se maneja desde aquí; en pausa se vuelve a la señal.
+        Momento::Apagado if mandos(v).is_some_and(|m| m.suena) => (Estado::Bien, m.musica, BUENA),
         Momento::Apagado if senal == 2 => (Estado::Bien, t.media.0, MEDIA),
         Momento::Apagado => (Estado::Bien, t.buena.0, BUENA),
     };
     let quien = if conectado { nombre(v, t) } else { t.sin_celular }.to_string();
-    Cabecera { estado, linea, quien, punto, conectado }
+    Cabecera { estado, linea, quien, punto, conectado, bloque: m.bloque }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,6 +188,13 @@ enum Que {
     Parar,
     Ajustes,
     Cerrar,
+}
+
+/// Lo tocado en el menú: una fila o un botón de la música.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Elegido {
+    Fila(Que),
+    Musica(Toque),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -223,23 +240,43 @@ const CABECERA: f32 = 56.0;
 const CORTE: f32 = 17.0;
 const FILA: f32 = 36.0;
 
-fn alto(filas: usize) -> f32 {
-    2.0 * BORDE + CABECERA + 2.0 * CORTE + FILA * filas as f32
+/// Lo que da su alto al menú: cuántas filas lleva, y el alto del bloque de la
+/// música, que va entre la cabecera y ellas (0, sin él).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Lleva {
+    filas: usize,
+    musica: f32,
 }
 
-/// Dónde cae la fila `i` de `n`: la última va tras su raya.
-fn sitio_de_fila(i: usize, n: usize) -> Rect {
-    let raya = if i + 1 == n { CORTE } else { 0.0 };
-    let y = BORDE + CABECERA + CORTE + FILA * i as f32 + raya;
+impl Lleva {
+    fn de(filas: usize, musica: bool, cancion: Option<&Cancion>) -> Lleva {
+        Lleva { filas, musica: if musica { alto_de_bloque(cancion) } else { 0.0 } }
+    }
+
+    /// Donde empiezan las filas. El bloque alto deja más aire debajo.
+    fn arriba(self) -> f32 {
+        let aire = if self.musica > musica::BLOQUE { 8.0 } else { 0.0 };
+        BORDE + CABECERA + CORTE + self.musica + aire
+    }
+
+    fn alto(self) -> f32 {
+        self.arriba() + FILA * self.filas as f32 + CORTE + BORDE
+    }
+}
+
+/// Dónde cae la fila `i`: la última va tras su raya.
+fn sitio_de_fila(i: usize, lleva: Lleva) -> Rect {
+    let raya = if i + 1 == lleva.filas { CORTE } else { 0.0 };
+    let y = lleva.arriba() + FILA * i as f32 + raya;
     Rect::from_min_size(pos2(BORDE, y), vec2(ANCHO - 2.0 * BORDE, FILA))
 }
 
 /// La caja del menú en la pantalla (izquierda, arriba, ancho, alto): hacia
 /// arriba y a la izquierda de donde se tocó; al otro lado si no cabe, y siempre
 /// entera dentro del área útil.
-fn sitio(lugar: &Lugar, filas: usize) -> [i32; 4] {
+fn sitio(lugar: &Lugar, lleva: Lleva) -> [i32; 4] {
     let mide = |puntos: f32| (puntos * lugar.escala).round() as i32;
-    let (ancho, alto) = (mide(ANCHO), mide(alto(filas)));
+    let (ancho, alto) = (mide(ANCHO), mide(lleva.alto()));
     let [izq, arriba, der, abajo] = lugar.area;
     let poner = |en: i32, largo: i32, desde: i32, hasta: i32| {
         let p = if en - largo >= desde { en - largo } else { en };
@@ -251,12 +288,16 @@ fn sitio(lugar: &Lugar, filas: usize) -> [i32; 4] {
 /// Lo que comparten la ventana y el menú, que se dibuja por su cuenta.
 struct Dentro {
     cabecera: Cabecera,
+    /// La música del celular, si hay algo que manejar.
+    musica: Option<Mandos>,
+    cancion: Option<Arc<Cancion>>,
+    en_menu: EnMenu,
     filas: Vec<Fila>,
     animado: bool,
     /// La fila bajo el ratón o elegida con las flechas.
     marcada: Option<usize>,
     /// Lo elegido que la ventana aún no ha atendido.
-    tocadas: Vec<Que>,
+    tocadas: Vec<Elegido>,
     cerrado: bool,
     /// Tuvo el teclado: al perderlo, se cierra.
     enfocado: bool,
@@ -265,12 +306,16 @@ struct Dentro {
 }
 
 impl Dentro {
+    fn lleva(&self) -> Lleva {
+        Lleva::de(self.filas.len(), self.musica.is_some(), self.cancion.as_deref())
+    }
+
     fn elegir(&mut self, i: usize) {
         let fila = &mut self.filas[i];
         if !fila.activa || self.cerrado {
             return;
         }
-        self.tocadas.push(fila.que);
+        self.tocadas.push(Elegido::Fila(fila.que));
         // El interruptor se mueve ya; el motor confirma después.
         match &mut fila.llave {
             Some(puesta) => *puesta = !*puesta,
@@ -280,11 +325,17 @@ impl Dentro {
 
     /// Flechas, Intro y Esc.
     fn teclas(&mut self, ui: &Ui) {
-        let (baja, sube, intro, fuera) = ui.input(|i| {
-            let pulsada = |k| i.key_pressed(k);
-            (pulsada(Key::ArrowDown), pulsada(Key::ArrowUp), pulsada(Key::Enter), pulsada(Key::Escape))
+        let [baja, sube, intro, fuera, tabula] = ui.input(|i| {
+            [Key::ArrowDown, Key::ArrowUp, Key::Enter, Key::Escape, Key::Tab].map(|k| i.key_pressed(k))
         });
         self.cerrado |= fuera;
+        // A los botones de la música se llega con el tabulador. O eso o las
+        // flechas: con los dos a la vez, Intro haría dos cosas.
+        if tabula {
+            self.marcada = None;
+        } else if baja || sube {
+            ui.memory_mut(|m| m.focused().into_iter().for_each(|id| m.surrender_focus(id)));
+        }
         let n = self.filas.len();
         for (tecla, paso) in [(baja, 1), (sube, n - 1)] {
             if !tecla {
@@ -300,6 +351,9 @@ impl Dentro {
                 }
             }
         }
+        // Con algo elegido por el tabulador, Intro es suyo, aunque el ratón haya
+        // marcado una fila después.
+        let intro = intro && ui.memory(|m| m.focused().is_none());
         if let Some(i) = self.marcada.filter(|i| intro && *i < n) {
             self.elegir(i);
         }
@@ -307,6 +361,7 @@ impl Dentro {
 
     /// Un cuadro del menú, desde la esquina de su ventana.
     fn dibujar(&mut self, ui: &mut Ui) {
+        piezas::seguir_teclado(ui.ctx());
         self.teclas(ui);
         let ahora = ui.input(|i| i.time);
         let entrada =
@@ -339,10 +394,17 @@ impl Dentro {
         let linea = recortado(ui, c.linea, letra(12.0), gris, ANCHO - 84.0 - 16.0);
         ui.painter().galley(pos2(84.0, 46.0 - linea.size().y / 2.0) + baja, linea, gris);
 
-        let n = self.filas.len();
-        let rayas = [BORDE + CABECERA, sitio_de_fila(n - 1, n).min.y - CORTE];
+        let (n, lleva) = (self.filas.len(), self.lleva());
+        let rayas = [BORDE + CABECERA, sitio_de_fila(n - 1, lleva).min.y - CORTE];
         for y in rayas {
             piezas::raya(ui, 16.0..=ANCHO - 16.0, y + 8.5 + baja.y);
+        }
+        if let Some(m) = self.musica {
+            let caja = Rect::from_min_size(pos2(BORDE, 80.0) + baja, vec2(ANCHO - 2.0 * BORDE, lleva.musica));
+            // No cierra el menú: se puede pasar de canción varias veces.
+            let toque =
+                musica::bloque(ui, caja, self.cabecera.bloque, m, self.cancion.as_ref(), &mut self.en_menu);
+            self.tocadas.extend(toque.filter(|_| !self.cerrado).map(Elegido::Musica));
         }
         // El ratón marca al moverse; quieto, no le quita la fila a las flechas.
         let movido = ui.input(|i| i.events.iter().any(|e| matches!(e, Event::PointerMoved(_) | Event::PointerGone)));
@@ -351,7 +413,7 @@ impl Dentro {
         }
         let mut tocada = None;
         for i in 0..n {
-            let rect = sitio_de_fila(i, n).translate(baja);
+            let rect = sitio_de_fila(i, lleva).translate(baja);
             let (clic, encima) =
                 if self.filas[i].activa { piezas::zona(ui, &format!("menu{i}"), rect) } else { (false, false) };
             if clic {
@@ -405,16 +467,19 @@ fn fila(ui: &Ui, rect: Rect, fila: &Fila, marcada: bool) {
     }
 }
 
+/// Lo que enseña el menú.
+type Foto = (Cabecera, Option<Mandos>, Option<Arc<Cancion>>, Vec<Fila>);
+
 /// El menú abierto.
 pub(super) struct Menu {
     id: ViewportId,
     lugar: Lugar,
-    /// Con cuántas filas nació: su ventana se crea con ese tamaño.
-    nacio: usize,
+    /// Lo que llevaba al nacer: su ventana se crea con ese tamaño.
+    nacio: Lleva,
     titulo: String,
     dentro: Arc<Mutex<Dentro>>,
     /// Lo último que se le contó, y cuándo se movió un interruptor después.
-    contado: (Cabecera, Vec<Fila>),
+    contado: Foto,
     movido: Option<Instant>,
     #[cfg(windows)]
     marco: Arc<Mutex<crate::bandeja::Marco>>,
@@ -433,7 +498,7 @@ impl Menu {
         let como = ViewportBuilder::default()
             // Otro que el de la ventana, para que no se vista como ella.
             .with_title(&self.titulo)
-            .with_inner_size([ANCHO, alto(self.nacio)])
+            .with_inner_size([ANCHO, self.nacio.alto()])
             .with_position([x, y])
             .with_resizable(false)
             .with_decorations(false)
@@ -448,7 +513,7 @@ impl Menu {
         ctx.show_viewport_deferred(self.id, como, move |ui, _| {
             let mut d = cerrojo(&dentro);
             #[cfg(windows)]
-            if !d.cerrado && !cerrojo(&marco).seguir(sitio(&lugar, d.filas.len())) {
+            if !d.cerrado && !cerrojo(&marco).seguir(sitio(&lugar, d.lleva())) {
                 // Aún no se ve: el primer cuadro sale vacío.
                 ui.ctx().send_viewport_cmd(ViewportCommand::Visible(true));
                 ui.ctx().request_repaint();
@@ -471,11 +536,11 @@ impl Menu {
 }
 
 impl Ventana {
-    fn menu_ahora(&self, v: &Vista, t: &Textos) -> (Cabecera, Vec<Fila>) {
+    fn menu_ahora(&self, v: &Vista, t: &Textos) -> Foto {
         let mezcla = self.fuente.mezcla();
         let momento = Momento::de(v, mezcla.modo(), self.saliendo.is_some());
         let filas = filas(v, momento, mezcla.modo(), self.captura, self.version_nueva(), t);
-        (cabecera(v, momento, mezcla.senal(), t), filas)
+        (cabecera(v, momento, mezcla.senal(), t), sin_volumen(v), cancion(v).cloned(), filas)
     }
 
     /// Un cuadro completo aunque la ventana no se vea: sin él, la del menú ni
@@ -494,23 +559,31 @@ impl Ventana {
     }
 
     fn poner_menu(&mut self, lugar: Lugar) {
-        let (cabecera, filas) = self.menu_ahora(&self.fuente.vista(), self.ajustes.idioma.textos());
+        // Mientras esté abierto, el celular cuenta qué suena.
+        self.fuente.mezcla().mirar_manejada(manejada::Lugar::Menu, true);
+        let contado = self.menu_ahora(&self.fuente.vista(), self.ajustes.idioma.textos());
+        let (cabecera, musica, cancion, filas) = contado.clone();
+        let animado = plataforma::animaciones();
+        let mezcla = self.fuente.mezcla().clone();
         self.menus += 1;
         let titulo = format!("RustWaves {}", self.menus);
         self.menu = Some(Menu {
             // Cada vez otra ventana: la anterior puede no haberse ido aún.
             id: ViewportId::from_hash_of(&titulo),
             lugar,
-            nacio: filas.len(),
+            nacio: Lleva::de(filas.len(), musica.is_some(), cancion.as_deref()),
             #[cfg(windows)]
             marco: Arc::new(Mutex::new(crate::bandeja::Marco::nuevo(&titulo))),
             titulo,
-            contado: (cabecera.clone(), filas.clone()),
+            contado,
             movido: None,
             dentro: Arc::new(Mutex::new(Dentro {
                 cabecera,
+                musica,
+                cancion,
+                en_menu: EnMenu { mezcla, anima: animado, cruce: Default::default(), baile: Default::default() },
                 filas,
-                animado: plataforma::animaciones(),
+                animado,
                 marcada: None,
                 tocadas: Vec::new(),
                 cerrado: false,
@@ -537,6 +610,7 @@ impl Ventana {
     pub(super) fn cerrar_menu(&mut self, ctx: &egui::Context) {
         if let Some(menu) = self.menu.take() {
             menu.cerrar();
+            self.fuente.mezcla().mirar_manejada(manejada::Lugar::Menu, false);
             Ventana::pedir_cuadro(ctx);
         }
     }
@@ -554,14 +628,21 @@ impl Ventana {
             let mut d = cerrojo(&menu.dentro);
             (std::mem::take(&mut d.tocadas), d.cerrado)
         };
-        if tocadas.iter().any(|q| matches!(q, Que::Callar | Que::Oir)) {
+        if tocadas.iter().any(|q| matches!(q, Elegido::Fila(Que::Callar | Que::Oir))) {
             menu.movido = Some(Instant::now());
         }
         if cerrado {
             self.cerrar_menu(ctx);
         }
         let mut salir = false;
-        for que in tocadas {
+        for tocado in tocadas {
+            let que = match tocado {
+                Elegido::Fila(que) => que,
+                Elegido::Musica(toque) => {
+                    self.fuente.ordenar(Orden::Tocar(toque));
+                    continue;
+                }
+            };
             match que {
                 Que::Callar => {
                     let callado = self.fuente.mezcla().modo() == Modo::Silenciado;
@@ -594,9 +675,11 @@ impl Ventana {
             return;
         }
         let (vista, t) = (self.fuente.vista(), self.ajustes.idioma.textos());
-        let (cabecera, filas) = self.menu_ahora(&vista, t);
+        let foto = self.menu_ahora(&vista, t);
+        let baila = self.menu.is_some() && self.menu_con_ondas(&vista);
+        self.fuente.mezcla().mirar_ondas(manejada::Lugar::Menu, baila);
         if let Some(reloj) = &mut self.reloj {
-            reloj.contar(cabecera.estado, cabecera.linea);
+            reloj.contar(foto.0.estado, foto.0.linea);
             match self.avisado_bateria.toca(&vista, t, Instant::now()) {
                 Toca::Nada => {}
                 Toca::Avisar(titulo, que) => {
@@ -608,7 +691,6 @@ impl Ventana {
             }
         }
         let Some(menu) = &mut self.menu else { return };
-        let foto = (cabecera, filas);
         // Un interruptor recién movido espera a que el motor lo confirme; si no
         // lo hace, vuelve a como está de verdad.
         let falta = menu.movido.map(|m| CONFIRMAR.saturating_sub(m.elapsed()));
@@ -619,9 +701,9 @@ impl Ventana {
             return;
         }
         let mut d = cerrojo(&menu.dentro);
-        (d.cabecera, d.filas) = foto.clone();
+        (d.cabecera, d.musica, d.cancion, d.filas) = foto.clone();
         // La fila marcada puede ya no estar.
-        d.marcada = d.marcada.filter(|i| *i < foto.1.len());
+        d.marcada = d.marcada.filter(|i| *i < foto.3.len());
         (menu.contado, menu.movido) = (foto, None);
         ctx.request_repaint_of(menu.id);
     }

@@ -57,11 +57,16 @@ fn hallar(titulo: &[u16]) -> Option<HWND> {
     busca.hallada
 }
 
+/// La ventana de este hilo con ese título.
+pub fn con_titulo(titulo: &str) -> Option<isize> {
+    hallar(&titulo.encode_utf16().collect::<Vec<_>>()).map(|v| v.0 as isize)
+}
+
 /// Tapa o destapa la ventana de este hilo con ese título: tapada, para Windows
 /// está a la vista, pero no se ve.
 pub fn tapar(titulo: &str, si: bool) {
-    if let Some(ventana) = hallar(&titulo.encode_utf16().collect::<Vec<_>>()) {
-        poner(ventana, DWMWA_CLOAK, si.into());
+    if let Some(ventana) = con_titulo(titulo) {
+        poner(HWND(ventana as *mut _), DWMWA_CLOAK, si.into());
     }
 }
 

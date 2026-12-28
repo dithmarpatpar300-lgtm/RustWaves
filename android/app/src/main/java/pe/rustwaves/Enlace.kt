@@ -116,6 +116,9 @@ object Enlace {
     /** La pantalla está a la vista. Sin ella y sin nada [enMarcha] no queda conexión. */
     @Volatile var visible = false
 
+    /** Se dejó de ver solo porque se apagó la pantalla: al desbloquear vuelve sola. */
+    @Volatile var debajo = false
+
     /** Se habla, se escucha o se envía. */
     val enMarcha: Boolean
         get() = hablando || oyendo || enviando
@@ -129,9 +132,12 @@ object Enlace {
     /** La música de la PC está en la barra del sistema ([Mando]). Mantiene la conexión, no la abre. */
     @Volatile var controlando = false
 
+    /** La PC puede manejar la música de aquí ([Obediencia]). También la mantiene, sin abrirla. */
+    @Volatile var obedeciendo = false
+
     /** Alguien la usa: sin esto no se abre ni se mantiene. */
     private val usada: Boolean
-        get() = visible || enMarcha || sostenida || controlando
+        get() = visible || enMarcha || sostenida || controlando || obedeciendo
 
     /** -1 la PC no ha dicho qué es, 0 dice que no tiene parlante, 1 que sí. */
     val sabeParlante: Int
@@ -153,6 +159,13 @@ object Enlace {
     /** La versión de la PC, o vacío si no la ha dicho. */
     val versionPc: String
         get() = if (id == 0L) "" else Nativo.versionPc(id)
+
+    /** Si la PC conectada es de antes de `cual`. Una 0.4.0 o más vieja nunca dice su versión. */
+    fun pcAnteriorA(cual: String): Boolean {
+        if (estado != Nativo.CONECTADO) return false
+        val suya = versionPc
+        return if (suya.isEmpty()) mirarPc() and Nativo.PC_DICHO != 0L else anterior(suya, cual)
+    }
 
     /** La batería de la PC; `null` sin conexión buena, sin dato o si no tiene. */
     val bateriaPc: Bateria?
@@ -444,13 +457,13 @@ object Enlace {
         mirarPc()
     }
 
-    /** Vuelve a conectar con la PC guardada, si hay y no está ya conectando. */
+    /** Vuelve a conectar con la PC guardada, si hay y no hay ya un cliente que sirva. */
     fun conectar(context: Context, denuevo: Boolean = false) {
         val app = context.applicationContext
         turno.execute {
             // Sin pantalla y sin nada en marcha no se abre nada.
             if (!usada) return@execute
-            if (id != 0L && !denuevo) return@execute
+            if (id != 0L && !denuevo && !yaBusco(estado, enMarcha)) return@execute
             soltar()
             val guardada = Boveda(app).also { boveda = it }
             val suya = guardada.leer() ?: return@execute
@@ -475,6 +488,8 @@ object Enlace {
                 val antes = guardada.leer()
                 val identidad = antes?.identidad ?: Nativo.identidadNueva()
                 val partes = Nativo.emparejar(identidad, qr, antes?.direcciones.orEmpty()).split(" ", limit = 2)
+                // Antes de abrirla: lo que se le permitió a la PC de antes no vale para esta.
+                guardada.musica = false
                 abrir(app, partes[0].toLong())
                 guardada.guardar(identidad, partes[1])
                 guardado = partes[1]

@@ -15,7 +15,6 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -49,7 +48,7 @@ class Microfono : Service() {
     @Volatile private var llamada = false
     private var hilo: Thread? = null
     private var despierto: PowerManager.WakeLock? = null
-    private var wifi: WifiManager.WifiLock? = null
+    private var wifi: CandadoWifi? = null
     private var escuchaDeModo: Any? = null
 
     /** La caída que ya dice la notificación. */
@@ -88,7 +87,7 @@ class Microfono : Service() {
     override fun onDestroy() {
         detener()
         despierto?.release()
-        wifi?.release()
+        wifi?.soltar()
         if (Build.VERSION.SDK_INT >= 31) {
             (escuchaDeModo as AudioManager.OnModeChangedListener?)?.let(audio::removeOnModeChangedListener)
             // Los audífonos Bluetooth vuelven a lo suyo.
@@ -188,9 +187,7 @@ class Microfono : Service() {
             despierto = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rustwaves:voz")
                 .apply { acquire(TOPE_MS) }
-            wifi = getSystemService(WifiManager::class.java)
-                .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "rustwaves:voz")
-                .apply { acquire() }
+            wifi = CandadoWifi(this, "voz")
         }
         llamada = false
         val sigue = AtomicBoolean(true)

@@ -11,12 +11,15 @@ mod carpeta_de_prueba;
 pub mod clave;
 pub mod conecta;
 pub mod consola;
+#[cfg(windows)]
+mod controles;
 pub mod fichas;
 pub mod filtros;
 #[cfg(windows)]
 pub mod instalar;
 mod limpieza;
 mod mando;
+pub mod manejada;
 pub mod motor;
 mod musica;
 mod plataforma;
@@ -37,6 +40,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use audio::colchon::Colchon;
+use audio::trama::Trama;
 use enlace::estado::{App, Escucha, Modo};
 use enlace::identidad::Huella;
 use enlace::voz::{Campos, Voz};
@@ -50,6 +54,8 @@ pub use crate::salida::{Aparato, CABLE, Destino, Salida, abrir, por_defecto, sal
 
 /// Cada cuánto sale una trama.
 pub const TRAMA: Duration = Duration::from_millis(10);
+/// Sin voz este tiempo, el celular ya no habla.
+const CALLA_VOZ: Duration = Duration::from_secs(1);
 
 /// Cifras del sonido. El hilo de sonido las escribe sin cerrojos.
 #[derive(Default)]
@@ -82,6 +88,10 @@ pub struct Estado {
 pub struct Mezcla {
     pub inicio: Instant,
     pub colchon: Mutex<Colchon>,
+    /// Cuándo llegó voz por última vez, en ms desde `inicio`; 0, nunca.
+    ultima_voz: AtomicU64,
+    /// Empieza a llegar voz: el aviso de que se encendió el micrófono pudo perderse.
+    pub(crate) empieza_voz: Notify,
     pub fin: AtomicBool,
     /// La salida de sonido dejó de funcionar y hay que abrirla de nuevo.
     pub salida_rota: AtomicBool,
@@ -134,6 +144,8 @@ pub struct Mezcla {
     pub volumenes: Mutex<()>,
     /// Los hilos y las capturas del mando que aún no acaban.
     vivos: mando::Vivos,
+    /// La música del celular, manejada desde aquí.
+    manejada: manejada::Acceso,
     /// Lo de «Por app».
     apps: Mutex<Apps>,
     /// Lo que se le cuenta al celular de esta PC.
@@ -225,10 +237,30 @@ impl Muestras {
 }
 
 impl Mezcla {
+    /// Una trama de voz del celular.
+    pub(crate) fn meter_voz(&self, trama: Trama) {
+        let ahora = self.inicio.elapsed();
+        cerrojo(&self.colchon).meter(trama, ahora);
+        let llegaba = self.llega_voz();
+        self.ultima_voz.store((ahora.as_millis() as u64).max(1), Ordering::Relaxed);
+        if !llegaba {
+            self.empieza_voz.notify_one();
+        }
+    }
+
+    /// Si está llegando voz: el celular la manda sin parar mientras el micrófono
+    /// está encendido.
+    pub(crate) fn llega_voz(&self) -> bool {
+        let ultima = self.ultima_voz.load(Ordering::Relaxed);
+        ultima != 0 && self.inicio.elapsed() < Duration::from_millis(ultima) + CALLA_VOZ
+    }
+
     pub fn nueva(calentamiento: Duration) -> Mezcla {
         Mezcla {
             inicio: Instant::now(),
             colchon: Mutex::new(Colchon::nuevo()),
+            ultima_voz: AtomicU64::new(0),
+            empieza_voz: Notify::new(),
             fin: AtomicBool::new(false),
             salida_rota: AtomicBool::new(false),
             fallo_salida: Mutex::new(None),
@@ -255,6 +287,7 @@ impl Mezcla {
             callada: AtomicBool::new(false),
             volumenes: Mutex::default(),
             vivos: mando::Vivos::default(),
+            manejada: manejada::Acceso::default(),
             apps: Mutex::default(),
             propia: Mutex::default(),
             muestras: Mutex::default(),

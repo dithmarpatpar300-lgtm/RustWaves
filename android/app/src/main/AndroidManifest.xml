@@ -9,12 +9,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <!-- Para la música de la PC en la barra del sistema. Android pide el segundo con ese tipo de servicio; no se usa. -->
+    <!-- Para la música de la PC en la barra del sistema y para que la PC maneje la de aquí. Android pide el segundo con ese
+         tipo de servicio; no se usa. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- Para pedir el micrófono de un Bluetooth y avisar si se cae. -->
+    <!-- Para pedir el micrófono de un Bluetooth y avisar si se cae, y para medir las ondas de lo que suena. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Para leer la batería de los audífonos y el reloj ya unidos; no busca otros. Se pide solo al tocar «Ver batería». -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -23,7 +24,7 @@
     <!-- Para instalar su propia actualización; la persona lo concede y Android confirma. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- Para listar las apps que se pueden enviar a la PC. -->
+    <!-- Para listar las apps que se pueden enviar a la PC, y para saber cómo se llama la que suena. -->
     <queries>
         <intent>
             <action android:name="android.media.browse.MediaBrowserService" />
@@ -86,6 +87,10 @@
             android:foregroundServiceType="mediaProjection" />
         <service
             android:name=".Mando"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+        <service
+            android:name=".Obediencia"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
         <receiver

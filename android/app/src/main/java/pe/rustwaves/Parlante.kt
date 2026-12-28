@@ -11,11 +11,11 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
-import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -26,7 +26,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Toca el sonido de la PC, con su notificación fija. Lo arranca el botón de la
- * pantalla, o la PC mientras la app está a la vista; nunca solo al conectar.
+ * pantalla, o la PC mientras la app está a la vista; nunca solo al conectar. Si se
+ * corta, espera un rato callado y sigue ([EsperaPc]).
  */
 class Parlante : Service() {
     /** Cada hilo tiene la suya: uno atascado no revive con el siguiente. */
@@ -61,7 +62,7 @@ class Parlante : Service() {
     private val reloj = Handler(Looper.getMainLooper())
     private val vigia = Runnable { decidir() }
     private var despierto: PowerManager.WakeLock? = null
-    private var wifi: WifiManager.WifiLock? = null
+    private var wifi: CandadoWifi? = null
 
     private val audio by lazy { getSystemService(AudioManager::class.java) }
 
@@ -108,7 +109,7 @@ class Parlante : Service() {
         }
         unregisterReceiver(desconexion)
         despierto?.release()
-        wifi?.release()
+        wifi?.soltar()
         // Android tarda en soltar la pista y el foco: la pantalla no lo espera.
         val (viejo, suyo) = hilo to foco
         Enlace.sonido.execute {
@@ -149,9 +150,7 @@ class Parlante : Service() {
         despierto = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rustwaves:parlante")
             .apply { acquire(TOPE_MS) }
-        wifi = getSystemService(WifiManager::class.java)
-            .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "rustwaves:parlante")
-            .apply { acquire() }
+        wifi = CandadoWifi(this, "parlante")
         seguir = sigue
         Enlace.oyendo = true
         pasa(if (dado) 0 else 2)
@@ -225,10 +224,21 @@ class Parlante : Service() {
         val trama = ShortArray(1200)
         val silencio = ShortArray(TRAMA)
         var pista = primera
+        val espera = EsperaPc()
+        val porAltavoz = { pista.routedDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
         try {
+            sonando = true
             arrancar(pista)
-            // La PC o un corte lo apagan: se deja de tocar.
-            while (sigue.get() && Enlace.parlante == 1) {
+            while (sigue.get()) {
+                when (espera.mirar(Enlace.parlante, Enlace::estado, porAltavoz, SystemClock.elapsedRealtime())) {
+                    EsperaPc.Que.SONAR, EsperaPc.Que.CALLAR -> Unit
+                    EsperaPc.Que.PEDIR -> {
+                        Enlace.oir(true)
+                        // «Parar» pudo llegar en este instante, y manda.
+                        if (!sigue.get()) Enlace.oir(false)
+                    }
+                    EsperaPc.Que.ACABAR -> break
+                }
                 if (renovar) {
                     renovar = false
                     pista()?.let { nueva ->
@@ -250,6 +260,7 @@ class Parlante : Service() {
             Enlace.aviso = Aviso.PARLANTE
         } finally {
             pista.release()
+            sonando = false
             Enlace.ondaPc = 0L
         }
         // Con el número de arranque, un «escuchar» recién llegado no se pierde.
@@ -299,6 +310,10 @@ class Parlante : Service() {
         /** Más de lo que Android tarda en callar lo que ya sonaba. */
         private const val CALLA_MS = 500L
         private const val TOPE_MS = 12 * 60 * 60 * 1000L
+
+        /** La pista está abierta, también en silencio: Android la lista entre lo que suena. */
+        @Volatile var sonando = false
+            private set
 
         /** Cuántas veces se pidió escuchar. Solo en el hilo principal. */
         private var pedidos = 0

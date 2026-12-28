@@ -266,6 +266,19 @@ const POR_TECLA: i16 = 5;
 /// Una barra de 0 a 100 en `rect`, con el ratón o, tras tocarla o llegar a ella
 /// con el tabulador, con las flechas. Devuelve el valor nuevo si se movió.
 pub fn deslizante(ui: &Ui, id: &str, rect: Rect, valor: u8, activo: bool) -> Option<u8> {
+    deslizante_a_pasos(ui, id, rect, valor, activo, 0)
+}
+
+/// El paso más cercano a `valor`, de 0 a 100, en un volumen de `pasos`.
+fn paso_de(valor: u8, pasos: u8) -> i16 {
+    (f32::from(valor) * f32::from(pasos) / 100.0).round() as i16
+}
+
+/// Como `deslizante`, para un volumen que solo tiene `pasos`: con menos de cien
+/// no se para entre dos, y cada flecha es uno. Con 0, no se sabe cuántos son.
+pub fn deslizante_a_pasos(ui: &Ui, id: &str, rect: Rect, valor: u8, activo: bool, pasos: u8) -> Option<u8> {
+    let a_pasos = (1..100).contains(&pasos);
+    let en_paso = |paso: i16| (f32::from(paso) * 100.0 / f32::from(pasos)).round() as u8;
     let apagado = if activo { 1.0 } else { 0.4 };
     let via = Rect::from_center_size(rect.center(), vec2(rect.width(), 3.0));
     let x = via.min.x + 7.0 + (via.width() - 14.0) * f32::from(valor) / 100.0;
@@ -288,11 +301,20 @@ pub fn deslizante(ui: &Ui, id: &str, rect: Rect, valor: u8, activo: bool) -> Opt
             let flechas = EventFilter { horizontal_arrows: true, vertical_arrows: true, ..EventFilter::default() };
             ui.memory_mut(|m| m.set_focus_lock_filter(r.id, flechas));
             let veces = |teclas: [Key; 2]| ui.input(|i| teclas.map(|k| i.num_presses(k)).iter().sum::<usize>() as i16);
-            let pasos = veces([Key::ArrowRight, Key::ArrowUp]) - veces([Key::ArrowLeft, Key::ArrowDown]);
-            (i16::from(valor) + pasos * POR_TECLA).clamp(0, 100) as u8
+            let flechas = veces([Key::ArrowRight, Key::ArrowUp]) - veces([Key::ArrowLeft, Key::ArrowDown]);
+            if a_pasos {
+                en_paso((paso_de(valor, pasos) + flechas).clamp(0, i16::from(pasos)))
+            } else {
+                (i16::from(valor) + flechas * POR_TECLA).clamp(0, 100) as u8
+            }
         }
         None => return None,
     };
+    if a_pasos {
+        // Se comparan los pasos: el celular puede redondear los suyos de otra forma.
+        let paso = paso_de(nuevo, pasos);
+        return (paso != paso_de(valor, pasos)).then_some(en_paso(paso));
+    }
     (nuevo != valor).then_some(nuevo)
 }
 
@@ -481,6 +503,13 @@ pub enum Icono {
     Aparato,
     /// El cable USB.
     Usb,
+    /// Los de la música: una nota, sus botones y el altavoz con poco volumen.
+    Nota,
+    Previa,
+    Pausa,
+    Tocar,
+    Siguiente,
+    AltavozBajo,
     /// El punto de «encendido» de una pestaña, del color que se diga.
     Punto(Color32),
 }
@@ -669,10 +698,39 @@ pub fn icono(ui: &Ui, que: Icono, centro: Pos2, lado: f32, color: Color32) {
             linea(&[(8.0, 8.8), (8.7, 6.4), (10.6, 4.9), (13.0, 4.8), (15.0, 6.0), (16.0, 8.2), (15.5, 10.6), (13.9, 12.3), (12.6, 13.4), (12.0, 15.0)]);
             linea(&[(12.0, 19.0), (12.0, 19.5)]);
         }
-        Icono::Altavoz => {
+        Icono::Altavoz | Icono::AltavozBajo => {
             linea(&[(3.6, 9.0), (3.6, 15.0), (7.6, 15.0), (12.6, 19.0), (12.6, 5.0), (7.6, 9.0), (3.6, 9.0)]);
             linea(&[(15.6, 9.0), (16.9, 10.4), (17.4, 12.0), (16.9, 13.6), (15.6, 15.0)]);
-            linea(&[(18.1, 6.5), (20.0, 9.0), (20.8, 12.0), (20.0, 15.0), (18.1, 17.5)]);
+            if matches!(que, Icono::Altavoz) {
+                linea(&[(18.1, 6.5), (20.0, 9.0), (20.8, 12.0), (20.0, 15.0), (18.1, 17.5)]);
+            }
+        }
+        Icono::Nota => {
+            linea(&[(9.0, 18.0), (9.0, 6.0), (19.0, 4.0), (19.0, 16.0)]);
+            for (x, y) in [(6.5, 18.0), (16.5, 16.0)] {
+                pintor.circle_stroke(p(x, y), 2.5 * e, trazo);
+            }
+        }
+        Icono::Pausa => {
+            for x in [8.5, 15.5] {
+                let palo = Rect::from_min_max(p(x - 1.6, 3.9), p(x + 1.6, 20.1));
+                pintor.rect_filled(palo, CornerRadius::same((1.6 * e).round() as u8), color);
+            }
+        }
+        Icono::Tocar => {
+            pintor.add(PathShape::convex_polygon(vec![p(8.0, 5.0), p(19.0, 12.0), p(8.0, 19.0)], color, trazo));
+        }
+        Icono::Previa | Icono::Siguiente => {
+            // La una es la otra en un espejo.
+            let x = |x: f32| if matches!(que, Icono::Previa) { 24.0 - x } else { x };
+            // En el orden que pide el relleno, también en el espejo.
+            let mut punta = vec![p(x(6.0), 6.0), p(x(15.0), 12.0), p(x(6.0), 18.0)];
+            if matches!(que, Icono::Previa) {
+                punta.reverse();
+            }
+            pintor.add(PathShape::convex_polygon(punta, color, trazo));
+            let palo = Rect::from_x_y_ranges(p(x(18.0) - 1.1, 0.0).x..=p(x(18.0) + 1.1, 0.0).x, p(0.0, 4.9).y..=p(0.0, 19.1).y);
+            pintor.rect_filled(palo, CornerRadius::same(e.round() as u8), color);
         }
         Icono::Tuerca => {
             pintor.circle_stroke(p(12.0, 12.0), 3.0 * e, trazo);

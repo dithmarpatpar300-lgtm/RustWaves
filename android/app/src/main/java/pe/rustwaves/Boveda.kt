@@ -40,6 +40,14 @@ class Boveda(context: Context) {
         putString("pc", direcciones.substringBefore('\n'))
             .putString("otras", direcciones.substringAfter('\n', ""))
 
+    /**
+     * Si esta PC puede manejar la música de aquí ([Obediencia]). Va junto a su
+     * huella porque el permiso es para ella: se va con [borrar] y al emparejar.
+     */
+    var musica: Boolean
+        get() = datos.getBoolean("musica", false)
+        set(valor) = datos.edit().putBoolean("musica", valor).apply()
+
     /** Olvida la PC y la identidad: la próxima vez hay que leer el código. */
     fun borrar() {
         datos.edit().clear().apply()

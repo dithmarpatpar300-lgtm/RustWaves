@@ -30,17 +30,11 @@ class OidoAparatos(private val context: Context, private val al: (List<BateriaAq
 
     private class Aparato(val direccion: String, val clase: Int, val nombre: String, val carga: Int)
 
-    /** Lo último que dijo un reloj, y las subidas desde que se le vio cargando. */
-    private class Dicho(
-        val direccion: String,
-        val bateria: Bateria,
-        val cuando: Long,
-        val subidas: List<Pair<Long, Int>>,
-    )
+    /** Desde cuándo oye este. */
+    private val desde = SystemClock.elapsedRealtime()
 
     // Lo de aquí abajo, solo en [hilo].
     private var conectados = emptyList<Aparato>()
-    private val estuches = mutableMapOf<String, Bateria>()
     private var leido = 0L
 
     private val lectura = Runnable { leer() }
@@ -48,6 +42,7 @@ class OidoAparatos(private val context: Context, private val al: (List<BateriaAq
     /** Hace cuánto habló el reloj y lo que le falta cambian solos; lo demás se relee de vez en cuando. */
     private val vuelta = object : Runnable {
         override fun run() {
+            dudar()
             if (SystemClock.elapsedRealtime() - leido >= RELEER) leer() else contar()
             turno.postDelayed(this, MINUTO)
         }
@@ -105,7 +100,8 @@ class OidoAparatos(private val context: Context, private val al: (List<BateriaAq
                 val datos = intent.getByteArrayExtra("com.samsung.bluetooth.device.extra.META_DATA") ?: return
                 @Suppress("DEPRECATION")
                 val de = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)?.address ?: return
-                turno.post { anotarEstuche(de, datos) }
+                val cuando = SystemClock.elapsedRealtime()
+                turno.post { anotarEstuche(de, datos, cuando) }
             }
             else -> {
                 releer()
@@ -135,20 +131,17 @@ class OidoAparatos(private val context: Context, private val al: (List<BateriaAq
         contar()
     }
 
-    /** Sin nadie que lo oyera, el reloj pudo salir del cargador: queda su carga y se duda de lo demás. */
+    /** En cada vuelta: al empezar puede hacer menos de 5 minutos que se oyó al reloj. */
     private fun dudar() {
-        val suyo = dicho ?: return
-        if (SystemClock.elapsedRealtime() - suyo.cuando < RELEER) return
-        dicho = Dicho(suyo.direccion, suyo.bateria.copy(cargando = false), suyo.cuando, emptyList())
+        dicho = dicho?.dudar(desde, SystemClock.elapsedRealtime())
     }
 
-    private fun anotarEstuche(direccion: String, datos: ByteArray) {
+    private fun anotarEstuche(direccion: String, datos: ByteArray, cuando: Long) {
         if (conectados.none { it.direccion == direccion }) leer()
         if (conectados.none { it.direccion == direccion }) return
         val suyo = Nativo.estucheDeSamsung(datos)
         if (suyo == -1) return
-        val bateria = Bateria.de(suyo)
-        if (bateria == null) estuches.remove(direccion) else estuches[direccion] = bateria
+        estuches.anotar(direccion, Bateria.de(suyo), cuando)
         contar()
     }
 
@@ -157,8 +150,7 @@ class OidoAparatos(private val context: Context, private val al: (List<BateriaAq
     private fun leer() {
         leido = SystemClock.elapsedRealtime()
         conectados = runCatching { mirar() }.getOrDefault(emptyList())
-        // De lo que se desconectó no queda nada.
-        estuches.keys.retainAll(conectados.map { it.direccion }.toSet())
+        estuches.dejar(conectados.map { it.direccion }.toSet())
         if (dicho?.direccion != reloj()?.direccion) dicho = null
         contar()
     }
@@ -214,12 +206,12 @@ class OidoAparatos(private val context: Context, private val al: (List<BateriaAq
     }
 
     private fun bateriaDe(cual: Aparato): BateriaAqui {
+        val ahora = SystemClock.elapsedRealtime()
         val suyo = dicho?.takeIf { it.direccion == cual.direccion }
         if (suyo == null) {
             val bateria = if (cual.carga in 0..100) Bateria(cual.carga, false) else null
-            return BateriaAqui(cual.clase, cual.nombre, bateria, estuche = estuches[cual.direccion])
+            return BateriaAqui(cual.clase, cual.nombre, bateria, estuche = estuches.de(cual.direccion, desde, ahora))
         }
-        val ahora = SystemClock.elapsedRealtime()
         val falta = if (suyo.bateria.cargando && suyo.bateria.carga < 100) {
             Nativo.faltaDeCarga(suyo.subidas.map { it.first }.toLongArray(), suyo.subidas.map { it.second }.toIntArray(), ahora)
         } else {
@@ -246,8 +238,13 @@ class OidoAparatos(private val context: Context, private val al: (List<BateriaAq
         /** El reloj solo habla cuando su carga cambia: se recuerda mientras viva la app. */
         @Volatile private var dicho: Dicho? = null
 
-        /** Antes de Android 12 no se pregunta. */
-        fun conPermiso(context: Context) = Build.VERSION.SDK_INT < 31 ||
-            context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        /** Y los estuches, igual. */
+        private val estuches = Estuches()
+
+        fun conPermiso(context: Context) = puedeMirarAparatos(
+            Build.VERSION.SDK_INT,
+            context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED,
+            Ajustes.aparatos,
+        )
     }
 }

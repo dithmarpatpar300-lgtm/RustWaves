@@ -56,6 +56,26 @@ pub(super) fn hilo(
         .collect()
 }
 
+/// Lo que mide cada onda del tiempo de una canción, hasta dónde se aparta y en
+/// cuánto se afinan sus puntas: como en el celular.
+const EN_TIEMPO: [f32; 3] = [26.0, 13.0, 7.0];
+const VAIVEN: f32 = 5.0;
+const PUNTA: f32 = 16.0;
+
+/// Lo ya sonado de una canción, de `a` hacia la derecha: una raya que ondula con
+/// sus bandas.
+pub(super) fn tiempo(a: Pos2, largo: f32, bandas: [f32; 3], fase: f32) -> Vec<Pos2> {
+    // Un punto por píxel: con menos, la onda más corta sale a picos.
+    let pasos = largo.round().max(1.0) as usize;
+    (0..=pasos)
+        .map(|i| {
+            let x = largo * i as f32 / pasos as f32;
+            let punta = (x.min(largo - x) / PUNTA).min(1.0);
+            a + vec2(x, VAIVEN * punta * empuje(bandas, EN_TIEMPO.map(|onda| onda / TAU), x, fase))
+        })
+        .collect()
+}
+
 /// Cuánto se aparta el borde de un botón en `u` de su vuelta, de −1 a 1.
 pub(super) fn en_boton(bandas: [f32; 3], u: f32, fase: f32) -> f32 {
     empuje(bandas, EN_BOTON.map(|vueltas| 1.0 / (TAU * vueltas)), u, -fase)
