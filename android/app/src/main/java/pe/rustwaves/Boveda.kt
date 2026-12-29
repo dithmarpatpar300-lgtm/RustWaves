@@ -63,6 +63,14 @@ class Boveda(context: Context) {
         datos.edit().clear().apply()
     }
 
+    /**
+     * La PC guardada, sin abrir la identidad: hacerlo espera a otro proceso, y
+     * esto se pregunta en el hilo de la pantalla. Si ya no se puede abrir lo
+     * descubre [Enlace.conectar], y queda en [Enlace.sinLlave].
+     */
+    val pc: String?
+        get() = datos.getString("pc", null)?.takeIf { datos.contains("identidad") }
+
     /** `null` si no hay nada o ya no se puede abrir (hay que emparejar). */
     fun leer(): Guardado? {
         val texto = datos.getString("identidad", null) ?: return null

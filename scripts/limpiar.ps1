@@ -45,6 +45,10 @@ if ($abiertos) {
     if ($Simular) { $aviso } else { throw $aviso }
 }
 
+# Las huellas de lo armado y su programa: firmar-version.ps1 los pide, y solo se rehacen empaquetando otra vez.
+$guardado = @('target\paquete\armado.txt', 'target\paquete\release\rustwaves.exe' | ForEach-Object { Join-Path $raiz $_ } |
+    Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { [pscustomobject]@{ Ruta = $_; Bytes = [IO.File]::ReadAllBytes($_) } })
+
 $total = [long]0
 foreach ($ruta in $rutas) {
     if (-not (Test-Path -LiteralPath $ruta)) { continue }
@@ -53,6 +57,13 @@ foreach ($ruta in $rutas) {
     '{0,8:N0} MB  {1}' -f ($peso.Bytes / 1MB), $ruta
     if (-not $Simular) { Remove-Item -LiteralPath $ruta -Recurse -Force }
     $total += $peso.Bytes
+}
+foreach ($g in $guardado) {
+    if (-not $Simular) {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $g.Ruta) | Out-Null
+        [IO.File]::WriteAllBytes($g.Ruta, $g.Bytes)
+    }
+    "Se conserva: $($g.Ruta)"
 }
 '{0}: {1:N1} GB' -f $(if ($Simular) { 'Liberaria' } else { 'Liberado' }), ($total / 1GB)
 

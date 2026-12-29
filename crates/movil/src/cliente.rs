@@ -3,7 +3,7 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::pin;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -305,8 +305,47 @@ fn cerrojo<T>(dato: &Mutex<T>) -> MutexGuard<'_, T> {
     dato.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// `THREAD_PRIORITY_AUDIO` de Android: por delante de la pantalla y por detrás
+/// de los hilos que graban y suenan, que llevan la urgente.
+const DE_SONIDO: i32 = -16;
+/// `THREAD_PRIORITY_DEFAULT`.
+const NORMAL: i32 = 0;
+
+/// Pone la prioridad de este hilo, y solo la suya. Si Android no la da, sigue
+/// con la que tenía: funciona igual, con más riesgo de cortes.
+#[cfg(target_os = "android")]
+fn prioridad(cual: i32) {
+    use std::ffi::c_int;
+    // De la biblioteca de C del sistema, que ya va enlazada.
+    unsafe extern "C" {
+        fn setpriority(de: c_int, quien: u32, cual: c_int) -> c_int;
+    }
+    const PRIO_PROCESS: c_int = 0;
+    // SAFETY: solo recibe números. El 0 es el hilo que llama.
+    unsafe { setpriority(PRIO_PROCESS, 0, cual) };
+}
+
+/// En las pruebas, que corren en la PC, no se toca.
+#[cfg(not(target_os = "android"))]
+fn prioridad(_: i32) {}
+
+/// El entorno de la red. Su único trabajador cifra y manda la voz y la música,
+/// así que nace con prioridad de sonido.
 pub(crate) fn entorno() -> Result<Runtime, Error> {
-    Ok(tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build()?)
+    entorno_con(prioridad)
+}
+
+fn entorno_con(prioridad: impl Fn(i32) + Send + Sync + 'static) -> Result<Runtime, Error> {
+    // Tokio avisa también de los hilos de `spawn_blocking`. El trabajador es el
+    // primero: nace al construir. Los demás heredarían la suya si nacen de él.
+    let trabajador = AtomicBool::new(true);
+    Ok(tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .on_thread_start(move || {
+            prioridad(if trabajador.swap(false, Ordering::Relaxed) { DE_SONIDO } else { NORMAL });
+        })
+        .build()?)
 }
 
 impl Cliente {
@@ -1099,5 +1138,22 @@ mod tests {
             este
         });
         assert_eq!(vueltas, [1_500, 3_000, 6_000, 10_000, 1_500]);
+    }
+
+    #[test]
+    fn solo_el_hilo_de_la_red_nace_con_prioridad_de_sonido() {
+        use std::thread::current;
+        let puestas = Arc::<Mutex<Vec<_>>>::default();
+        let anota = puestas.clone();
+        let entorno = entorno_con(move |cual| cerrojo(&anota).push((current().id(), cual))).unwrap();
+        let (red, otro) = entorno.block_on(async {
+            tokio::spawn(async {
+                let red = current().id();
+                (red, tokio::task::spawn_blocking(|| current().id()).await.unwrap())
+            })
+            .await
+            .unwrap()
+        });
+        assert_eq!(*cerrojo(&puestas), [(red, DE_SONIDO), (otro, NORMAL)]);
     }
 }

@@ -4,7 +4,33 @@
 
 Qué cambió en cada versión de [RustWaves](README.es.md), qué se midió y qué sigue sin probar. La más nueva va primero.
 
-Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, la 0.6.0 y la 0.6.1 dos días después, la 0.6.2, la 0.6.3, la 0.6.4 y la 0.6.6 tres, y la 0.7.0 cuatro. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, la 0.6.0 y la 0.6.1 dos días después, la 0.6.2, la 0.6.3, la 0.6.4 y la 0.6.6 tres, la 0.7.0 cuatro y la 0.7.1 cinco. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+
+## 0.7.1 · 2026-12-29
+
+La ventana no se atasca con la PC llena, y el celular gasta menos.
+
+**Mejorado**
+
+- **En Windows, la ventana responde con el procesador al 100 %.** RustWaves va un paso por delante de los programas normales, y en las animaciones dibuja como mucho unos 200 cuadros por segundo. En una copia de prueba, el cuadro más lento de una animación bajó de 122 a 7 ms.
+- **Con el micrófono encendido, sin hablar y con la app a la vista, la app del celular gasta menos de la mitad:** solo se redibuja cuando algo cambia. En un emulador bajó de 35 a 14,5 % de un núcleo. Mientras hablas, la diferencia es menor y no se midió. Con la app fuera de la vista gasta lo mismo que antes.
+- **La voz llega más pareja con el celular cargado:** enviarla tiene ahora prioridad de sonido. En un emulador al 100 %, las esperas de más de 40 ms bajaron de 13 a 1 en 44 s.
+- **Apagar el micrófono corta la voz en el mismo toque,** y ni encenderlo ni apagarlo detiene la pantalla mientras Android lo prepara.
+- **Con 100 archivos,** la ventana que pregunta si los aceptas se dibuja unas ocho veces más rápido.
+- La lista de fuentes de la PC y la de apps del celular se recuerdan, y se ponen al día por detrás.
+
+**Corregido**
+
+- Al reabrir la app enseguida, podía quedarse en «Buscando la PC» con la PC encendida.
+- Con la PC cargada, el celular podía decir «no respondió» aunque la canción sí hubiera cambiado: ahora la PC espera 2 s y no 1.
+- Mover la canción de foobar2000 desde el celular podía cortar un instante la voz.
+- Al despertar la PC con **Por app** encendido, podía ponerse a enviar silencio por todo el rato que estuvo dormida.
+
+**Todavía no**
+
+- Abrir RustWaves no es más rápido, ni en la PC ni en el celular.
+- Con la PC llena, RustWaves pasa por delante de otros programas. Gasta poco, pero no se midió si un juego lo nota.
+- Las cifras son de una sola PC con Windows 11 y de un emulador de Android. En un celular se probó solo en un Galaxy S26 Ultra con esa PC, sin medir: también con foobar2000 y al despertar la PC.
 
 ## 0.7.0 · 2026-12-28
 

@@ -26,7 +26,7 @@ const TRAMAS: u32 = 3_000;
 const UNA_DE: u32 = 20;
 
 /// Voz de mentira: sílabas con tono, fuerza y timbre distintos, y pausas.
-fn voz() -> Vec<[i16; MUESTRAS]> {
+pub fn voz() -> Vec<[i16; MUESTRAS]> {
     let mut azar = Azar(SEMILLA);
     let mut entre = |de: f64, a: f64| de + (a - de) * f64::from(azar.siguiente() % 1_000) / 1_000.0;
     let ritmo = f64::from(FRECUENCIA);

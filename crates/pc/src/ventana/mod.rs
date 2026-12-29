@@ -47,6 +47,8 @@ mod pasos_textos;
 pub(crate) mod piezas;
 mod pregunta;
 mod pregunta_textos;
+#[cfg(test)]
+mod rapidez;
 mod senal;
 mod sitios;
 pub(crate) mod textos;
@@ -101,6 +103,10 @@ pub(crate) const ESCONDIDO: &str = "--escondido";
 const TAMANO: [f32; 2] = [768.0, 496.0];
 /// Unos 30 cuadros por segundo mientras algo se mueve.
 const CUADRO: Duration = Duration::from_millis(33);
+/// Lo menos que dura un cuadro: unos 200 por segundo como mucho.
+const PASO: Duration = Duration::from_millis(5);
+/// Los cuadros seguidos que salen sin esperar: con ellos se abre la ventana y se contesta a un toque.
+const SIN_FRENO: u8 = 3;
 /// Lo que tarda la onda en limpiarse al cortarse la voz.
 const LIMPIEZA: f32 = 1.4;
 
@@ -352,6 +358,11 @@ pub struct Ventana {
     /// Lo que se le envía al celular, y lo que llega de él.
     enviar: Enviar,
     pregunta: Pregunta,
+    /// Lo menos que dura un cuadro, y cuándo empezó el último.
+    paso: Duration,
+    empezado: Option<Instant>,
+    /// Cuántos cuadros van sin que pase un `paso` entre uno y otro.
+    seguidos: u8,
 }
 
 impl Ventana {
@@ -442,7 +453,16 @@ impl Ventana {
             controles: None,
             enviar: Enviar::default(),
             pregunta: Pregunta::default(),
+            paso: PASO,
+            empezado: None,
+            seguidos: 0,
         }
+    }
+
+    /// Con otro freno; en cero, ninguno. Es para medir una versión contra otra.
+    pub fn con_paso(mut self, paso: Duration) -> Ventana {
+        self.paso = paso;
+        self
     }
 
     /// Con otro sistema al que preguntarle. Es para revisar el dibujo.
@@ -750,6 +770,7 @@ impl eframe::App for Ventana {
 
     /// Corre también con la ventana minimizada, cuando no se dibuja.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frenar(ctx);
         self.seguir(ctx);
     }
 
@@ -785,6 +806,31 @@ impl Ventana {
         }
     }
 
+    /// La pantalla no hace esperar: sin esto, mientras algo se anima saldrían miles
+    /// de cuadros por segundo que nadie llega a ver.
+    fn frenar(&mut self, ctx: &egui::Context) {
+        let seguido = self.empezado.is_some_and(|e| e.elapsed() < self.paso);
+        self.seguidos = if seguido { self.seguidos.saturating_add(1) } else { 0 };
+        if let Some(falta) = self.falta(ctx) {
+            std::thread::sleep(falta);
+        }
+        self.empezado = Some(Instant::now());
+    }
+
+    /// Lo que hay que esperar para este cuadro: solo si ya van varios seguidos. El que
+    /// contesta a un toque sale ya, y la que no se ve no espera.
+    fn falta(&self, ctx: &egui::Context) -> Option<Duration> {
+        if self.escondida || ctx.input(|i| i.viewport().minimized) == Some(true) {
+            return None;
+        }
+        // Un mouse que se mueve puede avisar mil veces por segundo: no cuenta como toque.
+        let toque = |e: &egui::Event| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_));
+        if self.seguidos <= SIN_FRENO || ctx.input(|i| i.events.iter().any(toque)) {
+            return None;
+        }
+        self.paso.checked_sub(self.empezado?.elapsed())
+    }
+
     /// Un cuadro, se vea o no. Aparte de `eframe`, así las pruebas lo pueden tocar.
     fn cuadro(&mut self, ui: &mut Ui) {
         self.mostrar_menu(ui.ctx());
@@ -805,7 +851,12 @@ impl Ventana {
     fn dibujar(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         piezas::seguir_teclado(&ctx);
+        let miraba = self.letras_puestas.1;
         self.seguir_letras(&ctx);
+        // Al entrar en «Letras»: así salen también las recién instaladas.
+        if miraba == Muestra::Nada && self.letras_puestas.1 == Muestra::Estilos {
+            letras::volver_a_mirar(|| {});
+        }
         let vista = self.fuente.vista();
         let t = self.ajustes.idioma.textos();
         let momento = Momento::de(&vista, self.fuente.mezcla().modo(), self.saliendo.is_some());
@@ -970,6 +1021,9 @@ pub fn abrir(mut opciones: Opciones) -> Result<(), String> {
     if !crate::bandeja::ser_la_unica(&carpeta) {
         return Ok(());
     }
+    // Antes de crear la ventana: también se abre antes con el procesador lleno.
+    #[cfg(windows)]
+    crate::prioridad::subir_el_programa();
     let mut como = como_abrir();
     let tamano = Ajustes::cargar(&carpeta).letras.tamano;
     let mide = egui::Vec2::from(TAMANO) * f32::from(letras::TAMANOS[tamano]) / 100.0;
@@ -1031,6 +1085,135 @@ pub fn abrir(mut opciones: Opciones) -> Result<(), String> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    /// Una ventana sin nada detrás, con un cuadro que empieza justo ahora: puesto
+    /// algo por delante, lo que tarde esta PC en llegar no cuenta.
+    fn recien_dibujada() -> Ventana {
+        struct Nada(Arc<Mezcla>);
+        impl Fuente for Nada {
+            fn vista(&self) -> Vista {
+                Vista::default()
+            }
+            fn mezcla(&self) -> &Arc<Mezcla> {
+                &self.0
+            }
+            fn ordenar(&self, _: Orden) {}
+        }
+        let fuente = Box::new(Nada(Arc::new(Mezcla::nueva(Duration::ZERO))));
+        let ajustes = Ajustes::de_fabrica(Idioma::Es);
+        let mut v = Ventana::con(fuente, PathBuf::new(), Pestana::Voz, ajustes, false, false);
+        (v.empezado, v.seguidos) = (Some(Instant::now() + Duration::from_secs(60)), SIN_FRENO + 1);
+        v
+    }
+
+    #[test]
+    fn un_cuadro_seguido_espera_y_desde_quieta_o_sin_verse_no() {
+        let ctx = egui::Context::default();
+        let mut v = recien_dibujada();
+        assert_eq!(v.falta(&ctx), Some(PASO));
+        v.escondida = true;
+        assert_eq!(v.falta(&ctx), None);
+        v.escondida = false;
+        for (minimizada, espera) in [(true, None), (false, Some(PASO))] {
+            let mut entrada = egui::RawInput::default();
+            entrada.viewports.entry(ViewportId::ROOT).or_default().minimized = Some(minimizada);
+            let mut falta = None;
+            ctx.run_ui(entrada, |ui| falta = v.falta(ui.ctx())).textures_delta.clear();
+            assert_eq!(falta, espera, "minimizada: {minimizada}");
+        }
+        for (evento, espera) in [
+            (egui::Event::PointerMoved(pos2(9.0, 9.0)), Some(PASO)),
+            (egui::Event::Text("a".into()), None),
+        ] {
+            let mut falta = None;
+            let entrada = egui::RawInput { events: vec![evento.clone()], ..Default::default() };
+            ctx.run_ui(entrada, |ui| falta = v.falta(ui.ctx())).textures_delta.clear();
+            assert_eq!(falta, espera, "{evento:?}");
+        }
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        v.seguidos = SIN_FRENO;
+        assert_eq!(v.falta(&ctx), None, "los primeros salen ya");
+        v.seguidos = SIN_FRENO + 1;
+        v.empezado = Instant::now().checked_sub(PASO * 2);
+        assert_eq!(v.falta(&ctx), None);
+        v.empezado = None;
+        assert_eq!(v.falta(&ctx), None);
+    }
+
+    #[test]
+    fn la_ventana_no_pasa_de_un_cuadro_cada_paso() {
+        let (ctx, mut marco, mut v) = (egui::Context::default(), eframe::Frame::_new_kittest(), recien_dibujada());
+        (v.empezado, v.seguidos) = (None, 0);
+        let desde = Instant::now();
+        for _ in 0..=20 + SIN_FRENO {
+            eframe::App::logic(&mut v, &ctx, &mut marco);
+        }
+        assert!(desde.elapsed() >= PASO * 20, "{:?}", desde.elapsed());
+    }
+
+    /// El freno con un reloj aparte: lo que habría que esperar se suma sin
+    /// esperarlo. Lo que esta PC tarda en cada cuenta se descuenta justo.
+    #[test]
+    fn el_freno_aguanta_los_pasos_en_cualquier_orden() {
+        const PASOS: &[&str] = &[
+            "cuadro", "esconde", "vuelve", "minimiza", "restaura", "1ms", "2ms", "4999us", "5ms", "5001us", "16ms", "1s",
+        ];
+        // De las que propuso Muse Ember, ya achicadas.
+        const ESCRITAS: &str = "
+            cuadro esconde cuadro vuelve cuadro
+            cuadro minimiza cuadro restaura cuadro
+            minimiza cuadro 5ms restaura cuadro
+            cuadro 2ms 2ms 1ms cuadro
+            cuadro cuadro cuadro cuadro cuadro 2ms cuadro
+        ";
+        let contextos = [false, true].map(|minimizada| {
+            let ctx = egui::Context::default();
+            let mut entrada = egui::RawInput::default();
+            entrada.viewports.entry(ViewportId::ROOT).or_default().minimized = Some(minimizada);
+            ctx.run_ui(entrada, |_| {}).textures_delta.clear();
+            ctx
+        });
+        let mut v = recien_dibujada();
+        crate::secuencias::probar(PASOS, ESCRITAS, 100_000, |pasos| {
+            let si = |cumple: bool, mal| if cumple { Ok(()) } else { Err(mal) };
+            (v.escondida, v.empezado) = (false, None);
+            let (mut minimizada, mut ahora, mut antes, mut van) = (false, Duration::ZERO, None::<Duration>, 0u8);
+            for paso in pasos {
+                match *paso {
+                    "cuadro" => {}
+                    "esconde" | "vuelve" => v.escondida = *paso == "esconde",
+                    "minimiza" | "restaura" => minimizada = *paso == "minimiza",
+                    "4999us" => ahora += Duration::from_micros(4_999),
+                    "5001us" => ahora += Duration::from_micros(5_001),
+                    "1s" => ahora += Duration::from_secs(1),
+                    _ => ahora += Duration::from_millis(paso.trim_end_matches("ms").parse().unwrap()),
+                }
+                if *paso != "cuadro" {
+                    continue;
+                }
+                let (ctx, se_ve) = (&contextos[usize::from(minimizada)], !v.escondida && !minimizada);
+                let real = Instant::now();
+                v.empezado = antes.map(|a| real.checked_sub(ahora - a).expect("la PC lleva encendida más de un rato"));
+                van = if antes.is_some_and(|a| ahora - a < PASO) { van.saturating_add(1) } else { 0 };
+                v.seguidos = van;
+                let falta = v.falta(ctx).unwrap_or_default();
+                let tardo = real.elapsed();
+                si(falta <= PASO, "espera más de 5 ms")?;
+                si(se_ve || falta.is_zero(), "frena sin verse")?;
+                si(van > SIN_FRENO || falta.is_zero(), "frena uno de los primeros")?;
+                si(antes.is_none_or(|a| ahora - a < PASO) || falta.is_zero(), "frena desde quieta")?;
+                ahora += falta;
+                let seguido = antes.is_some_and(|a| ahora - a + tardo < PASO);
+                si(!se_ve || !seguido || van <= SIN_FRENO, "dos cuadros a la vista con menos de 5 ms")?;
+                // Ya esperado, `frenar` no espera más y apunta que empieza este.
+                v.empezado = antes.and_then(|a| real.checked_sub((ahora - a).max(PASO)));
+                v.frenar(ctx);
+                si(v.empezado.is_some_and(|e| e >= real), "no apunta cuándo empezó el cuadro")?;
+                antes = Some(ahora);
+            }
+            Ok(())
+        });
+    }
 
     #[test]
     fn solo_hay_onda_cuando_la_voz_suena() {

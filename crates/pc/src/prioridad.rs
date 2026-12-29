@@ -10,6 +10,16 @@ pub fn subir() -> bool {
     promote_current_thread_to_real_time(MUESTRAS as u32, FRECUENCIA).is_ok()
 }
 
+/// Pone todo el programa un paso por delante de los demás, para que la ventana
+/// responda con el procesador lleno; el sonido sigue por encima. Devuelve si se
+/// pudo; sin ella todo funciona igual. Lo que el programa abra no la hereda.
+#[cfg(windows)]
+pub fn subir_el_programa() -> bool {
+    use windows::Win32::System::Threading::{ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass};
+    // SAFETY: el identificador es el del propio programa y no se cierra.
+    unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) }.is_ok()
+}
+
 /// El entorno de la red: sus hilos también reciben prioridad.
 pub fn entorno() -> std::io::Result<Runtime> {
     Builder::new_multi_thread()

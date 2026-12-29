@@ -2,11 +2,13 @@
 //! letra, y un buscador. Solo se dibujan las que se ven.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Align2, Color32, CornerRadius, Frame, Id, Rangef, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit,
-    TextureHandle, TextureOptions, Ui, UiBuilder, pos2, vec2,
+    Align2, Color32, Context, CornerRadius, Frame, Id, Rangef, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind,
+    TextEdit, TextureHandle, TextureOptions, Ui, UiBuilder, pos2, vec2,
 };
 
 use super::Ventana;
@@ -31,22 +33,57 @@ const GUARDADOS: usize = 60;
 /// Lo que se sabe mientras se mira la página; al salir se suelta.
 pub(super) struct TusFuentes {
     /// Cada una, y cómo se busca.
-    todas: Vec<(&'static str, String)>,
+    pub(super) todas: Vec<(&'static str, String)>,
     busca: String,
     /// La lista tiene que empezar aquí en el cuadro siguiente.
     baja: Option<f32>,
+    /// Dónde empezaba en el último.
+    va: f32,
     letreros: BTreeMap<&'static str, (TextureHandle, Rect)>,
     /// Los puntos por unidad con que se dibujaron.
     puntos: f32,
+    /// Ya se volvió a mirar cuáles hay: la lista puede ser otra.
+    miradas: Arc<AtomicBool>,
 }
 
 impl TusFuentes {
-    fn nueva(elegida: &str) -> TusFuentes {
-        let todas: Vec<_> = letras::instaladas().into_iter().map(|n| (n, llano(n))).collect();
+    fn nueva(ctx: &Context, elegida: &str) -> TusFuentes {
+        let mut tus = TusFuentes::con(letras::instaladas());
         // Con la elegida a la vista, y un poco de la de antes.
-        let cual = todas.iter().position(|(n, _)| *n == elegida).unwrap_or(0);
-        let baja = Some(((cual / 2) as f32 - 1.0).max(0.0) * (FILA + HUECO));
-        TusFuentes { todas, busca: String::new(), baja, letreros: BTreeMap::new(), puntos: 0.0 }
+        let cual = tus.todas.iter().position(|(n, _)| *n == elegida).unwrap_or(0);
+        tus.baja = Some(((cual / 2) as f32 - 1.0).max(0.0) * (FILA + HUECO));
+        // Esas pueden ser de antes de instalar una: se vuelve a mirar sin esperar.
+        let (acabo, ctx) = (tus.miradas.clone(), ctx.clone());
+        letras::volver_a_mirar(move || {
+            acabo.store(true, Ordering::Release);
+            ctx.request_repaint();
+        });
+        tus
+    }
+
+    fn con(hay: Vec<&'static str>) -> TusFuentes {
+        TusFuentes {
+            todas: hay.into_iter().map(|n| (n, llano(n))).collect(),
+            busca: String::new(),
+            baja: None,
+            va: 0.0,
+            letreros: BTreeMap::new(),
+            puntos: 0.0,
+            miradas: Arc::default(),
+        }
+    }
+
+    /// Pone las que hay ahora sin mover lo que se está viendo.
+    fn cambiar(&mut self, hay: Vec<&'static str>) {
+        let va = self.baja.unwrap_or(self.va);
+        let fila = (va / (FILA + HUECO)) as usize;
+        let arriba = self.halladas().get(fila * 2).copied();
+        self.todas = hay.into_iter().map(|n| (n, llano(n))).collect();
+        if let Some(cual) = self.halladas().iter().position(|n| Some(*n) == arriba)
+            && cual / 2 != fila
+        {
+            self.baja = Some(va + ((cual / 2) as f32 - fila as f32) * (FILA + HUECO));
+        }
     }
 
     fn halladas(&self) -> Vec<&'static str> {
@@ -73,7 +110,10 @@ fn llano(que: &str) -> String {
 impl Ventana {
     pub(super) fn hoja_otra(&mut self, ui: &mut Ui, cuerpo: Rect, t: &Textos) {
         let suya = self.ajustes.letras.fuente(self.parte).nombre();
-        let mut tus = self.tus_fuentes.take().unwrap_or_else(|| TusFuentes::nueva(suya));
+        let mut tus = self.tus_fuentes.take().unwrap_or_else(|| TusFuentes::nueva(ui.ctx(), suya));
+        if tus.miradas.swap(false, Ordering::Acquire) {
+            tus.cambiar(letras::instaladas());
+        }
         cabeza(ui, cuerpo, t, &mut tus);
 
         let zona = Rect::from_min_size(cuerpo.min + vec2(0.0, LISTA), vec2(ANCHO, ALTO));
@@ -173,6 +213,7 @@ fn lista(
             area = area.vertical_scroll_offset(baja);
         }
         area.show_viewport(ui, |ui, se_ve| {
+            tus.va = se_ve.min.y;
             let filas = halladas.len().div_ceil(2);
             let alto = filas as f32 * (FILA + HUECO) - HUECO;
             let (todo, _) = ui.allocate_exact_size(vec2(2.0 * columna + HUECO, alto), Sense::hover());
@@ -236,16 +277,39 @@ mod pruebas {
     #[test]
     fn se_busca_sin_mirar_mayusculas_ni_tildes() {
         let nombres = ["Émile Ñandú", "Fira Code", "Fira Sans"];
-        let mut tus = TusFuentes {
-            todas: nombres.map(|n| (n, llano(n))).to_vec(),
-            busca: String::new(),
-            baja: None,
-            letreros: BTreeMap::new(),
-            puntos: 1.0,
-        };
+        let mut tus = TusFuentes::con(nombres.to_vec());
         for (busca, quedan) in [("", 3), ("FIRA", 2), (" emile nandu ", 1), ("ñ", 2), ("zz", 0)] {
             tus.busca = busca.into();
             assert_eq!(tus.halladas().len(), quedan, "{busca}");
         }
+    }
+
+    /// Con «E» arriba a la izquierda, a medio pasar, entran otras o se van.
+    #[test]
+    fn al_cambiar_la_lista_lo_que_se_ve_no_se_mueve() {
+        let fila = FILA + HUECO;
+        let abierta = || {
+            let mut tus = TusFuentes::con(vec!["A", "B", "C", "D", "E", "F", "G", "H"]);
+            tus.va = 2.0 * fila + 10.0;
+            tus
+        };
+        for (hay, baja) in [
+            (vec!["A", "B", "C", "D", "E", "F", "G", "H"], None),
+            (vec!["A", "Aa", "Ab", "B", "C", "D", "E", "F", "G", "H"], Some(3.0 * fila + 10.0)),
+            (vec!["B", "C", "E", "F", "G", "H"], Some(fila + 10.0)),
+            // De una en una cambia de lado, pero no de fila.
+            (vec!["A", "Aa", "B", "C", "D", "E", "F", "G", "H"], None),
+            (vec!["A", "B", "C", "D", "E", "F", "G", "H", "Z"], None),
+            (vec!["A", "B"], None),
+        ] {
+            let mut tus = abierta();
+            tus.cambiar(hay.clone());
+            assert_eq!((tus.baja, tus.halladas()), (baja, hay));
+        }
+        // Lo que se busca sigue buscándose.
+        let mut tus = abierta();
+        (tus.busca, tus.va) = ("z".into(), 0.0);
+        tus.cambiar(vec!["A", "Z"]);
+        assert_eq!((tus.baja, tus.halladas()), (None, vec!["Z"]));
     }
 }

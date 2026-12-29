@@ -840,7 +840,9 @@ fn instalador(cual: &str, idioma: &str) -> Result<(), eframe::Error> {
 }
 
 fn main() -> Result<(), eframe::Error> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    #[cfg(windows)]
+    let medida = args.next_if(|a| a == "medir").map(|_| medir::pedido(&mut args));
     let estado = args.next().unwrap_or_else(|| "hablando".into());
     let pestana = match args.next().as_deref() {
         Some("senal") => Pestana::Senal,
@@ -868,6 +870,8 @@ fn main() -> Result<(), eframe::Error> {
     };
     // Ajustes aparte, para no tocar los de la persona.
     let carpeta = std::env::temp_dir().join("rustwaves-muestra");
+    #[cfg(windows)]
+    let carpeta = medida.as_ref().map_or(carpeta, |m| m.carpeta.join("datos"));
     let _ = std::fs::create_dir_all(&carpeta);
     let _ = std::fs::write(carpeta.join("ajustes.txt"), format!("idioma={idioma}\n{letras}"));
 
@@ -897,7 +901,11 @@ fn main() -> Result<(), eframe::Error> {
     // Sin celular que mida las ondas de su música, valen las de aquí.
     mezcla.fijar_llega_musica(true);
     let suya = mezcla.clone();
-    thread::spawn(move || sonar(&suya));
+    thread::spawn(move || {
+        #[cfg(windows)]
+        medir::soy_la_voz();
+        sonar(&suya)
+    });
 
     let hoja = match estado.as_str() {
         "portada" | "portadanueva" => Some(Hoja::Portada),
@@ -928,6 +936,12 @@ fn main() -> Result<(), eframe::Error> {
     let estado_inicial = estado.clone();
     let mut opciones = como_abrir();
     opciones.viewport = opciones.viewport.with_always_on_top();
+    // La que mide no le quita el teclado a nadie.
+    #[cfg(windows)]
+    if medida.is_some() {
+        medir::subir_lo_pedido();
+        opciones.viewport = opciones.viewport.with_active(false).with_title(medir::TITULO);
+    }
     if estado.ends_with("150") {
         let mide = opciones.viewport.inner_size.expect("tiene medida") * 1.5;
         opciones.viewport = opciones.viewport.with_inner_size(mide).with_min_inner_size(mide).with_max_inner_size(mide);
@@ -987,11 +1001,672 @@ fn main() -> Result<(), eframe::Error> {
             if toca_en(&estado_inicial).is_some() || estado_inicial.starts_with("enviasuelta") {
                 return Ok(Box::new(ConMano { ventana, estado: estado_inicial, desde: Instant::now(), tocado: 0 }));
             }
-            Ok(Box::new(match (hoja, lista) {
+            let ventana = match (hoja, lista) {
                 (Some(hoja), _) => ventana.en_ajustes(hoja),
                 (None, Some(preguntando)) => ventana.en_celulares(preguntando),
                 (None, None) => ventana,
-            }))
+            };
+            #[cfg(windows)]
+            if let Some(pedido) = medida {
+                return Ok(Box::new(medir::Medida::nueva(ventana, pedido, cc.egui_ctx.clone())));
+            }
+            Ok(Box::new(ventana))
         }),
     )
+}
+
+/// El modo de medir, apagado si no se pide:
+/// `muestra medir QUE:VECES CARPETA [ESTADO] [voz|senal|parlante] [es|en]`, y
+/// `muestra medir carga HILOS SEGUNDOS`. Lo usa `laboratorio/medir/ventana.ps1`.
+///
+/// Los gestos llegan como mensajes de Windows puestos en la cola de SU ventana: el
+/// ratón, el teclado y el portapapeles de la persona no se tocan. Las horas son las
+/// del contador del equipo, el mismo que lee el guion.
+#[cfg(windows)]
+mod medir {
+    use std::collections::VecDeque;
+    use std::fmt::Write as _;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Condvar, Mutex};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use eframe::egui::{self, Event};
+    use pc::atajo::{Cartel, Teclas};
+    use pc::cerrojo;
+    use pc::ventana::{Estado, Evento, ParaIsla, Reloj, Ventana};
+    use windows::Win32::Foundation::{FILETIME, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentThread, GetCurrentThreadId, GetProcessTimes, SetThreadPriority,
+        THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_TIME_CRITICAL,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, EnumThreadWindows, GWLP_WNDPROC, GetWindowTextW, MA_NOACTIVATE, PostMessageW,
+        SetWindowLongPtrW, WM_APP, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+        WM_MOUSEFIRST, WM_MOUSELAST, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SHOWWINDOW, WNDPROC,
+    };
+    use windows::core::BOOL;
+
+    /// Con otro título, nada la confunde con el programa abierto.
+    pub const TITULO: &str = "RustWaves, copia que mide";
+    const WM_MOUSELEAVE: u32 = 0x02A3;
+    /// Se lo manda la ventana al enseñarse: cuando le llega, el primer cuadro ya salió.
+    const YA_SALIO: u32 = WM_APP + 0x57;
+    /// La carga no dura más, se pida lo que se pida.
+    const TOPE_CARGA: u64 = 60;
+    /// Ni la copia que mide, aunque se corte el guion.
+    const TOPE: Duration = Duration::from_secs(90);
+    /// Lo más que se espera a que un gesto acabe en un cuadro.
+    const PACIENCIA: Duration = Duration::from_secs(3);
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn QueryPerformanceCounter(cuenta: *mut i64) -> i32;
+        fn QueryPerformanceFrequency(por_segundo: *mut i64) -> i32;
+    }
+
+    fn reloj() -> i64 {
+        let mut n = 0;
+        // SAFETY: solo escribe en `n`.
+        unsafe { QueryPerformanceCounter(&mut n) };
+        n
+    }
+
+    fn por_segundo() -> i64 {
+        let mut n = 0;
+        // SAFETY: solo escribe en `n`.
+        unsafe { QueryPerformanceFrequency(&mut n) };
+        n
+    }
+
+    #[derive(Clone, Copy, Default)]
+    struct Cuadro {
+        /// Cuándo le pidió Windows el cuadro, y cuándo acabó de presentarlo.
+        entra: i64,
+        sale: i64,
+        /// Cuándo recogió lo que había llegado, y cuándo acabó de armar la página.
+        recoge: i64,
+        armado: i64,
+        /// Lo que dice `eframe` que trabajó, sin esperar a la pantalla.
+        cpu: Option<f32>,
+        /// Fuera de lo corriente, sin que Windows lo pida: no se sabe cuándo se presentó.
+        directo: bool,
+    }
+
+    struct Gesto {
+        que: &'static str,
+        enviado: i64,
+        recibido: i64,
+        cuadro: Option<usize>,
+    }
+
+    struct Marcas {
+        ventana: isize,
+        original: isize,
+        cuadros: Vec<Cuadro>,
+        abierto: Option<usize>,
+        gestos: Vec<Gesto>,
+        /// Lo puesto en la cola que aún no llega: mensaje, sus dos datos y su gesto.
+        esperados: VecDeque<(u32, usize, isize, usize)>,
+        /// Del ratón de la persona, si pasa por encima: no se atiende.
+        ajenos: u32,
+        /// Lo que `egui` recibió: movimientos, ruedas, botones y letras.
+        llegaron: [u32; 4],
+        principal: i64,
+        creada: i64,
+        mostrada: i64,
+        primero: i64,
+        hilo: u32,
+    }
+
+    static MARCAS: Mutex<Marcas> = Mutex::new(Marcas {
+        ventana: 0,
+        original: 0,
+        cuadros: Vec::new(),
+        abierto: None,
+        gestos: Vec::new(),
+        esperados: VecDeque::new(),
+        ajenos: 0,
+        llegaron: [0; 4],
+        principal: 0,
+        creada: 0,
+        mostrada: 0,
+        primero: 0,
+        hilo: 0,
+    });
+    static CAMBIO: Condvar = Condvar::new();
+    static VOZ: AtomicU32 = AtomicU32::new(0);
+
+    /// El hilo que inventa la voz: lo que gasta es de la copia, no de la ventana.
+    pub fn soy_la_voz() {
+        // SAFETY: no toma nada.
+        VOZ.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
+    }
+
+    pub struct Pedido {
+        que: String,
+        veces: usize,
+        pub carpeta: PathBuf,
+    }
+
+    /// Lo que va detrás de `medir`. Con `carga` calcula y termina.
+    pub fn pedido(args: &mut impl Iterator<Item = String>) -> Pedido {
+        cerrojo(&MARCAS).principal = reloj();
+        let que = args.next().unwrap_or_default();
+        let otro = args.next().unwrap_or_default();
+        if que == "carga" {
+            calcular(otro.parse().unwrap_or(1), args.next().and_then(|s| s.parse().ok()).unwrap_or(1));
+            std::process::exit(0);
+        }
+        let (que, veces) = que.split_once(':').unwrap_or((&que, "1"));
+        let carpeta = PathBuf::from(otro);
+        if !carpeta.is_dir() {
+            std::process::exit(4);
+        }
+        Pedido { que: que.into(), veces: veces.parse().unwrap_or(1), carpeta }
+    }
+
+    /// Hilos que solo calculan, con la prioridad de cualquiera, y con su tope.
+    fn calcular(hilos: usize, segundos: u64) {
+        let fin = Instant::now() + Duration::from_secs(segundos.min(TOPE_CARGA));
+        let todos: Vec<_> = (0..hilos.min(64))
+            .map(|n| {
+                thread::spawn(move || {
+                    let mut x = n as f64 + 1.5;
+                    while Instant::now() < fin {
+                        for _ in 0..100_000 {
+                            x = std::hint::black_box((x * 1.000_1).sqrt() + 1.0);
+                        }
+                    }
+                })
+            })
+            .collect();
+        for hilo in todos {
+            let _ = hilo.join();
+        }
+    }
+
+    /// Lo que se compara va en el nombre del ejecutable: así `ventana.ps1 -Antes
+    /// -Ahora` los alterna sin saber de ellos. Sin nada, va como el programa.
+    /// `sinfreno`, sin lo menos que dura un cuadro, y `freno8`, con 8 ms;
+    /// `sinclase`, sin subir la prioridad de todo el proceso; `sube1` y `sube2`,
+    /// además, la del hilo de la ventana.
+    fn lleva(que: &str) -> bool {
+        std::env::current_exe().is_ok_and(|e| e.file_stem().is_some_and(|n| n.to_string_lossy().contains(que)))
+    }
+
+    /// Se llama en el hilo de la ventana, antes de crearla.
+    pub fn subir_lo_pedido() {
+        if !lleva("sinclase") {
+            assert!(pc::prioridad::subir_el_programa(), "se puede subir");
+        }
+        let cuanto = if lleva("sube2") {
+            THREAD_PRIORITY_HIGHEST
+        } else if lleva("sube1") {
+            THREAD_PRIORITY_ABOVE_NORMAL
+        } else {
+            return;
+        };
+        // SAFETY: el identificador es el de quien llama y no se cierra.
+        unsafe { SetThreadPriority(GetCurrentThread(), cuanto) }.expect("se puede subir");
+    }
+
+    /// La ventana de siempre, con las horas anotadas.
+    pub struct Medida {
+        ventana: Ventana,
+    }
+
+    impl Medida {
+        pub fn nueva(ventana: Ventana, pedido: Pedido, ctx: egui::Context) -> Medida {
+            atender();
+            thread::spawn(|| {
+                thread::sleep(TOPE);
+                std::process::exit(3);
+            });
+            thread::spawn(move || medir(&pedido, &ctx));
+            // Con icono, como el programa: la X solo la esconde.
+            let ventana = ventana.con_reloj(Box::new(Icono), false);
+            // El freno es el de la ventana misma: aquí solo se cambia.
+            let ventana = if lleva("sinfreno") {
+                ventana.con_paso(Duration::ZERO)
+            } else if lleva("freno8") {
+                ventana.con_paso(Duration::from_millis(8))
+            } else {
+                ventana
+            };
+            Medida { ventana }
+        }
+    }
+
+    impl eframe::App for Medida {
+        fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+            self.ventana.clear_color(visuals)
+        }
+
+        fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+            {
+                // Lo que se lee aquí es del cuadro de antes.
+                let mut m = cerrojo(&MARCAS);
+                let antes = m.abierto.unwrap_or(m.cuadros.len()).checked_sub(1);
+                if let Some(antes) = antes.and_then(|n| m.cuadros.get_mut(n)).filter(|c| c.armado != 0) {
+                    antes.cpu = frame.info().cpu_usage;
+                }
+            }
+            self.ventana.logic(ctx, frame);
+        }
+
+        fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+            self.ventana.ui(ui, frame);
+            let mut m = cerrojo(&MARCAS);
+            if let Some(n) = m.abierto {
+                let ahora = reloj();
+                m.cuadros[n].armado = ahora;
+                if m.cuadros[n].directo {
+                    (m.cuadros[n].sale, m.abierto) = (ahora, None);
+                }
+            }
+        }
+
+        /// Las teclas de copiar no se atienden: la copia no lee el portapapeles.
+        fn raw_input_hook(&mut self, _: &egui::Context, entrada: &mut egui::RawInput) {
+            let mut m = cerrojo(&MARCAS);
+            for evento in &entrada.events {
+                match evento {
+                    Event::PointerMoved(_) => m.llegaron[0] += 1,
+                    Event::MouseWheel { .. } => m.llegaron[1] += 1,
+                    Event::PointerButton { .. } => m.llegaron[2] += 1,
+                    Event::Text(_) => m.llegaron[3] += 1,
+                    _ => {}
+                }
+            }
+            let ahora = reloj();
+            match m.abierto {
+                Some(n) if m.cuadros[n].recoge == 0 => m.cuadros[n].recoge = ahora,
+                _ => {
+                    m.cuadros.push(Cuadro { entra: ahora, recoge: ahora, directo: true, ..Cuadro::default() });
+                    m.abierto = Some(m.cuadros.len() - 1);
+                }
+            }
+        }
+    }
+
+    /// El icono junto al reloj, sin ponerlo: ni avisa, ni toma teclas, ni suena.
+    struct Icono;
+
+    impl Reloj for Icono {
+        fn puesto(&self) -> bool {
+            true
+        }
+        fn evento(&self) -> Option<Evento> {
+            None
+        }
+        fn contar(&mut self, _: Estado, _: &str) {}
+        fn avisar(&self, _: &str, _: &str) {}
+        fn avisar_ya(&self, _: &str, _: &str) {}
+        fn retirar_aviso(&self) {}
+        fn despedirse(&self) {}
+        fn atajo(&self, _: Option<Teclas>) -> bool {
+            true
+        }
+        fn pulsada(&self) -> Option<Teclas> {
+            None
+        }
+        fn escribe(&self, _: Teclas) -> Option<char> {
+            None
+        }
+        fn cartel(&self, _: Cartel, _: &str) {}
+        fn tono(&self, _: Cartel) {}
+        fn isla(&self) -> bool {
+            false
+        }
+        fn isla_a_la_vista(&self) -> bool {
+            false
+        }
+        fn contar_a_la_isla(&self, _: &ParaIsla) {}
+    }
+
+    unsafe extern "system" fn hallar(ventana: HWND, hallada: LPARAM) -> BOOL {
+        let mut titulo = [0u16; 64];
+        // SAFETY: escribe como mucho lo que cabe en `titulo`; `hallada` es de `atender`.
+        unsafe {
+            let largo = GetWindowTextW(ventana, &mut titulo).max(0) as usize;
+            let es = titulo[..largo].iter().copied().eq(TITULO.encode_utf16());
+            if es {
+                *(hallada.0 as *mut isize) = ventana.0 as isize;
+            }
+            (!es).into()
+        }
+    }
+
+    /// Se pone delante de la ventana de este hilo, para anotar lo que le llega.
+    fn atender() {
+        let mut ventana = 0isize;
+        // SAFETY: las llamadas son síncronas, y la ventana es de este hilo.
+        unsafe {
+            let _ = EnumThreadWindows(GetCurrentThreadId(), Some(hallar), LPARAM((&raw mut ventana) as isize));
+            if ventana == 0 {
+                std::process::exit(5);
+            }
+            let mut m = cerrojo(&MARCAS);
+            (m.ventana, m.creada, m.hilo) = (ventana, reloj(), GetCurrentThreadId());
+            m.original = SetWindowLongPtrW(HWND(ventana as *mut _), GWLP_WNDPROC, llega as *const () as isize);
+        }
+    }
+
+    unsafe extern "system" fn llega(ventana: HWND, que: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        let original = {
+            let mut m = cerrojo(&MARCAS);
+            match que {
+                // Windows avisa enseguida de que el ratón de verdad no está encima.
+                WM_MOUSELEAVE => return LRESULT(0),
+                // Si la persona la toca, que no le quite el teclado a lo suyo.
+                WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+                WM_MOUSEFIRST..=WM_MOUSELAST | WM_KEYDOWN | WM_KEYUP => {
+                    if m.esperados.front().is_none_or(|e| (e.0, e.1, e.2) != (que, w.0, l.0)) {
+                        m.ajenos += 1;
+                        return LRESULT(0);
+                    }
+                    let (.., n) = m.esperados.pop_front().expect("hay uno");
+                    m.gestos[n].recibido = reloj();
+                }
+                WM_SHOWWINDOW if w.0 != 0 && m.mostrada == 0 => {
+                    m.mostrada = reloj();
+                    // SAFETY: solo se pone en la cola.
+                    let _ = unsafe { PostMessageW(Some(ventana), YA_SALIO, WPARAM(0), LPARAM(0)) };
+                }
+                YA_SALIO => {
+                    m.primero = reloj();
+                    CAMBIO.notify_all();
+                    return LRESULT(0);
+                }
+                WM_PAINT => {
+                    m.cuadros.push(Cuadro { entra: reloj(), ..Cuadro::default() });
+                    m.abierto = Some(m.cuadros.len() - 1);
+                }
+                _ => {}
+            }
+            m.original
+        };
+        // SAFETY: es la que tenía la ventana; Windows la guarda como un número.
+        let hace = unsafe { std::mem::transmute::<isize, WNDPROC>(original) };
+        // SAFETY: se le pasa lo mismo que llegó.
+        let dicho = unsafe { CallWindowProcW(hace, ventana, que, w, l) };
+        if que == WM_PAINT {
+            let mut m = cerrojo(&MARCAS);
+            let sale = reloj();
+            if let Some(n) = m.abierto.take() {
+                if m.cuadros[n].recoge == 0 {
+                    // Lo dejó para después.
+                    m.cuadros.truncate(n);
+                } else {
+                    m.cuadros[n].sale = sale;
+                    let recoge = m.cuadros[n].recoge;
+                    for g in m.gestos.iter_mut().rev().take(64) {
+                        if g.cuadro.is_none() && g.recibido != 0 && g.recibido <= recoge {
+                            g.cuadro = Some(n);
+                        }
+                    }
+                    CAMBIO.notify_all();
+                }
+            }
+        }
+        dicho
+    }
+
+    /// Quien toca: pone los mensajes en la cola y espera a su cuadro.
+    struct Mano {
+        ventana: isize,
+        /// Puntos de la pantalla por unidad.
+        puntos: f32,
+        n: usize,
+    }
+
+    impl Mano {
+        /// Pone varios seguidos y dice si el último acabó en un cuadro.
+        fn mandar(&mut self, que: &'static str, mensajes: &[(u32, usize, isize)]) -> bool {
+            let mut suyo = 0;
+            for &(msg, w, l) in mensajes {
+                {
+                    let mut m = cerrojo(&MARCAS);
+                    suyo = m.gestos.len();
+                    m.esperados.push_back((msg, w, l, suyo));
+                    m.gestos.push(Gesto { que, enviado: reloj(), recibido: 0, cuadro: None });
+                }
+                // SAFETY: la ventana es de este programa; solo se pone en la cola.
+                let _ = unsafe { PostMessageW(Some(HWND(self.ventana as *mut _)), msg, WPARAM(w), LPARAM(l)) };
+            }
+            let (m, tarde) = CAMBIO
+                .wait_timeout_while(cerrojo(&MARCAS), PACIENCIA, |m| m.gestos[suyo].cuadro.is_none())
+                .unwrap_or_else(|e| e.into_inner());
+            drop(m);
+            !tarde.timed_out()
+        }
+
+        fn en(&self, x: f32, y: f32) -> isize {
+            let (x, y) = ((x * self.puntos).round() as isize, (y * self.puntos).round() as isize);
+            y << 16 | x
+        }
+
+        fn mover(&mut self, que: &'static str, x: f32, y: f32) {
+            self.mandar(que, &[(WM_MOUSEMOVE, 0, self.en(x, y))]);
+        }
+
+        /// Lo que cuenta es soltar: ahí es cuando la ventana hace caso.
+        fn tocar(&mut self, que: &'static str, x: f32, y: f32) {
+            self.mover("", x, y);
+            self.mandar("", &[(WM_LBUTTONDOWN, 1, self.en(x, y))]);
+            self.mandar(que, &[(WM_LBUTTONUP, 0, self.en(x, y))]);
+        }
+
+        fn giro(&mut self, abajo: bool) -> (u32, usize, isize) {
+            self.n += 1;
+            let muesca: i16 = if abajo { -120 } else { 120 };
+            // El segundo dato es dónde está el ratón, y `winit` no lo mira: aquí los distingue.
+            (WM_MOUSEWHEEL, usize::from(muesca as u16) << 16, 0x5257_0000 + self.n as isize)
+        }
+
+        fn tecla(&mut self, que: &'static str, cual: usize, codigo: isize) {
+            self.mandar(que, &[(WM_KEYDOWN, cual, 1 | codigo << 16)]);
+            self.mandar("", &[(WM_KEYUP, cual, 1 | codigo << 16 | 0xC000_0000)]);
+        }
+
+        /// Entre gesto y gesto, un poco distinto cada vez: si no, irían al paso de la pantalla.
+        fn pausa(&mut self, ms: u64) {
+            self.n += 1;
+            thread::sleep(Duration::from_millis(ms + self.n as u64 * 37 % 50));
+        }
+    }
+
+    fn medir(pedido: &Pedido, ctx: &egui::Context) {
+        // SAFETY: es la de este hilo. Que con la PC llena no se mida su propia espera.
+        let alta = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) }.is_ok();
+        let (m, tarde) = CAMBIO
+            .wait_timeout_while(cerrojo(&MARCAS), Duration::from_secs(30), |m| m.primero == 0)
+            .unwrap_or_else(|e| e.into_inner());
+        let ventana = m.ventana;
+        drop(m);
+        if tarde.timed_out() {
+            std::process::exit(6);
+        }
+        let mut mano = Mano { ventana, puntos: ctx.pixels_per_point(), n: 0 };
+        let veces = pedido.veces;
+        // Lo pedido se pone a los 2 s, y hay que dejar que acabe lo que se anima. Para
+        // contar lo que gasta, también que se apague la onda.
+        thread::sleep(Duration::from_millis(match pedido.que.as_str() {
+            "arranque" => 0,
+            "consumo" | "escondida" => 6000,
+            _ => 3500,
+        }));
+        // Las cuatro pestañas de arriba, y el buscador y la lista de «Tus fuentes».
+        let pestana = |k: usize| (384.0 + (k as f32 - 1.5) * 94.0, 24.0);
+        let (campo, lista) = ((636.0, 240.0), (380.0, 370.0));
+        match pedido.que.as_str() {
+            // Recién abierta: cuándo hace caso.
+            "arranque" => mano.mover("util", 380.0, 200.0),
+            "rueda" => {
+                mano.mover("", lista.0, lista.1);
+                for n in 0..veces {
+                    let giro = mano.giro(n / 10 % 2 == 0);
+                    mano.mandar("rueda", &[giro]);
+                    mano.pausa(110);
+                }
+            }
+            "golpe" => {
+                mano.mover("", lista.0, lista.1);
+                for n in 0..veces {
+                    let giros: Vec<_> = (0..40).map(|_| mano.giro(n % 2 == 0)).collect();
+                    mano.mandar("golpe", &giros);
+                    mano.pausa(900);
+                }
+            }
+            "mouse" => {
+                for n in 0..veces {
+                    let y = if n % 2 == 0 { 24 } else { 70 + n * 23 % 400 };
+                    mano.mover("mouse", (110 + n * 37 % 540) as f32, y as f32);
+                    mano.pausa(110);
+                }
+            }
+            "pestanas" => {
+                let a = ["a_parlante", "a_senal", "a_celulares", "a_voz"];
+                for n in 0..veces * 4 {
+                    let (x, y) = pestana((n + 1) % 4);
+                    mano.tocar(a[n % 4], x, y);
+                    mano.pausa(220);
+                }
+            }
+            "ajustes" => {
+                for n in 0..veces * 2 {
+                    mano.tocar(["abrir_ajustes", "cerrar_ajustes"][n % 2], 668.0, 24.0);
+                    mano.pausa(550);
+                }
+            }
+            "teclas" => {
+                mano.tocar("", campo.0, campo.1);
+                mano.pausa(300);
+                // «ari», y se borra.
+                let teclas = [(0x41, 0x1E), (0x52, 0x13), (0x49, 0x17), (0x08, 0x0E), (0x08, 0x0E), (0x08, 0x0E)];
+                for n in 0..veces {
+                    let (cual, codigo) = teclas[n % teclas.len()];
+                    mano.tecla(if cual == 0x08 { "borrar" } else { "letra" }, cual, codigo);
+                    mano.pausa(110);
+                }
+            }
+            "consumo" | "escondida" => {
+                if pedido.que == "escondida" {
+                    // SAFETY: la ventana es de este programa; solo se pone en la cola.
+                    let _ = unsafe {
+                        PostMessageW(Some(HWND(ventana as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0))
+                    };
+                    thread::sleep(Duration::from_millis(1500));
+                }
+                let m = cerrojo(&MARCAS);
+                let dice = format!("{} {}", m.hilo, VOZ.load(Ordering::Relaxed));
+                drop(m);
+                // Se avisa con el nombre ya puesto, para que no se lea a medias.
+                let (borrador, aviso) = (pedido.carpeta.join("empieza.tmp"), pedido.carpeta.join("empieza.txt"));
+                let _ = std::fs::write(&borrador, dice);
+                let _ = std::fs::rename(borrador, aviso);
+                // Quien cuenta es el guion, desde fuera: aquí no se hace nada.
+                thread::sleep(Duration::from_secs(veces as u64) + Duration::from_millis(1500));
+            }
+            _ => std::process::exit(7),
+        }
+        // Lo que tarda el último cuadro se sabe en el siguiente.
+        ctx.request_repaint();
+        thread::sleep(Duration::from_millis(150));
+        let bien = guardar(&pedido.carpeta, &mano, alta, ctx.egui_wants_keyboard_input());
+        std::process::exit(if bien.is_ok() { 0 } else { 8 });
+    }
+
+    fn guardar(carpeta: &Path, mano: &Mano, alta: bool, teclado: bool) -> std::io::Result<()> {
+        let hz = por_segundo();
+        let ms = |desde: i64, hasta: i64| (hasta - desde) as f64 * 1000.0 / hz as f64;
+        let m = cerrojo(&MARCAS);
+
+        let mut cuadros = String::from("cuadro,entra,sale,recoge_ms,armar_ms,cuadro_ms,trabajo_ms,directo\n");
+        for (n, c) in m.cuadros.iter().enumerate().filter(|(_, c)| c.armado != 0 && c.sale != 0) {
+            let trabajo = c.cpu.map(|s| format!("{:.3}", s * 1000.0)).unwrap_or_default();
+            let (recoge, armar, todo) = (ms(c.entra, c.recoge), ms(c.recoge, c.armado), ms(c.entra, c.sale));
+            let directo = u8::from(c.directo);
+            let _ = writeln!(cuadros, "{n},{},{},{recoge:.3},{armar:.3},{todo:.3},{trabajo},{directo}", c.entra, c.sale);
+        }
+        std::fs::write(carpeta.join("cuadros.csv"), cuadros)?;
+
+        let mut gestos = String::from(
+            "gesto,n,total_ms,hasta_recibir_ms,hasta_el_cuadro_ms,cuadro_ms,armar_ms,trabajo_ms,cuadros_despues,despues_ms,peor_despues_ms,enviado\n",
+        );
+        let mut desde = 0;
+        for (n, g) in m.gestos.iter().enumerate() {
+            // De un golpe cuenta el primero enviado y el último atendido.
+            let empieza_golpe = n == 0 || m.gestos[n - 1].que != "golpe" || m.gestos[n - 1].enviado + hz / 2 < g.enviado;
+            if g.que != "golpe" || empieza_golpe {
+                desde = n;
+            }
+            let sigue_golpe = g.que == "golpe"
+                && m.gestos.get(n + 1).is_some_and(|s| s.que == "golpe" && s.enviado < g.enviado + hz / 2);
+            if g.que.is_empty() || sigue_golpe {
+                continue;
+            }
+            // Con él sabe el guion si la carga seguía puesta.
+            let enviado = m.gestos[desde].enviado;
+            let Some((cual, c)) = g.cuadro.map(|c| (c, m.cuadros[c])) else {
+                let _ = writeln!(gestos, "{},{n},,,,,,,,,,{enviado}", g.que);
+                continue;
+            };
+            let hasta = m.gestos.get(n + 1).map_or(i64::MAX, |s| s.enviado);
+            let despues: Vec<f64> = m.cuadros[cual + 1..]
+                .iter()
+                .take_while(|s| s.entra < hasta)
+                .filter(|s| s.armado != 0 && s.sale != 0)
+                .map(|s| ms(s.entra, s.sale))
+                .collect();
+            let fin = hasta.min(m.cuadros.last().map_or(0, |s| s.sale)).max(c.sale);
+            let peor = despues.iter().copied().reduce(f64::max).map(|p| format!("{p:.3}")).unwrap_or_default();
+            let trabajo = c.cpu.map(|s| format!("{:.3}", s * 1000.0)).unwrap_or_default();
+            let _ = writeln!(
+                gestos,
+                "{},{n},{:.3},{:.3},{:.3},{:.3},{:.3},{trabajo},{},{:.3},{peor},{enviado}",
+                g.que,
+                ms(enviado, c.sale),
+                ms(enviado, g.recibido),
+                ms(g.recibido, c.entra),
+                ms(c.entra, c.sale),
+                ms(c.recoge, c.armado),
+                despues.len(),
+                ms(c.sale, fin),
+            );
+        }
+        std::fs::write(carpeta.join("gestos.csv"), gestos)?;
+
+        // Cuándo nació el proceso, llevado al contador del equipo.
+        let en = |f: FILETIME| i64::from(f.dwHighDateTime) << 32 | i64::from(f.dwLowDateTime);
+        let mut nacio = [FILETIME::default(); 4];
+        let [a, b, c, d] = &mut nacio;
+        // SAFETY: solo escribe en `nacio`.
+        let hace = unsafe {
+            GetProcessTimes(GetCurrentProcess(), a, b, c, d)?;
+            en(GetSystemTimePreciseAsFileTime()) - en(nacio[0])
+        };
+        let nacio = reloj() - (hace as f64 * hz as f64 / 1e7) as i64;
+        let util = m.gestos.iter().find(|g| g.que == "util").and_then(|g| g.cuadro).map_or(0, |c| m.cuadros[c].sale);
+        let perdidos = m.gestos.iter().filter(|g| g.cuadro.is_none()).count();
+        let sin_dibujar = m.cuadros.iter().filter(|c| c.armado == 0).count();
+        let [movidos, ruedas, botones, letras] = m.llegaron;
+        let dice = format!(
+            "version={}\nhz={hz}\nnacio={nacio}\nprincipal={}\ncreada={}\nmostrada={}\nprimero={}\nutil={util}\n\
+             puntos={}\nprioridad_alta={alta}\nteclado={teclado}\nmandados={}\nperdidos={perdidos}\najenos={}\n\
+             sin_dibujar={sin_dibujar}\nmovidos={movidos}\nruedas={ruedas}\nbotones={botones}\nletras={letras}\n",
+            novedad::Version::ESTA,
+            m.principal,
+            m.creada,
+            m.mostrada,
+            m.primero,
+            mano.puntos,
+            m.gestos.len(),
+            m.ajenos,
+        );
+        std::fs::write(carpeta.join("resumen.txt"), dice)
+    }
 }

@@ -41,6 +41,12 @@ class Estela {
     /** La altura del cuadro anterior. Se reutiliza: aquí se pasa 30 veces por segundo. */
     private val antes = FloatArray(3)
 
+    /** Cuántos cuadros seguidos lleva callada. */
+    private var callada = PUNTOS
+
+    /** Ya no queda nada de ella en ningún sitio del camino. */
+    val quieta get() = callada >= PUNTOS
+
     private fun byte(onda: Long, i: Int) = (onda shr (8 * i) and 255L).toFloat()
 
     /** Un cuadro con lo que dan [Nativo.ondaVoz] u [Nativo.ondaPc]; la altura sigue a la reacción. */
@@ -49,10 +55,12 @@ class Estela {
         val sube = if (reaccion == 0) 0.14f else if (reaccion == 2) 0.8f else 0.35f
         val baja = if (reaccion == 0) 0.035f else if (reaccion == 2) 0.22f else 0.08f
         for (k in 0..2) antes[k] = banda(k, PUNTOS - 1)
+        callada = min(PUNTOS, callada + 1)
         for (k in 0..2) {
             val meta = byte(onda, k) / 255f
             val valor = antes[k] + (meta - antes[k]) * if (meta > antes[k]) sube else baja
             puntos[k][escribir] = if (valor < 0.002f) 0f else valor
+            if (valor >= 0.002f) callada = 0
         }
         escribir = (escribir + 1) % PUNTOS
         for (j in 1..POR_CUADRO) {
@@ -71,6 +79,7 @@ class Estela {
     fun limpiar() {
         puntos.forEach { it.fill(0f) }
         cuerdas.forEach { it.fill(0f) }
+        callada = PUNTOS
     }
 
     /** La banda `k` (0 graves, 1 medios, 2 agudos); en `i`, 0 es lo más viejo. */
@@ -114,6 +123,9 @@ open class Barrido {
     private var despues = PAUSA + REGRESO
 
     open val animando get() = vivo || limpieza < 1f || despues < PAUSA + REGRESO
+
+    /** La onda está entrando, limpiándose o dejando volver la línea gris: se ve distinta en cada cuadro. */
+    val barriendo get() = if (vivo) entra < 1f else limpieza < 1f || despues < PAUSA + REGRESO
 
     /** Cuánto queda de la onda en conjunto. */
     val presente get() = (1f - limpieza) * (1f - limpieza) * entra
@@ -199,6 +211,16 @@ class Pulso : Barrido() {
 
     override val animando get() = super.animando || sonido.animando
 
+    /**
+     * Si las ondas se ven distintas que en el cuadro anterior. `oyendo` y `enviando`, lo que
+     * enseña el botón del sonido: su borde baila mientras quede algo de esa onda.
+     */
+    fun cambia(oyendo: Boolean, enviando: Boolean) = barriendo || sonido.barriendo || vivo && !voz.quieta ||
+        oyendo && !pc.quieta || enviando && !envio.quieta
+
+    /** Lo que pinta la mancha más fuerte de [Luz], de 0 a 1. */
+    val brillo get() = min(0.5f, fuerza * 0.55f) * presente
+
     /** La banda de la voz que más suena en `i`; 0 es lo más viejo. */
     fun pico(i: Int) = maxOf(voz.banda(0, i), voz.banda(1, i), voz.banda(2, i))
 
@@ -276,8 +298,11 @@ private fun mancha(color: Int) = RadialGradient(
 
 private const val RADIO = 100f
 
+/** Una mancha con menos que esto no se pinta. */
+private const val TENUE = 0.01f
+
 private fun Canvas.foco(pintura: Paint, color: Shader, x: Float, y: Float, rx: Float, ry: Float, alfa: Float) {
-    if (alfa < 0.01f) return
+    if (alfa < TENUE) return
     save()
     translate(x, y)
     scale(rx / RADIO, ry / RADIO)
@@ -294,6 +319,9 @@ class Luz(context: Context, private val pulso: Pulso) : View(context) {
     private val rojo = mancha(ROJO)
     private val naranja = mancha(NARANJA)
 
+    /** Si ahora se ve algo de ella. */
+    val pinta get() = Ajustes.luz && pulso.brillo >= TENUE
+
     override fun onDraw(canvas: Canvas) {
         val parte = pulso.presente
         if (!Ajustes.luz || parte <= 0f) return
@@ -301,7 +329,7 @@ class Luz(context: Context, private val pulso: Pulso) : View(context) {
         val h = height.toFloat()
         val f = pulso.fuerza
         canvas.foco(relleno, naranja, w / 2, h * 0.55f, w * (0.55f + 0.3f * f), h * (0.12f + 0.12f * f), min(0.34f, f * 0.42f) * parte)
-        canvas.foco(relleno, rojo, w / 2, h * 1.03f, w * (0.7f + 0.3f * f), h * 0.16f, min(0.5f, f * 0.55f) * parte)
+        canvas.foco(relleno, rojo, w / 2, h * 1.03f, w * (0.7f + 0.3f * f), h * 0.16f, pulso.brillo)
     }
 }
 
@@ -419,8 +447,17 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
     /** Cuándo volvió la PC: los hilos se dibujan de ella a los botones. */
     private var unida = 0L
 
+    /** Aún no se pidió el cuadro en que acaba, porque tenía algo encima o se paró la pantalla. */
+    private var porUnir = false
+
     fun unir() {
         unida = SystemClock.elapsedRealtime()
+        porUnir = true
+    }
+
+    /** Una vez por cuadro, después de pedirlo. */
+    fun avanzar() {
+        if (unido == 1f) porUnir = false
     }
 
     /** Por dónde va ese dibujo, de 0 a 1. */
@@ -433,11 +470,10 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
 
     /** Hay algo de esto que dibujar cuadro a cuadro. */
     val moviendo: Boolean
-        get() {
-            // Un poco más de lo que dura, para que se vea acabado.
-            val uniendo = SystemClock.elapsedRealtime() - unida < UNIR + 100
-            return (buscando || uniendo) && ValueAnimator.areAnimatorsEnabled()
-        }
+        get() = (buscando || porUnir) && ValueAnimator.areAnimatorsEnabled()
+
+    /** Si se ve distinto que en el cuadro anterior. */
+    val cambia get() = moviendo || pulso.cambia(oyendo, enviando)
 
     /** Con el micrófono encendido, el aro del botón queda en naranja. */
     var encendido = false
@@ -604,11 +640,14 @@ class Vinculo(context: Context, private val pulso: Pulso) : View(context) {
 
     /** La línea en reposo de un lado, solo donde la señal no está. */
     private fun gris(canvas: Canvas, x: Float, lado: Float, barrido: Barrido) {
+        val tramos = barrido.gris()
+        // Con la onda entera no queda ninguno: no se arma la línea para nada.
+        if (tramos.none { (de, hasta) -> hasta > de }) return
         curva(x, lado) { _, _ -> 0f }
         val largo = yb - ya
         val vuelve = barrido.regreso
         val llega = 1f - unido
-        for ((de, hasta) in barrido.gris()) {
+        for ((de, hasta) in tramos) {
             if (hasta <= de) continue
             reposo(canvas, max(de, llega), hasta, enlazado)
             reposo(canvas, de, min(hasta, llega), false)

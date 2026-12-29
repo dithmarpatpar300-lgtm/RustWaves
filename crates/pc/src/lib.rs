@@ -32,6 +32,8 @@ mod recibidos;
 pub mod red;
 mod reproductor;
 mod salida;
+#[cfg(test)]
+mod secuencias;
 mod silencio;
 pub mod ventana;
 
@@ -438,7 +440,9 @@ impl Mezcla {
     }
 
     /// Hace algo solo si ese celular puede. Mientras dura no se le puede quitar
-    /// el permiso: al volver de [`Mezcla::permitir`] ya no sale nada más.
+    /// el permiso: al volver de [`Mezcla::permitir`] ya no sale nada más. Con una
+    /// excepción: el salto en foobar2000 que ya había empezado, que no lo retiene
+    /// porque su ventana puede tardar (`mando::saltar_en_su_ventana`).
     pub fn si_puede(&self, celular: &Huella, hacer: impl FnOnce()) {
         let permitido = cerrojo(&self.permitido);
         if permitido.as_ref() == Some(celular) {

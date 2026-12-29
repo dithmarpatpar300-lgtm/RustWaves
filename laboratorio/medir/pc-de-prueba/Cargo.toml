@@ -1,0 +1,15 @@
+# La otra punta para medir el celular. Fuera del espacio de trabajo a propósito:
+# no es del producto y nada de él la compila. Sin dependencias que no tenga ya.
+[package]
+name = "pc-de-prueba"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+enlace = { path = "../../../crates/enlace" }
+novedad = { path = "../../../crates/novedad" }
+bytes = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+
+[workspace]

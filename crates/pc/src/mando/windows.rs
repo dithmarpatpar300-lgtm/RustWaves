@@ -29,7 +29,10 @@ use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_N
 use windows::core::{HSTRING, Result as Hecho};
 
 use super::foobar;
-use super::{Barras, Encargo, Pedido, Pedir, Sonando, al_celular, cabe, escoger, legible, mover_programa};
+use super::{
+    Barras, Encargo, Pedido, Pedir, Sonando, al_celular, cabe, escoger, legible, mover_programa, saltar_en_su_ventana,
+    se_empieza,
+};
 use crate::cerrojo;
 use crate::controles::{es_rustwaves, este_archivo};
 use crate::porapp::{Mezclador, Sesiones, copiado};
@@ -444,24 +447,28 @@ impl Mirador {
             aviso.notify_one();
         };
         let suyo = if programa == 0 { self.actual() } else { self.oidos.iter().find(|o| o.id == programa) };
-        let (mut pedido, mut a_mano, cuando) = (None, false, Instant::now());
-        if let Some(oido) = suyo.filter(|_| cuando < limite) {
-            self.encargo.mezcla.si_puede(&self.encargo.par, || {
-                pedido = match orden {
-                    Orden::Pausar => oido.reproductor.TryPauseAsync().ok(),
-                    Orden::Seguir => oido.reproductor.TryPlayAsync().ok(),
-                    Orden::Anterior => oido.reproductor.TrySkipPreviousAsync().ok(),
-                    Orden::Siguiente => oido.reproductor.TrySkipNextAsync().ok(),
-                    Orden::IrA(ms) if oido.de_su_ventana(cuando).is_some() => {
-                        a_mano = foobar::ir_a(ms);
-                        None
-                    }
-                    Orden::IrA(ms) => {
-                        oido.sitio(ms).and_then(|s| oido.reproductor.TryChangePlaybackPositionAsync(s).ok())
-                    }
-                };
-            });
+        let (mut pedido, mut a_mano, cuando) = (None, None, Instant::now());
+        if let Some(oido) = suyo.filter(|_| se_empieza(&self.encargo.memoria, n, limite, cuando)) {
+            let (mezcla, par) = (&self.encargo.mezcla, &self.encargo.par);
+            if let Orden::IrA(ms) = orden {
+                let es_de_esos = || oido.de_su_ventana(cuando).is_some();
+                a_mano = saltar_en_su_ventana(mezcla, par, es_de_esos, |puede| foobar::ir_a(ms, puede));
+            }
+            if a_mano.is_none() {
+                mezcla.si_puede(par, || {
+                    pedido = match orden {
+                        Orden::Pausar => oido.reproductor.TryPauseAsync().ok(),
+                        Orden::Seguir => oido.reproductor.TryPlayAsync().ok(),
+                        Orden::Anterior => oido.reproductor.TrySkipPreviousAsync().ok(),
+                        Orden::Siguiente => oido.reproductor.TrySkipNextAsync().ok(),
+                        Orden::IrA(ms) => {
+                            oido.sitio(ms).and_then(|s| oido.reproductor.TryChangePlaybackPositionAsync(s).ok())
+                        }
+                    };
+                });
+            }
         }
+        let a_mano = a_mano.unwrap_or(false);
         let salto = suyo.map(|o| o.id).zip(if let Orden::IrA(ms) = orden { Some(ms) } else { None });
         let avisan = self.avisan.clone();
         match pedido {

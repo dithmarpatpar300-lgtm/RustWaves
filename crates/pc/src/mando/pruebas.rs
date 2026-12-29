@@ -7,6 +7,8 @@ use enlace::control::Fuente;
 
 use super::*;
 
+mod secuencias;
+
 /// Apunta lo que sale. Lo que «Windows» ve lo pone cada prueba en la foto.
 #[derive(Clone, Default)]
 struct Falso {
@@ -238,12 +240,58 @@ fn cada_orden_se_hace_una_vez_y_se_contesta_siempre() {
     assert!(mesa.manda(6).contains(&permiso(true, 6, Caso::Espera)));
     mesa.fuera.ve(|f| f.orden = Some((6, false)));
     assert!(mesa.pasan(MS(10)).contains(&permiso(true, 6, Caso::SinRespuesta)));
-    // Y si nadie contesta, un segundo.
+    // Y si nadie contesta, dos segundos.
     mesa.manda(7);
-    assert!(!mesa.pasan(MS(990)).iter().any(|c| matches!(c, Control::Permiso { .. })));
+    assert!(!mesa.pasan(MS(1990)).iter().any(|c| matches!(c, Control::Permiso { .. })));
     assert!(mesa.pasan(MS(10)).contains(&permiso(true, 7, Caso::SinRespuesta)));
     mesa.fuera.ve(|f| f.orden = Some((7, true)));
     assert!(!mesa.pasan(MS(10)).contains(&permiso(true, 7, Caso::Hecho)));
+}
+
+/// Con la PC cargada, el programa tarda en hacer caso y lo hace igual.
+#[test]
+fn una_orden_que_se_hace_tarde_no_se_da_por_perdida() {
+    let mut mesa = Mesa::mirando(Mira::Barra);
+    mesa.manda(1);
+    // Mientras, el hilo de Windows también la puede empezar.
+    let limite = mesa.fuera.pide().iter().find_map(|p| match p {
+        Pedido::Mandar { limite, .. } => Some(*limite),
+        _ => None,
+    });
+    assert_eq!(limite, Some(mesa.ahora + MS(2000)));
+    assert!(!mesa.pasan(MS(1500)).iter().any(|c| matches!(c, Control::Permiso { .. })));
+    mesa.fuera.ve(|f| f.orden = Some((1, true)));
+    assert!(mesa.pasan(MS(10)).contains(&permiso(true, 1, Caso::Hecho)));
+}
+
+/// Con la PC llena, el hilo de Windows encuentra en la cola el primer «Siguiente»
+/// y el que el celular ya deja tocar pasado un segundo: se salta una sola canción.
+#[test]
+fn dos_siguientes_en_la_cola_saltan_una_sola() {
+    let mut mesa = Mesa::mirando(Mira::Barra);
+    let siguiente = |n| Control::Mandar { n, programa: 7, orden: Orden::Siguiente };
+    let mut cola = Vec::new();
+    let mut se_hacen = |mesa: &Mesa| {
+        cola.extend(mesa.fuera.pide());
+        let empieza = |p: &Pedido| match *p {
+            Pedido::Mandar { n, limite, .. } => {
+                se_empieza(&mesa.mando.memoria, n, limite, mesa.ahora).then_some(n)
+            }
+            _ => None,
+        };
+        cola.iter().filter_map(empieza).collect::<Vec<_>>()
+    };
+    mesa.llega(siguiente(1));
+    mesa.pasan(MS(1200));
+    assert_eq!(se_hacen(&mesa), [1], "sola, aunque sea tarde");
+    mesa.llega(siguiente(2));
+    assert_eq!(se_hacen(&mesa), [2]);
+    // La repetida mientras no se confirma no quita a la que espera.
+    mesa.llega(siguiente(1));
+    mesa.llega(siguiente(2));
+    assert_eq!(se_hacen(&mesa), [2]);
+    mesa.pasan(MS(2000));
+    assert_eq!(se_hacen(&mesa), [], "ya es tarde");
 }
 
 #[test]
@@ -653,6 +701,60 @@ fn al_quitar_el_permiso_a_mitad_ya_no_se_mueve_nada_mas() {
         lento.quedan()
     });
     assert_eq!(al_volver, lento.quedan(), "se movió después de quitarlo");
+}
+
+/// Una ventana ajena que no acaba, ni al leerla ni al tocarla, hasta que otro
+/// pueda mirar el permiso: es lo que hace la tarea que recibe la voz.
+#[test]
+fn saltar_en_una_ventana_lenta_no_hace_esperar_a_nadie() {
+    let mezcla = Mezcla::nueva(Duration::ZERO);
+    mezcla.permitir(Some(UNO));
+    let (al_leer, al_tocar) = (Cell::new(false), Cell::new(false));
+    let toco = std::thread::scope(|s| {
+        let otro_mira = |pudo: &Cell<bool>| {
+            let (a, miro) = std::sync::mpsc::channel();
+            let mezcla = &mezcla;
+            s.spawn(move || a.send(mezcla.puede(&UNO)));
+            // Solo se agota si el permiso está retenido.
+            pudo.set(miro.recv_timeout(MS(500)) == Ok(true));
+            true
+        };
+        saltar_en_su_ventana(&mezcla, &UNO, || otro_mira(&al_leer), |_| otro_mira(&al_tocar))
+    });
+    assert_eq!((toco, al_leer.get(), al_tocar.get()), (Some(true), true, true));
+}
+
+#[test]
+fn sin_permiso_no_se_toca_la_ventana_aunque_se_quite_mientras_se_lee() {
+    let mezcla = Mezcla::nueva(Duration::ZERO);
+    mezcla.permitir(Some(UNO));
+    let toques = Cell::new(0);
+    let tocar = |puede: &dyn Fn() -> bool| {
+        let toca = puede();
+        toques.set(toques.get() + u32::from(toca));
+        toca
+    };
+    // Si no se maneja por su ventana, no se toca: se le pide a Windows.
+    assert_eq!(saltar_en_su_ventana(&mezcla, &UNO, || false, tocar), None);
+    // Lo quita la ventana de RustWaves, desde su hilo.
+    let toco = std::thread::scope(|s| {
+        let quitarlo = || {
+            let (a, quitado) = std::sync::mpsc::channel();
+            let mezcla = &mezcla;
+            s.spawn(move || {
+                mezcla.permitir(None);
+                a.send(())
+            });
+            // Solo se agota si el permiso está retenido.
+            let _ = quitado.recv_timeout(MS(500));
+            true
+        };
+        saltar_en_su_ventana(&mezcla, &UNO, quitarlo, tocar)
+    });
+    assert_eq!((toco, toques.get()), (Some(false), 0));
+    mezcla.permitir(Some(UNO));
+    assert_eq!(saltar_en_su_ventana(&mezcla, &UNO, || true, tocar), Some(true));
+    assert_eq!(toques.get(), 1);
 }
 
 #[test]

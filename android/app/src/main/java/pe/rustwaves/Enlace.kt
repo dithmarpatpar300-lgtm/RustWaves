@@ -26,9 +26,9 @@ object Enlace {
     private val turno = Executors.newSingleThreadExecutor()
 
     /**
-     * Abrir y soltar lo que suena y lo que se copia, de a uno y fuera del hilo
-     * de la pantalla: Android puede tardar en devolverlo. Lo siguiente no
-     * empieza hasta que acabó lo anterior.
+     * Abrir y soltar el micrófono, lo que suena y lo que se copia, de a uno y
+     * fuera del hilo de la pantalla: Android puede tardar en devolverlo. Lo
+     * siguiente no empieza hasta que acabó lo anterior.
      */
     val sonido: Executor = Executors.newSingleThreadExecutor()
 
@@ -46,6 +46,10 @@ object Enlace {
     /** La PC emparejada («huella dirección»), para mostrarla. */
     @Volatile var pc: String? = null
 
+    /** Hay una PC guardada, pero su identidad ya no se puede abrir: toca emparejar otra vez. */
+    @Volatile var sinLlave = false
+        private set
+
     /** Donde se guarda la dirección que sirve; se pone al abrir. */
     private var boveda: Boveda? = null
 
@@ -59,6 +63,9 @@ object Enlace {
     @Volatile var guiaPuesta = false
 
     @Volatile var hablando = false
+
+    /** Se tocó el micrófono y Android aún lo está abriendo: todavía no entra voz. */
+    @Volatile var abriendo = false
 
     /** Suena aquí lo de la PC. */
     @Volatile var oyendo = false
@@ -144,7 +151,7 @@ object Enlace {
 
     /** Alguien la usa: sin esto no se abre ni se mantiene. Una pregunta sin contestar la mantiene su minuto. */
     private val usada: Boolean
-        get() = visible || sostenida || conServicio || id != 0L && Traspaso.ver()?.sinContestar == true
+        get() = visible || sostenida || abriendo || conServicio || id != 0L && Traspaso.ver()?.sinContestar == true
 
     /** Cambia si se recibe lo que envía esta PC. Vale desde ya. */
     @Synchronized
@@ -481,13 +488,19 @@ object Enlace {
     /** Vuelve a conectar con la PC guardada, si hay y no hay ya un cliente que sirva. */
     fun conectar(context: Context, denuevo: Boolean = false) {
         val app = context.applicationContext
+        sinLlave = false
         turno.execute {
             // Sin pantalla y sin nada en marcha no se abre nada.
             if (!usada) return@execute
             if (id != 0L && !denuevo && !yaBusco(estado, enMarcha)) return@execute
             soltar()
             val guardada = Boveda(app).also { boveda = it }
-            val suya = guardada.leer() ?: return@execute
+            val suya = guardada.leer()
+            if (suya == null) {
+                sinLlave = guardada.pc != null
+                pc = null
+                return@execute
+            }
             // Sin pantalla (el botón rápido) también hay que saber cuál era.
             pc = suya.pc
             guardado = suya.direcciones
@@ -522,6 +535,8 @@ object Enlace {
                 abrir(app, partes[0].toLong())
                 guardada.guardar(identidad, partes[1])
                 empezar(partes[1])
+                // Aquí y no al tocar: un [conectar] de antes, aún en su turno, pudo no abrir la de antes.
+                sinLlave = false
                 pc = partes[1].substringBefore('\n')
                 guiaPuesta = false
                 recien = true

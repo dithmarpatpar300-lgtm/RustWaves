@@ -76,7 +76,35 @@ class AntesDeEnviar(context: Context, seguir: () -> Unit, cerrar: () -> Unit) :
 }
 
 /** Una app de este celular. */
-private data class AppAqui(val paquete: String, val nombre: String, val reproductor: Boolean)
+internal data class AppAqui(val paquete: String, val nombre: String, val reproductor: Boolean)
+
+/** Cuándo se arman las filas de las demás apps, y cuáles. `todas`: las recordadas, si las hay. */
+internal class LasDemas(var todas: List<AppAqui>?) {
+    /** Se tocó «Ver todas las apps». */
+    var pedidas = false
+
+    /** Los paquetes que ya salen arriba; `null` si aún no se sabe. */
+    var arriba: Set<String>? = null
+    private var armadas: List<AppAqui>? = null
+
+    /** Las que hay que armar ahora; `null` si no se pidieron, no llegaron o ya están así. */
+    fun queArmar(): List<AppAqui>? {
+        val puestas = arriba
+        if (!pedidas || puestas == null) return null
+        val tocan = todas?.filter { it.paquete !in puestas }
+        if (tocan == armadas) return null
+        armadas = tocan
+        return tocan
+    }
+}
+
+/** Si una casilla va marcada, recordando cómo se pintó. */
+internal class Marca(private val toca: () -> Boolean) {
+    private var pintada: Boolean? = null
+
+    /** Cómo pintarla ahora; `null` si ya está así. */
+    fun cambio(): Boolean? = toca().takeIf { it != pintada }?.also { pintada = it }
+}
 
 /** Qué se envía a la PC. Cada toque vale al momento, también enviando. */
 @SuppressLint("ViewConstructor")
@@ -85,9 +113,11 @@ class ListaEnviar(context: Context, cerrar: () -> Unit) :
     /** Los reproductores y lo ya elegido; debajo, las demás si se piden. */
     private val cortas = columna()
     private val demas = columna()
+    private val lasDemas = LasDemas(recordadas)
 
-    /** Cada casilla y si toca marcarla. */
-    private val casillas = mutableListOf<Pair<TextView, () -> Boolean>>()
+    private class Casilla(val donde: LinearLayout, val vista: TextView, val marca: Marca)
+
+    private val casillas = mutableListOf<Casilla>()
 
     init {
         val todo = Bloque(context)
@@ -107,6 +137,8 @@ class ListaEnviar(context: Context, cerrar: () -> Unit) :
                 crecer {
                     visibility = GONE
                     demas.visibility = VISIBLE
+                    lasDemas.pedidas = true
+                    lasDemas.queArmar()?.let(::armar)
                 }
             }
         }
@@ -156,22 +188,41 @@ class ListaEnviar(context: Context, cerrar: () -> Unit) :
                 }
             }
             val primeras = reproductores.map { app(it, true) } + puestas.map { app(it, false) }
-            post { poner(cortas, primeras) }
+            post {
+                alSoltar {
+                    lasDemas.arriba = primeras.map { it.paquete }.toSet()
+                    crecer(soloSiCrece = true) {
+                        for (app in primeras.sortedBy { it.nombre.lowercase() }) fila(cortas, app)
+                        // Si ya se pidieron, las recordadas salen con ellas.
+                        lasDemas.queArmar()?.let(::armar)
+                    }
+                    pintar()
+                }
+            }
 
-            val vistas = suenan + elegidas + context.packageName
-            val resto = paquetes.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            // Con las de arriba también: la próxima vez pueden no estar elegidas.
+            val todas = paquetes.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
                 .map { it.activityInfo.applicationInfo }
                 .distinctBy { it.packageName }
-                .filter { it.packageName !in vistas }
+                .filter { it.packageName != context.packageName }
                 .map { app(it, false) }
-            post { poner(demas, resto) }
+                .sortedBy { it.nombre.lowercase() }
+            recordadas = todas
+            post {
+                alSoltar {
+                    lasDemas.todas = todas
+                    // Si ya se pidieron, aparecen al llegar.
+                    lasDemas.queArmar()?.let { apps -> crecer(soloSiCrece = true) { armar(apps) } }
+                }
+            }
         }
     }
 
-    private fun poner(donde: LinearLayout, apps: List<AppAqui>) = alSoltar {
-        crecer(soloSiCrece = true) {
-            for (app in apps.sortedBy { it.nombre.lowercase() }) fila(donde, app)
-        }
+    /** Pone las demás en lugar de las que hubiera. */
+    private fun armar(apps: List<AppAqui>) {
+        demas.removeAllViews()
+        casillas.removeAll { it.donde === demas }
+        for (app in apps) fila(demas, app)
         pintar()
     }
 
@@ -188,10 +239,10 @@ class ListaEnviar(context: Context, cerrar: () -> Unit) :
     }
 
     private fun pintar() {
-        for ((casilla, marcada) in casillas) {
-            val si = marcada()
-            casilla.text = if (si) "✓" else ""
-            casilla.background =
+        for (casilla in casillas) {
+            val si = casilla.marca.cambio() ?: continue
+            casilla.vista.text = if (si) "✓" else ""
+            casilla.vista.background =
                 if (si) context.fondo(0xFFF2F2F2.toInt(), 6f) else context.fondo(0x00000000, 6f, 0xFF666666.toInt())
         }
     }
@@ -221,7 +272,7 @@ class ListaEnviar(context: Context, cerrar: () -> Unit) :
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(context.dp(20), context.dp(20))
         }
-        casillas += casilla to marcada
+        casillas += Casilla(donde, casilla, Marca(marcada))
         if (donde === demas && donde.childCount > 0) raya(donde)
         fila(donde, nombre, nota, casilla).apply {
             seMarca(clase, marcada)
@@ -257,5 +308,10 @@ class ListaEnviar(context: Context, cerrar: () -> Unit) :
         addView(textos, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = context.dp(10) })
         addView(mando)
         donde.addView(this, MATCH_PARENT, WRAP_CONTENT)
+    }
+
+    private companion object {
+        /** Todas las apps que se abren aquí, mientras viva la app. Cada hoja las refresca. */
+        @Volatile var recordadas: List<AppAqui>? = null
     }
 }

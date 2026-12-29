@@ -40,6 +40,9 @@ const VUELTA_MS: u32 = 10;
 /// celular no debe notar un hueco.
 const HUECO: Duration = Duration::from_millis(40);
 const TROZO: Duration = Duration::from_millis(10);
+/// Un hueco mayor no se rellena: si la PC durmió, sería mandar de golpe el
+/// silencio de todo ese rato.
+const MAX_HUECO: Duration = Duration::from_secs(1);
 /// Si Windows no contesta en este tiempo, no se captura.
 const ARRANQUE: Duration = Duration::from_secs(10);
 
@@ -179,13 +182,30 @@ fn apps(tomas: &[Toma], hay: &Evento, mut entrega: Entrega, sigue: &AtomicBool, 
             entrega(&trozo, &juntas.medidas());
             ultimo = Instant::now();
         }
-        while ultimo.elapsed() >= HUECO {
+        rellenar(&mut ultimo, Instant::now, sigue, || {
             let resto = juntas.resto();
             entrega(&resto, &juntas.medidas());
-            ultimo += TROZO;
-        }
+        });
     }
     Ok(())
+}
+
+/// Pone los trozos que faltan desde el `ultimo` para que no se note un hueco. Uno
+/// de más de `MAX_HUECO` se salta: se sigue desde ahora.
+fn rellenar(ultimo: &mut Instant, reloj: impl Fn() -> Instant, sigue: &AtomicBool, mut poner: impl FnMut()) {
+    while sigue.load(Ordering::Relaxed) {
+        let ahora = reloj();
+        let hueco = ahora.saturating_duration_since(*ultimo);
+        if hueco > MAX_HUECO {
+            *ultimo = ahora;
+            return;
+        }
+        if hueco < HUECO {
+            return;
+        }
+        poner();
+        *ultimo += TROZO;
+    }
 }
 
 /// Si ese proceso sigue abierto.
@@ -350,6 +370,126 @@ mod pruebas {
         let c = 2.0 * (std::f32::consts::TAU * hz / audio::FRECUENCIA as f32).cos();
         let (a, b) = senal.iter().fold((0.0, 0.0), |(a, b), &m| (m + c * a - b, a));
         (a * a + b * b - c * a * b).max(0.0).sqrt() * 2.0 / senal.len() as f32
+    }
+
+    /// Lo que se pone tras un hueco, y cuánto hueco queda. Se corta a las 1000.
+    fn tras(hueco: Duration) -> (u32, Duration) {
+        let (antes, sigue) = (Instant::now(), AtomicBool::new(true));
+        let (ahora, mut ultimo, mut puestos) = (antes + hueco, antes, 0);
+        rellenar(&mut ultimo, || ahora, &sigue, || {
+            puestos += 1;
+            assert!(puestos < 1000, "no para de rellenar");
+        });
+        (puestos, ahora - ultimo)
+    }
+
+    #[test]
+    fn un_hueco_corto_se_rellena_y_uno_largo_se_salta() {
+        let ms = Duration::from_millis;
+        assert_eq!(tras(ms(39)), (0, ms(39)));
+        assert_eq!(tras(ms(50)), (2, ms(30)));
+        assert_eq!(tras(ms(1000)), (97, ms(30)));
+        // Una PC que durmió: se sigue desde ahora.
+        assert_eq!(tras(ms(1001)), (0, ms(0)));
+        assert_eq!(tras(Duration::from_secs(8 * 3600)), (0, ms(0)));
+    }
+
+    #[test]
+    fn si_se_pide_parar_no_se_rellena_mas() {
+        let (antes, sigue) = (Instant::now(), AtomicBool::new(true));
+        let (mut ultimo, mut puestos) = (antes, 0);
+        rellenar(&mut ultimo, || antes + Duration::from_millis(500), &sigue, || {
+            puestos += 1;
+            sigue.store(puestos < 3, Ordering::Relaxed);
+        });
+        assert_eq!(puestos, 3);
+    }
+
+    /// El relleno con pasos en cualquier orden y un reloj de mentira, que también
+    /// corre mientras se pone cada trozo.
+    #[test]
+    fn el_relleno_aguanta_los_pasos_en_cualquier_orden() {
+        const PASOS: &[&str] = &[
+            // Se rellena, llega sonido, se pide parar (o al poner un trozo) y se
+            // empieza otra captura.
+            "rellena", "suena", "para", "para_a_la_1", "para_a_la_50", "otra",
+            // Lo que tarda en ponerse cada trozo, y la PC que se duerme a medias.
+            "rapido", "lento_1ms", "lento_9ms", "lento_12ms", "duerme_a_medias",
+            "10ms", "39ms", "40ms", "41ms", "50ms", "999ms", "1000ms", "1001ms", "1h",
+        ];
+        // De las que propuso Muse Ember, ya achicadas.
+        const ESCRITAS: &str = "
+            para_a_la_1 50ms rellena rellena
+            999ms 50ms rellena
+            1000ms duerme_a_medias rellena
+            lento_12ms 999ms rellena
+        ";
+        const HORA: Duration = Duration::from_secs(3600);
+        let ms = |t: &str| Duration::from_millis(t.trim_end_matches("ms").parse().unwrap());
+        crate::secuencias::probar(PASOS, ESCRITAS, 100_000, |pasos| {
+            let sigue = AtomicBool::new(true);
+            let ahora = std::cell::Cell::new(Instant::now());
+            // `cuenta`: hasta dónde debería estar puesto.
+            let (mut ultimo, mut cuenta) = (ahora.get(), ahora.get());
+            let (mut tarda, mut parar_al, mut dormir) = (Duration::ZERO, None::<u32>, false);
+            for paso in pasos {
+                match *paso {
+                    "rellena" => {}
+                    "suena" => (ultimo, cuenta) = (ahora.get(), ahora.get()),
+                    "para" => sigue.store(false, Ordering::Relaxed),
+                    "para_a_la_1" => parar_al = Some(1),
+                    "para_a_la_50" => parar_al = Some(50),
+                    "otra" => {
+                        sigue.store(true, Ordering::Relaxed);
+                        (ultimo, cuenta, parar_al, dormir) = (ahora.get(), ahora.get(), None, false);
+                    }
+                    "rapido" => tarda = Duration::ZERO,
+                    "duerme_a_medias" => dormir = true,
+                    "1h" => ahora.set(ahora.get() + HORA),
+                    _ => match paso.strip_prefix("lento_") {
+                        Some(cuanto) => tarda = ms(cuanto),
+                        None => ahora.set(ahora.get() + ms(paso)),
+                    },
+                }
+                if *paso != "rellena" {
+                    continue;
+                }
+                let (desde, seguia, mut puestos, mut mal) = (ahora.get(), sigue.load(Ordering::Relaxed), 0u32, None);
+                rellenar(&mut ultimo, || ahora.get(), &sigue, || {
+                    puestos += 1;
+                    let hueco = ahora.get().saturating_duration_since(cuenta);
+                    if !sigue.load(Ordering::Relaxed) {
+                        mal = mal.or(Some("pone un trozo tras pedir parar"));
+                    } else if hueco > MAX_HUECO {
+                        mal = mal.or(Some("rellena un hueco de más de un segundo"));
+                    } else if hueco < HUECO {
+                        mal = mal.or(Some("rellena un hueco que no se nota"));
+                    }
+                    cuenta += TROZO;
+                    ahora.set(ahora.get() + tarda + if dormir && puestos == 2 { HORA } else { Duration::ZERO });
+                    dormir &= puestos != 2;
+                    parar_al = parar_al.map(|n| n - 1).filter(|n| {
+                        sigue.fetch_and(*n != 0, Ordering::Relaxed);
+                        *n != 0
+                    });
+                    if puestos > 2_000 {
+                        mal = mal.or(Some("no para de rellenar"));
+                        sigue.store(false, Ordering::Relaxed);
+                    }
+                });
+                let si = |cumple: bool, mal| if cumple { Ok(()) } else { Err(mal) };
+                mal.map_or(Ok(()), Err)?;
+                si(seguia || puestos == 0, "rellena parada")?;
+                // Si ponerlos tarda, también se pone lo que pasa mientras tanto.
+                si(TROZO * puestos <= MAX_HUECO + (ahora.get() - desde), "pone más de un segundo de una vez")?;
+                let salto = ultimo == ahora.get() && ultimo - cuenta > MAX_HUECO;
+                si(ultimo == cuenta || salto, "pierde la cuenta")?;
+                let parada = !sigue.load(Ordering::Relaxed);
+                si(parada || ahora.get() - ultimo < HUECO, "deja un hueco que se nota")?;
+                cuenta = ultimo;
+            }
+            Ok(())
+        });
     }
 
     /// Con el sonido de verdad: solo a mano (`--ignored`), con un tono de 440 Hz

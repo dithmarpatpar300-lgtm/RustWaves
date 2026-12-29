@@ -155,7 +155,7 @@ Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm
 - **Programs** go through too, with a separate warning. So does a type of file RustWaves does not know. Shortcuts do not go through.
 - **A link or a short text** does not ask: it shows on the other device, and you decide whether to open or copy it. It is not saved.
 - **The sound goes first:** if voice or music is passing at the same time, the file goes slower.
-- Up to 100 files at a time, 2 GB each and 4 GB in total. Both need 0.7.0.
+- Up to 100 files at a time, 2 GB each and 4 GB in total. Both need 0.7.0 or later.
 
 > [!NOTE]
 > This is not the same as **Send**, above the speaker button: that one sends [the phone's sound](#your-phones-sound-on-the-pc).
@@ -175,7 +175,7 @@ Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm
 
 <p align="center"><img src="docs/imagenes/cable-en.png" width="72%" alt="RustWaves window with the phone connected by cable"></p>
 
-- On the PC, open **?** → **Why won't it connect?** → **Connect by cable**. The page takes you step by step and shows what is missing.
+- On the PC, open **?** → **Not connecting?** → **Connect by cable**. The page takes you step by step and shows what is missing.
 - The first time you scan a QR code. When you go back to Wi-Fi, the phone reconnects on its own.
 
 > [!WARNING]
@@ -217,9 +217,9 @@ The island can never turn the microphone on. The two apps talk inside your PC, w
 | 🔋 **Batteries** | The phone's, its headphones' and its watch's show on the PC. On Windows it warns if the phone or the headphones are low while you use them. A laptop's shows on the phone |
 | 🌙 **Screen off** | Keeps sending, with a persistent notification to mute |
 | 🕒 **Next to the clock** | On Windows, the X hides it and the sound goes on; its icon has a menu |
-| ⌨️ **Shortcut** | Ctrl + Alt + M mutes you from any Windows program; change it or turn it off |
+| ⌨️ **Shortcut** | Ctrl + Alt + M mutes you from any Windows program. It comes turned off: turn it on, or change the keys, in Settings › **Keyboard shortcut** |
 | ⚡ **Quick button** | Turns the microphone on from Android's quick settings, without looking for the app |
-| 🩺 **Why won't it connect?** | Checks the network, the firewall and the virtual cable, fixes what it can and copies a report to ask for help |
+| 🩺 **Not connecting?** | Checks the network, the firewall and the virtual cable, fixes what it can and copies a report to ask for help |
 | 📞 **Calls** | You keep hearing the PC; your microphone toward it turns off and stays locked. When the call ends, tap it to come back |
 | 🎛️ **Sound** | Volume, capture, voice levelling (also from far away) and three profiles |
 | 🧹 **Filters and effects** | Clean up while you talk; low and high cut, noise; anti-howl on natural or raw capture; radio, deep voice, high voice and echo |
@@ -316,7 +316,7 @@ Your voice, the PC's sound, the phone's sound, the music control and the files t
 - **To find your PC, the phone asks for its name on whatever Wi-Fi it is on,** away from home too. That question is not encrypted: anyone on that Wi-Fi can see your PC's name. Only the paired PC gets in: its fingerprint is checked.
 - **They tell each other only what is needed, encrypted:** the PC, its name, its addresses on your network, how long it has been on and when it slept; and each one, its battery. The phone also tells the name and battery of the devices connected to it, never their address: only if you tap **See battery** and, from Android 12 on, give permission. It never leaves your network.
 - **No audio is recorded** and the PC does not listen outside the local network.
-- **On its own, RustWaves only uses the internet to look for new versions:** once a day, one small file is read from GitHub. GitHub sees your IP address, as when you open this page; nothing of yours is sent. Turn it off under **Settings → Look → Updates**.
+- **On its own, RustWaves only uses the internet to look for new versions:** once a day, one small file is read from GitHub. GitHub sees your IP address, as when you open this page; nothing of yours is sent. Turn it off under **Settings → About RustWaves → Check once a day**, on the PC and on the phone.
 - Keys are stored encrypted: by Windows on the PC and with Android's Keystore on the phone. On Linux the key is only protected by file permissions.
 - Known limits: someone inside your network could get in the way of pairing, and the encryption is not quantum-resistant.
 
@@ -373,7 +373,7 @@ On the phone, turn on **Control my music** in Settings › **From the PC**. Both
 
 <details><summary><b>I can't send a file</b></summary>
 
-Both need version 0.7.0 and to be connected: open RustWaves on the phone. The receiving device has 60 s to accept; if the PC is locked, it answers that nobody is there. If it says it doesn't receive, turn it on in **Phones** (PC) or in Settings › **From the PC** (phone). Only one transfer runs at a time. If it is cut off, what already arrived stays, and **Send the rest** sends what is missing. Send a folder as a `.zip`.
+Both need version 0.7.0 or later and to be connected: open RustWaves on the phone. The receiving device has 60 s to accept; if the PC is locked, it answers that nobody is there. If it says it doesn't receive, turn it on in **Phones** (PC) or in Settings › **From the PC** (phone). Only one transfer runs at a time. If it is cut off, what already arrived stays, and **Send the rest** sends what is missing. Send a folder as a `.zip`.
 
 </details>
 
@@ -405,6 +405,8 @@ The link, measured with 0.1.0 and the microphone only:
 | Screen off for 2 min | About 0.6 % dropouts; delay grows by some 20 to 30 ms |
 | Wi-Fi off for 10 s | Comes back on its own; about 12 s of silence |
 
+Since 0.7.1, RustWaves goes one step ahead of normal programs on Windows, so that its window responds even when the PC is busy. Whether a game notices was not measured.
+
 Not measured: the total voice delay, a one-hour endurance run and how much battery it uses.
 
 </details>
@@ -431,6 +433,8 @@ cargo build --release --locked -p pc
 | `crates/audio` | Compression, buffer and clocks |
 | `crates/pc` | The Windows program |
 | `crates/movil` | The phone side, called from Kotlin |
+| `crates/novedad` | Versions and the signed announcement of a new one |
+| `crates/paquete` | The Windows installer |
 | `android/` | The Android app |
 
 </details>
@@ -442,6 +446,7 @@ cargo build --release --locked -p pc
 - If the PC changes address on a network that does not let the phone look for it by name, you have to scan the code again. The phone remembers the last four.
 - It does not control the music of a Linux PC.
 - It does not show the cover of what is playing on the phone, nor let you move through the song. The title, only with Spotify.
+- In the PC window, titles in Japanese, Chinese, Korean or Arabic show as boxes.
 - It does not send folders, does not resume a file cut off halfway, keeps no history of transfers and does not accept files without asking.
 - On Linux there is no speaker, and it is untested on a real PC.
 - Tested only on Windows 11 and on [these phones](#tested-phones).

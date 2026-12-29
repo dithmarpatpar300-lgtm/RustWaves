@@ -21,14 +21,19 @@ pub const ESPERA: Duration = Duration::from_secs(5);
 const DESFASES: [u64; 3] = [0, 300, 700];
 
 /// Un cable UDP entre el celular y la PC que, cortado, tira todo lo que pasa.
-pub(crate) struct Puente {
-    pub(crate) direccion: SocketAddr,
+pub struct Puente {
+    pub direccion: SocketAddr,
     cortado: Arc<AtomicBool>,
     fin: Arc<AtomicBool>,
 }
 
 impl Puente {
-    pub(crate) fn hacia(pc: SocketAddr) -> std::io::Result<Puente> {
+    /// Corta el cable, o lo une.
+    pub fn cortar(&self, cortado: bool) {
+        self.cortado.store(cortado, Ordering::Relaxed);
+    }
+
+    pub fn hacia(pc: SocketAddr) -> std::io::Result<Puente> {
         let abrir = || {
             let s = UdpSocket::bind("127.0.0.1:0")?;
             s.set_read_timeout(Some(Duration::from_millis(50)))?;

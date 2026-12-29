@@ -188,7 +188,6 @@ impl Ventana {
             }
         }
 
-        letras::ir_mirando();
         let parte = self.parte;
         let caja = m.tarjeta(LISTA + 8.0, ARRIBA, ANCHO - LISTA - 8.0, ALTO);
         let zona = |y: f32, ancho: f32| {

@@ -54,9 +54,10 @@ impl Reloj {
     }
 }
 
-/// Lleva la canción a `ms`; `false` si no se pudo.
-pub fn ir_a(ms: u32) -> bool {
-    Ventanas::buscar(es_suyo).is_some_and(|v| v.ir_a(ms))
+/// Lleva la canción a `ms`; `false` si no se pudo. Llegar a su barra tarda si está
+/// ocupado: `puede` se pregunta ya al ir a tocarla.
+pub fn ir_a(ms: u32, puede: &dyn Fn() -> bool) -> bool {
+    Ventanas::buscar(es_suyo).is_some_and(|v| v.ir_a(ms, puede))
 }
 
 /// Cualquiera puede ponerle a su ventana el nombre de las de foobar2000.
@@ -117,13 +118,13 @@ impl Ventanas {
         String::from_utf16_lossy(&letras[..n.min(letras.len())])
     }
 
-    fn ir_a(&self, ms: u32) -> bool {
+    fn ir_a(&self, ms: u32, puede: &dyn Fn() -> bool) -> bool {
         let Some((_, dura)) = tiempos(&self.estado()) else { return false };
-        self.tocar(f64::from(ms.min(dura)) / f64::from(dura))
+        self.tocar(f64::from(ms.min(dura)) / f64::from(dura), puede)
     }
 
-    /// Toca su barra de avance en ese punto, de 0 a 1.
-    fn tocar(&self, a: f64) -> bool {
+    /// Toca su barra de avance en ese punto, de 0 a 1, si aún se `puede`.
+    fn tocar(&self, a: f64, puede: &dyn Fn() -> bool) -> bool {
         // SAFETY: son ventanas ajenas y los mensajes solo llevan números.
         unsafe {
             let manda = |ventana, que, w, l| {
@@ -149,11 +150,14 @@ impl Ventanas {
                 }
             };
             cartelitos(0);
-            let toco = manda(self.avance, WM_LBUTTONDOWN, 1, en);
-            // Pase lo que pase se suelta: si no, se quedaría arrastrando.
-            let solto = manda(self.avance, WM_LBUTTONUP, 0, en);
+            let hecho = puede() && {
+                let toco = manda(self.avance, WM_LBUTTONDOWN, 1, en);
+                // Pase lo que pase se suelta: si no, se quedaría arrastrando.
+                let solto = manda(self.avance, WM_LBUTTONUP, 0, en);
+                toco && solto
+            };
             cartelitos(1);
-            toco && solto
+            hecho
         }
     }
 }
@@ -173,6 +177,13 @@ fn tiempos(texto: &str) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod pruebas {
+    use std::cell::RefCell;
+
+    use windows::Win32::Foundation::LRESULT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, WINDOW_EX_STYLE, WNDCLASSW, WS_POPUP,
+    };
+
     use super::*;
 
     #[test]
@@ -195,6 +206,45 @@ mod pruebas {
         assert_eq!(reloj.seguir(6000, 7000, t + ms(9100)), (6000, 7000, ms(0)), "otra canción");
     }
 
+    thread_local! {
+        /// Lo que le llegó a las ventanas de mentira de esta prueba.
+        static LLEGO: RefCell<Vec<(u32, usize)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    unsafe extern "system" fn apuntar(ventana: HWND, mensaje: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if [TTM_ACTIVATE, WM_LBUTTONDOWN, WM_LBUTTONUP].contains(&mensaje) {
+            LLEGO.with_borrow_mut(|hay| hay.push((mensaje, w.0)));
+            return LRESULT(0);
+        }
+        // SAFETY: lo que no es de la prueba, como lo haría cualquier ventana.
+        unsafe { DefWindowProcW(ventana, mensaje, w, l) }
+    }
+
+    /// El permiso se quita mientras apaga los cartelitos, que puede tardar: ya no
+    /// se toca, y quedan encendidos como estaban.
+    #[test]
+    fn el_permiso_se_mira_ya_al_ir_a_tocar_su_barra() {
+        // SAFETY: los nombres son fijos y las ventanas, que no se ven, son de este hilo.
+        let [cartel, avance] = [w!("tooltips_class32"), w!("AvanceDeMentira")].map(|clase| unsafe {
+            let tipo = WNDCLASSW { lpfnWndProc: Some(apuntar), lpszClassName: clase, ..Default::default() };
+            RegisterClassW(&tipo);
+            let nada = WINDOW_EX_STYLE(0);
+            CreateWindowExW(nada, clase, w!(""), WS_POPUP, 0, 0, 200, 20, None, None, None, None).expect("sin ventana")
+        });
+        let suyas = Ventanas { estado: HWND::default(), avance };
+        let (apaga, enciende) = ((TTM_ACTIVATE, 0), (TTM_ACTIVATE, 1));
+
+        assert!(suyas.tocar(0.5, &|| true));
+        assert_eq!(LLEGO.take(), [apaga, (WM_LBUTTONDOWN, 1), (WM_LBUTTONUP, 0), enciende]);
+        assert!(!suyas.tocar(0.5, &|| LLEGO.with_borrow(Vec::is_empty)));
+        assert_eq!(LLEGO.take(), [apaga, enciende]);
+
+        for ventana in [cartel, avance] {
+            // SAFETY: es de este hilo y ya no se usa.
+            let _ = unsafe { DestroyWindow(ventana) };
+        }
+    }
+
     /// Con un foobar2000 de prueba sonando, nunca con el de la persona: lo abre
     /// `scripts/probar-foobar.ps1`.
     #[test]
@@ -208,7 +258,7 @@ mod pruebas {
         for a in [0.5, 0.1, 0.9, 0.25, 0.96, 0.0] {
             let ms = (f64::from(dura) * a) as u32;
             let antes = Instant::now();
-            assert!(suyas().ir_a(ms));
+            assert!(suyas().ir_a(ms, &|| true));
             let tardo = antes.elapsed();
             std::thread::sleep(Duration::from_millis(400));
             let (va, _) = ahora();

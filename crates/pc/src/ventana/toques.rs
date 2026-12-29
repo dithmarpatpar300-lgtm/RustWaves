@@ -1785,6 +1785,39 @@ fn en_letras_se_elige_el_estilo_el_tamano_y_cada_parte() {
     assert_eq!(mesa.ventana.ajustes.letras.elegido(), Some(Estilo::Serifa));
 }
 
+/// Una fuente recién instalada sale sin reiniciar, y ningún cuadro más la busca.
+#[test]
+fn cada_vez_que_se_entra_en_letras_se_mira_que_fuentes_hay() {
+    let (mut mesa, _) = Mesa::nueva();
+    let camino = [Hoja::Portada, Hoja::Letras, Hoja::Partes, Hoja::OtraFuente].map(Pagina::Ajustes);
+    for (hondo, van) in [(1, 0), (2, 1), (3, 1), (1, 1), (2, 2), (4, 3), (3, 4)] {
+        mesa.mirar(&camino[..hondo]);
+        assert_eq!(letras::MANDADAS.get(), van, "{hondo}");
+    }
+}
+
+/// La que se instaló con «Por partes» ya abierta sale en «Tus fuentes» sin volver
+/// atrás, en cuanto se acaba de mirar.
+#[test]
+fn una_fuente_instalada_con_letras_abierta_sale_en_tus_fuentes() {
+    let (mut mesa, _) = Mesa::nueva();
+    let camino = [Hoja::Portada, Hoja::Letras, Hoja::Partes, Hoja::OtraFuente].map(Pagina::Ajustes);
+    mesa.mirar(&camino[..3]);
+    mesa.ventana.pila = Pila::con(&camino);
+    mesa.cuadro(Vec::new());
+    // Como si la lista guardada fuera de antes de instalarla.
+    let (nueva, _) = mesa.ventana.tus_fuentes.as_mut().unwrap().todas.pop().expect("sin fuentes");
+    let desde = Instant::now();
+    loop {
+        mesa.cuadro(Vec::new());
+        if mesa.ventana.tus_fuentes.as_ref().unwrap().todas.iter().any(|(n, _)| *n == nueva) {
+            break;
+        }
+        assert!(desde.elapsed() < Duration::from_secs(20), "no salió «{nueva}»");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn la_personalizada_dice_su_fuente_y_espera_mientras_se_prueba_otra() {

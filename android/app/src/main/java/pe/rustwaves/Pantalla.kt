@@ -263,6 +263,14 @@ class Pantalla : Activity(), Hoja.Acciones {
     /** Se abrió la cámara y no ha vuelto: su foto no se borra, tampoco si Android cierra la app mientras tanto. */
     private var enCamara = false
 
+    /** Su número en [duena], de la última vez que se vio. */
+    private var numero = 0
+
+    /** Si la luz y el enlace cambian de un cuadro al siguiente. */
+    private val enLuz = Redibujo()
+    private val enVinculo = Redibujo()
+    private var colorNodo: Int? = null
+
     /** Mientras algo se mueve, 30 cuadros por segundo; quieto, 4 miradas. */
     private val latido = object : Runnable {
         override fun run() {
@@ -271,8 +279,10 @@ class Pantalla : Activity(), Hoja.Acciones {
             val moviendo = (pulso.animando || Enlace.oyendo || Enlace.enviando || vinculo.moviendo) && encima == null
             if (moviendo) {
                 pulso.avanzar(minOf(0.1f, (ahora - ultimoCuadro) / 1000f))
-                luz.invalidate()
-                vinculo.invalidate()
+                // En silencio todo sigue avanzando, pero el dibujo sería el mismo: no se pide.
+                if (enLuz.toca(luz.pinta)) luz.invalidate()
+                if (enVinculo.toca(vinculo.cambia)) vinculo.invalidate()
+                vinculo.avanzar()
                 pintarNodo()
             }
             // Si solo suena la PC, se dibuja el disco, o la barra de la canción, y nada más.
@@ -299,6 +309,9 @@ class Pantalla : Activity(), Hoja.Acciones {
             vinculo.buscando -> NARANJA_CLARO
             else -> GRIS
         }
+        // Ponerle el mismo también la redibuja.
+        if (color == colorNodo) return
+        colorNodo = color
         nodo.imageTintList = ColorStateList.valueOf(color)
     }
 
@@ -337,6 +350,7 @@ class Pantalla : Activity(), Hoja.Acciones {
 
     override fun onStart() {
         super.onStart()
+        numero = duena.tomar()
         Enlace.visible = true
         Enlace.debajo = false
         // El permiso pudo darse en Ajustes mientras tanto; si aún falta, se vuelve a pedir.
@@ -346,11 +360,12 @@ class Pantalla : Activity(), Hoja.Acciones {
         Mando.abierta()
         Obediencia.abierta()
         Enlace.mirarAparatos()
-        Enlace.pc = Boveda(this).leer()?.pc
+        Enlace.pc = Boveda(this).pc
         if (Enlace.pc != null) conRed { Enlace.conectar(this) }
         pantallaEncendida()
         foto = null
         AvisoPregunta.pantalla = ::preguntar
+        Microfono.alCambiar = ::refrescar
         AvisoPregunta.quitar(this)
         // Después de lo que traiga el `Intent` o la cámara, que llega enseguida.
         reloj.post(::alVolver)
@@ -358,8 +373,19 @@ class Pantalla : Activity(), Hoja.Acciones {
     }
 
     override fun onStop() {
-        AvisoPregunta.pantalla = null
         reloj.removeCallbacks(latido)
+        viaje?.acabar()
+        baile.soltar()
+        disco.soltar()
+        // Con otra ya delante, lo de todos es suyo.
+        if (duena.es(numero)) dejarDeVerse()
+        super.onStop()
+    }
+
+    /** Suelta lo que comparten todas las pantallas. */
+    private fun dejarDeVerse() {
+        AvisoPregunta.pantalla = null
+        Microfono.alCambiar = null
         // Salir de la app (atrás, inicio) no la destruye: hay que despedirse aquí.
         if (!isChangingConfigurations) {
             Enlace.visible = false
@@ -370,12 +396,8 @@ class Pantalla : Activity(), Hoja.Acciones {
         }
         // En la barra del sistema se sigue viendo, pero nada baila.
         if (Enlace.controlando) Enlace.mirarControl(Mira.BARRA) else Mando.olvidarTodo()
-        viaje?.acabar()
-        baile.soltar()
-        disco.soltar()
         // Se dice una vez: al volver ya no, si se llegó a ver.
         if (Enlace.motivo?.visto != 0L) Enlace.motivo = null
-        super.onStop()
     }
 
     /** Vuelve a mirar ya, sin esperar al siguiente latido. */
@@ -1128,13 +1150,14 @@ class Pantalla : Activity(), Hoja.Acciones {
         Enlace.aviso = null
         // «Se cortó el envío» se ve hasta el siguiente toque.
         Enlace.envioCortado = false
-        if (Enlace.hablando) {
+        // Mientras se abre, otro toque es para apagarlo.
+        if (Enlace.hablando || Enlace.abriendo) {
             Microfono.silenciar(this)
         } else {
             conMicrofono { Microfono.hablar(this) }
         }
-        // El servicio tarda un instante en arrancar o parar.
-        reloj.postDelayed({ if (Enlace.visible) refrescar() }, 80)
+        // Al encender, [Microfono.alCambiar] vuelve a mirar en cuanto esté abierto.
+        refrescar()
     }
 
     /** Buscar no enciende el micrófono ni vuelve a enviar nada. */
@@ -1169,7 +1192,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         } else {
             if (Enlace.oyendo) Parlante.callar(this) else conAvisos { Parlante.oir(this) }
         }
-        reloj.postDelayed({ if (Enlace.visible) refrescar() }, 80)
+        refrescar()
     }
 
     /** Cambiar de sentido no enciende nada: apaga lo que suene. */
@@ -2102,6 +2125,9 @@ class Pantalla : Activity(), Hoja.Acciones {
     }
 
     private companion object {
+        /** Cuál de las pantallas está a la vista. Un número: guardarla a ella la retendría en memoria. */
+        val duena = Duena()
+
         const val RED_LOCAL = "android.permission.ACCESS_LOCAL_NETWORK"
         const val PEDIDO_RED = 1
         const val PEDIDO_MICROFONO = 2

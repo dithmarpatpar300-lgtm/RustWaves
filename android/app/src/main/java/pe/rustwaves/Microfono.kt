@@ -25,7 +25,6 @@ import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -42,11 +41,7 @@ class Microfono : Service() {
         var vigilia = 0
     }
 
-    /** Cada hilo de captura tiene la suya: uno atascado no revive con el siguiente. */
-    private var seguir = AtomicBoolean(false)
     private var inicio = 0
-    @Volatile private var llamada = false
-    private var hilo: Thread? = null
     private var despierto: PowerManager.WakeLock? = null
     private var wifi: CandadoWifi? = null
     private var escuchaDeModo: Any? = null
@@ -65,6 +60,7 @@ class Microfono : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action != HABLAR) {
+            apagar()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -75,46 +71,38 @@ class Microfono : Service() {
             startForeground(AVISO, notificacion())
         }
         inicio = startId
-        if (hilo == null) empezar()
+        if (encendido == null) empezar()
         return START_NOT_STICKY
     }
 
     /** Quitar la app de la lista de recientes apaga el micrófono. */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!Toque.esSuya(rootIntent)) stopSelf()
+        if (Toque.esSuya(rootIntent)) return
+        apagar()
+        stopSelf()
     }
 
     override fun onDestroy() {
-        detener()
+        // Si lo quitó el sistema, aún sigue.
+        apagar()
         despierto?.release()
         wifi?.soltar()
         if (Build.VERSION.SDK_INT >= 31) {
             (escuchaDeModo as AudioManager.OnModeChangedListener?)?.let(audio::removeOnModeChangedListener)
-            // Los audífonos Bluetooth vuelven a lo suyo.
-            audio.clearCommunicationDevice()
         }
-        Enlace.levantar()
-        Enlace.enUso = -1
-        Enlace.sinSonido = false
-        Enlace.hablando = false
-        Enlace.silenciado = false
-        Enlace.contar(if (llamada) Nativo.MIC_LLAMADA else Nativo.MIC_APAGADO)
-        BotonRapido.anotarApagado()
-        BotonRapido.reflejar()
         // «Silenciar» desde la notificación, con la app cerrada.
         if (!Enlace.visible) Enlace.cerrar()
     }
 
-    private fun detener() {
-        seguir.set(false)
-        hilo?.join(500)
-        hilo = null
+    /** Los audífonos Bluetooth vuelven a lo suyo. */
+    private fun quitarRuta() {
+        if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice()
     }
 
     /** `null` si el sistema no la abre. */
     // Sin permiso no se llega aquí: la pantalla lo pide antes.
     @SuppressLint("MissingPermission")
-    private fun grabadora(captura: Int): AudioRecord? {
+    private fun grabadora(captura: Int, suyo: Captura<Toma>): AudioRecord? {
         val minimo = AudioRecord.getMinBufferSize(FRECUENCIA, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val grabadora = AudioRecord(
             when (captura) {
@@ -134,10 +122,11 @@ class Microfono : Service() {
         grabadora.registerAudioRecordingCallback(mainExecutor, object : AudioManager.AudioRecordingCallback() {
             override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
                 val callado = configs.any { it.isClientSilenced }
-                if (callado == Enlace.silenciado) return
+                // Lo que llegue tarde de uno ya apagado no es del de ahora.
+                if (!suyo.sigue || callado == Enlace.silenciado) return
                 Enlace.silenciado = callado
                 // La notificación no debe decir que envía voz si no envía nada.
-                if (seguir.get()) avisar()
+                avisar()
             }
         })
         return grabadora
@@ -150,8 +139,8 @@ class Microfono : Service() {
         return if (clase == Nativo.BLUETOOTH && pedida == Voz.SIN_TRATAR) Voz.NATURAL else pedida
     }
 
-    /** Prepara la ruta hacia ese micrófono y abre la grabadora. */
-    private fun abrir(clase: Int): Toma? {
+    /** Prepara la ruta hacia ese micrófono y abre la grabadora. Ya apagado, ni una cosa ni la otra. */
+    private fun abrir(clase: Int, suyo: Captura<Toma>): Toma? {
         if (Build.VERSION.SDK_INT >= 31) {
             // El Bluetooth hay que pedirlo aparte; con los demás se suelta.
             val bluetooth = if (clase == Nativo.BLUETOOTH) {
@@ -159,28 +148,45 @@ class Microfono : Service() {
             } else {
                 null
             }
-            if (bluetooth != null) audio.setCommunicationDevice(bluetooth) else audio.clearCommunicationDevice()
+            suyo.enRuta {
+                if (bluetooth != null) audio.setCommunicationDevice(bluetooth) else audio.clearCommunicationDevice()
+            }
         }
+        if (!suyo.sigue) return null
         val captura = captura(clase)
-        val grabadora = grabadora(captura) ?: return null
+        val grabadora = grabadora(captura, suyo) ?: return null
         grabadora.preferredDevice = Entradas.buscar(audio, clase)
         return Toma(grabadora, clase, captura)
     }
 
+    /**
+     * Android tarda en abrir, y más por Bluetooth: va en el turno de [Enlace.sonido], detrás del
+     * cierre anterior. «Hablando» se dice cuando ya está abierto, y la voz sale después.
+     */
     private fun empezar() {
+        val suyo = Captura<Toma>(Enlace.sonido, mainExecutor, { it.grabadora.release() }, ::quitarRuta)
+        encendido = suyo
         Enlace.levantar()
+        Enlace.abriendo = true
+        suyo.encender({ primera(suyo) }) { toma -> abierta(toma, suyo) }
+    }
+
+    /** El micrófono que toca o, si no abre, el del celular. */
+    private fun primera(suyo: Captura<Toma>): Toma? {
         // El Bluetooth elegido que no está ahora no tomará la voz solo al aparecer.
-        if (Ajustes.microfono == 3 && Entradas.buscar(audio, Nativo.BLUETOOTH) == null) Enlace.aplazar()
+        if (Ajustes.microfono == 3 && Entradas.buscar(audio, Nativo.BLUETOOTH) == null) suyo.si(Enlace::aplazar)
         val clase = Enlace.eleccion(this) and 3
-        var toma = abrir(clase)
-        if (toma == null && clase != Nativo.CELULAR) {
-            Enlace.caer(clase)
-            toma = abrir(Nativo.CELULAR)
-        }
+        abrir(clase, suyo)?.let { return it }
+        if (clase == Nativo.CELULAR || !suyo.si { Enlace.caer(clase) }) return null
+        return abrir(Nativo.CELULAR, suyo)
+    }
+
+    /** Otra vez en el hilo de la pantalla: da el hilo que captura, o nada si no abrió. */
+    private fun abierta(toma: Toma?, suyo: Captura<Toma>): Thread? {
         if (toma == null) {
             Enlace.aviso = Aviso.MICROFONO
-            stopSelf()
-            return
+            acabar(suyo)
+            return null
         }
         vigilarLlamadas()
         if (despierto == null) {
@@ -189,29 +195,33 @@ class Microfono : Service() {
                 .apply { acquire(TOPE_MS) }
             wifi = CandadoWifi(this, "voz")
         }
-        llamada = false
-        val sigue = AtomicBoolean(true)
-        seguir = sigue
         Enlace.hablando = true
+        Enlace.abriendo = false
         Enlace.contar(Nativo.MIC_ENCENDIDO)
         BotonRapido.reflejar()
-        val suyo = inicio
-        val primera = toma
-        hilo = Thread({ capturar(primera, sigue, suyo) }, "voz").apply { start() }
+        contarCambio()
+        return Thread({ capturar(toma, suyo) }, "voz")
+    }
+
+    /** Se acabó sin que nadie lo tocara. Con el número de arranque, un «hablar» recién llegado no se pierde. */
+    private fun acabar(suyo: Captura<Toma>) {
+        if (encendido !== suyo) return
+        apagar()
+        stopSelfResult(inicio)
     }
 
     /** Desde Android 12 el sistema avisa; antes hay que preguntar cada tanto. */
     private fun vigilarLlamadas() {
         if (Build.VERSION.SDK_INT < 31 || escuchaDeModo != null) return
         val escucha = AudioManager.OnModeChangedListener { modo ->
-            if (modo != AudioManager.MODE_NORMAL) llamada = true
+            if (modo != AudioManager.MODE_NORMAL) encendido?.llamada = true
         }
         audio.addOnModeChangedListener(mainExecutor, escucha)
         escuchaDeModo = escucha
     }
 
     /** Si el micrófono en uso desapareció, se anota y se avisa. */
-    private fun vigilarCaida(toma: Toma) {
+    private fun vigilarCaida(toma: Toma, suyo: Captura<Toma>) {
         toma.vigilia = Nativo.vigilarMicrofono(
             toma.vigilia,
             toma.clase,
@@ -222,16 +232,15 @@ class Microfono : Service() {
             SystemClock.elapsedRealtime() - toma.desde,
         )
         if (toma.vigilia and 16 == 0) return
-        Enlace.caer(toma.clase)
-        vibrar()
+        if (suyo.si { Enlace.caer(toma.clase) }) vibrar()
     }
 
     /** El micrófono pedido falló: se sigue por el celular. `null`, no hay cómo. */
-    private fun respaldar(clase: Int): Toma? {
-        if (clase == Nativo.CELULAR || llamada || Enlace.hayLlamada(this)) return null
-        Enlace.caer(clase)
+    private fun respaldar(clase: Int, suyo: Captura<Toma>): Toma? {
+        if (clase == Nativo.CELULAR || suyo.llamada || Enlace.hayLlamada(this)) return null
+        if (!suyo.si { Enlace.caer(clase) }) return null
         vibrar()
-        return abrir(Nativo.CELULAR)?.also { it.grabadora.startRecording() }
+        return abrir(Nativo.CELULAR, suyo)?.also { it.grabadora.startRecording() }
     }
 
     /** Dos toques, como aviso para que se sientan con la pantalla apagada. */
@@ -247,18 +256,21 @@ class Microfono : Service() {
     }
 
     /** Dice a la pantalla, a la PC y a la notificación por dónde entra la voz. */
-    private fun contar(toma: Toma) {
+    private fun contar(toma: Toma, suyo: Captura<Toma>) {
         val clase = toma.grabadora.routedDevice?.let(Entradas::clase) ?: toma.clase
-        Enlace.enUso = clase
         val nombre = if (clase == Nativo.BLUETOOTH) Entradas.nombreBluetooth(audio) else ""
-        Enlace.contarMicrofono(clase, Enlace.caido != 0, nombre)
-        if (Enlace.caido != avisada) {
-            avisada = Enlace.caido
-            avisar()
+        suyo.si {
+            Enlace.enUso = clase
+            Enlace.contarMicrofono(clase, Enlace.caido != 0, nombre)
+            if (Enlace.caido != avisada) {
+                avisada = Enlace.caido
+                avisar()
+            }
         }
     }
 
-    private fun capturar(primera: Toma, sigue: AtomicBoolean, suyo: Int) {
+    /** Lo que se ve o sale de aquí pasa por [Captura.si]: ya apagado, no pisa lo del siguiente. */
+    private fun capturar(primera: Toma, suyo: Captura<Toma>) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
         val trama = ShortArray(MUESTRAS)
         var toma = primera
@@ -268,59 +280,61 @@ class Microfono : Service() {
         var sinCliente = 0
         var enlace = Enlace.estado
         var mudas = 0
-        if (Enlace.hayLlamada(this)) llamada = true
+        if (Enlace.hayLlamada(this)) suyo.llamada = true
         try {
-            toma.grabadora.startRecording()
-            while (sigue.get() && !fallo) {
+            if (suyo.sigue) toma.grabadora.startRecording()
+            while (suyo.sigue && !fallo) {
                 var llenas = 0
-                while (sigue.get() && llenas < MUESTRAS) {
+                while (suyo.sigue && llenas < MUESTRAS) {
                     val leidas = toma.grabadora.read(trama, llenas, MUESTRAS - llenas)
                     if (leidas <= 0) break
                     llenas += leidas
                 }
                 if (llenas < MUESTRAS) {
-                    if (!sigue.get()) break
+                    if (!suyo.sigue) break
                     // Un cable o un Bluetooth pueden fallar al irse, antes de la siguiente mirada.
                     toma.grabadora.release()
-                    toma = respaldar(toma.clase) ?: run {
+                    toma = respaldar(toma.clase, suyo) ?: run {
                         fallo = true
                         break
                     }
                     continue
                 }
                 if (tramas++ % 25 == 0) {
-                    if (Build.VERSION.SDK_INT < 31 && Enlace.hayLlamada(this)) llamada = true
+                    if (Build.VERSION.SDK_INT < 31 && Enlace.hayLlamada(this)) suyo.llamada = true
                     // La PC manda en la voz también con la pantalla apagada.
                     Enlace.mirarPc()
                     // Apagado o con llamada no se reabre nada.
-                    if (sigue.get() && !llamada) {
+                    if (suyo.sigue && !suyo.llamada) {
                         val preferencia = Ajustes.microfono
                         // Si la persona acaba de elegir otro, este no se ha caído.
-                        if (preferencia == elegida) vigilarCaida(toma)
+                        if (preferencia == elegida) vigilarCaida(toma, suyo)
                         elegida = preferencia
                         // La grabadora se reabre aquí, sin arrancar nada desde la red.
                         val clase = Enlace.eleccion(this) and 3
                         if (clase != toma.clase || captura(clase) != toma.captura) {
                             toma.grabadora.release()
-                            if (Enlace.silenciado) {
-                                Enlace.silenciado = false
-                                // La notificación no debe decir que otra app lo tiene.
-                                avisar()
+                            suyo.si {
+                                if (Enlace.silenciado) {
+                                    Enlace.silenciado = false
+                                    // La notificación no debe decir que otra app lo tiene.
+                                    avisar()
+                                }
                             }
-                            toma = abrir(clase)?.also { it.grabadora.startRecording() } ?: respaldar(clase) ?: run {
+                            toma = abrir(clase, suyo)?.also { it.grabadora.startRecording() } ?: respaldar(clase, suyo) ?: run {
                                 fallo = true
                                 break
                             }
                             mudas = 0
-                            Enlace.sinSonido = false
+                            suyo.si { Enlace.sinSonido = false }
                             continue
                         }
-                        contar(toma)
+                        contar(toma, suyo)
                     }
                 }
                 // Con una llamada se calla. Solo vuelve con otro toque.
-                if (llamada) {
-                    Enlace.aviso = Aviso.LLAMADA
+                if (suyo.llamada) {
+                    suyo.si { Enlace.aviso = Aviso.LLAMADA }
                     break
                 }
                 val ganancia = Enlace.ganancia
@@ -329,7 +343,8 @@ class Microfono : Service() {
                         trama[i] = (trama[i] * ganancia).toInt().coerceIn(-32768, 32767).toShort()
                     }
                 }
-                Nativo.enviar(Enlace.id, trama)
+                // Apagado, no sale ni una trama más, aunque ya estuviera leída.
+                if (!suyo.si { Nativo.enviar(Enlace.id, trama) }) break
                 // Lo que se dibuja solo se calcula si alguien lo está viendo.
                 if (Enlace.visible) {
                     var suma = 0f
@@ -339,14 +354,19 @@ class Microfono : Service() {
                         cima = maxOf(cima, abs(muestra.toInt()))
                         suma += x * x
                     }
-                    Enlace.rms = sqrt(suma / MUESTRAS)
-                    Enlace.ondaVoz = Nativo.ondaVoz(trama, MUESTRAS)
+                    val onda = Nativo.ondaVoz(trama, MUESTRAS)
                     mudas = if (cima < NADA * ganancia) mudas + 1 else 0
-                    Enlace.sinSonido = mudas >= TRAMAS_MUDAS
+                    val nada = mudas >= TRAMAS_MUDAS
+                    val fuerza = sqrt(suma / MUESTRAS)
+                    suyo.si {
+                        Enlace.rms = fuerza
+                        Enlace.ondaVoz = onda
+                        Enlace.sinSonido = nada
+                    }
                 } else {
                     // Sin nadie mirando no se mide; lo medido antes no vale.
                     mudas = 0
-                    Enlace.sinSonido = false
+                    suyo.si { Enlace.sinSonido = false }
                 }
                 // Si la PC ya no está para escuchar, el micrófono se apaga.
                 val estado = Enlace.estado
@@ -367,9 +387,8 @@ class Microfono : Service() {
         } finally {
             toma.grabadora.release()
         }
-        if (fallo && sigue.get()) Enlace.aviso = Aviso.MICROFONO
-        // Con el número de arranque, un «hablar» recién llegado no se pierde.
-        if (sigue.get()) Handler(Looper.getMainLooper()).post { stopSelfResult(suyo) }
+        if (fallo) suyo.si { Enlace.aviso = Aviso.MICROFONO }
+        mainExecutor.execute { acabar(suyo) }
     }
 
     private fun avisar() {
@@ -420,12 +439,42 @@ class Microfono : Service() {
         private const val TRAMAS_MUDAS = 800
         private const val NADA = 33
 
+        private val principal = Handler(Looper.getMainLooper())
+
+        /** Lo abierto o abriéndose; `null`, apagado. Solo en el hilo de la pantalla. */
+        private var encendido: Captura<Toma>? = null
+
+        /** La pantalla a la vista, para que lo enseñe al momento. Lo pone y lo quita ella. */
+        var alCambiar: (() -> Unit)? = null
+
+        /** Después de lo que se está haciendo: enseñarlo no retrasa la voz ni el apagado. */
+        private fun contarCambio() = principal.post { alCambiar?.invoke() }
+
         fun hablar(context: Context) {
             context.startForegroundService(Intent(context, Microfono::class.java).setAction(HABLAR))
         }
 
+        /** La voz se corta aquí, sin esperar a que Android pare el servicio. */
         fun silenciar(context: Context) {
+            apagar()
             context.stopService(Intent(context, Microfono::class.java))
+        }
+
+        /** Al volver no sale ni una trama más. Soltar el micrófono y la ruta va en su turno. */
+        private fun apagar() {
+            val suyo = encendido ?: return
+            encendido = null
+            suyo.apagar()
+            Enlace.levantar()
+            Enlace.enUso = -1
+            Enlace.sinSonido = false
+            Enlace.hablando = false
+            Enlace.abriendo = false
+            Enlace.silenciado = false
+            Enlace.contar(if (suyo.llamada) Nativo.MIC_LLAMADA else Nativo.MIC_APAGADO)
+            BotonRapido.anotarApagado()
+            BotonRapido.reflejar()
+            contarCambio()
         }
     }
 }

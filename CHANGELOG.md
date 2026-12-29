@@ -4,7 +4,33 @@
 
 What changed in each version of [RustWaves](README.md), what was measured and what is still untested. Newest first.
 
-The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, 0.6.0 and 0.6.1 two days later, 0.6.2, 0.6.3, 0.6.4 and 0.6.6 three, and 0.7.0 four. None of them had weeks of use before the next one. Times are UTC−5.
+The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, 0.6.0 and 0.6.1 two days later, 0.6.2, 0.6.3, 0.6.4 and 0.6.6 three, 0.7.0 four and 0.7.1 five. None of them had weeks of use before the next one. Times are UTC−5.
+
+## 0.7.1 · 2026-12-29
+
+The window does not stall when the PC is busy, and the phone uses less.
+
+**Improved**
+
+- **On Windows, the window responds with the processor at 100 %.** RustWaves goes one step ahead of normal programs, and animations draw at most about 200 frames per second. In a test copy, the slowest frame of an animation went from 122 to 7 ms.
+- **With the microphone on, nobody talking and the app on screen, the phone app uses less than half:** it only redraws when something changes. In an emulator it went from 35 to 14.5 % of one core. While you talk, the difference is smaller and was not measured. With the app off screen it uses the same as before.
+- **Your voice arrives more evenly when the phone is busy:** sending it now has audio priority. In an emulator at 100 %, waits longer than 40 ms went from 13 to 1 in 44 s.
+- **Turning the microphone off cuts your voice on that same tap,** and neither turning it on nor off freezes the screen while Android gets it ready.
+- **With 100 files,** the window that asks whether you accept them draws about eight times faster.
+- The PC's list of fonts and the phone's list of apps are remembered, and brought up to date in the background.
+
+**Fixed**
+
+- When you reopened the app right away, it could stay on "Looking for PC" with the PC on.
+- With the PC busy, the phone could say the program "didn't respond" even though the song had changed: now the PC waits 2 s instead of 1.
+- Seeking in foobar2000 from the phone could cut your voice for a moment.
+- When the PC woke up with **By app** on, it could start sending silence for the whole time it had been asleep.
+
+**Not yet**
+
+- Opening RustWaves is no faster, on the PC or on the phone.
+- When the PC is full, RustWaves goes ahead of other programs. It uses little, but whether a game notices was not measured.
+- The figures come from a single Windows 11 PC and an Android emulator. The only phone it was tried on is a Galaxy S26 Ultra with that PC, without measuring: foobar2000 and waking the PC included.
 
 ## 0.7.0 · 2026-12-28
 

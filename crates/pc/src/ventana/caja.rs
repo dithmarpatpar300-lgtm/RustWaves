@@ -533,24 +533,29 @@ pub(super) fn peso(bytes: u64, idioma: Idioma) -> String {
 }
 
 /// Una fila por tipo, con cuántos hay y lo que pesan juntos.
-pub(super) fn resumen<'a>(archivos: impl Iterator<Item = &'a Archivo> + Clone, idioma: Idioma) -> Vec<Fila> {
+pub(super) fn resumen<'a>(archivos: impl Iterator<Item = &'a Archivo>, idioma: Idioma) -> Vec<Fila> {
     // Lo que en esta PC es ajeno, en el celular puede ser una app.
     let suyo = |a: &Archivo| match tipo(&a.nombre, AQUI) {
         Tipo::DeOtroSistema if tipo(&a.nombre, Donde::Android) == Tipo::App => Tipo::App,
         otro => otro,
     };
-    let grupo = |a: &Archivo| match suyo(a) {
-        Tipo::Foto | Tipo::Video => 0,
-        Tipo::Musica => 1,
-        Tipo::Documento | Tipo::Pdf | Tipo::Macros => 2,
-        Tipo::Programa => 4,
-        Tipo::App => 5,
-        _ => 3,
-    };
-    let filas = (0..6).filter_map(|n| {
-        let suyos = || archivos.clone().filter(move |a| grupo(a) == n);
-        let cuantos = suyos().count();
-        let (fotos, videos) = (suyos().any(|a| suyo(a) == Tipo::Foto), suyos().any(|a| suyo(a) == Tipo::Video));
+    // Se arma en cada cuadro: saber de qué tipo es cada uno cuesta, y se mira una vez.
+    let (mut grupos, mut fotos, mut videos) = ([(0_usize, 0_u64); 6], false, false);
+    for a in archivos {
+        let tipo = suyo(a);
+        let grupo = match tipo {
+            Tipo::Foto | Tipo::Video => 0,
+            Tipo::Musica => 1,
+            Tipo::Documento | Tipo::Pdf | Tipo::Macros => 2,
+            Tipo::Programa => 4,
+            Tipo::App => 5,
+            _ => 3,
+        };
+        (fotos, videos) = (fotos || tipo == Tipo::Foto, videos || tipo == Tipo::Video);
+        let (cuantos, pesan) = &mut grupos[grupo];
+        (*cuantos, *pesan) = (*cuantos + 1, *pesan + a.tamano);
+    }
+    let filas = grupos.into_iter().enumerate().filter_map(|(n, (cuantos, pesan))| {
         let es = |uno: &'static str, varios: &'static str| if cuantos == 1 { uno } else { varios };
         let (icono, en_es, en_en) = match n {
             0 if !videos => (Icono::Foto, es("foto", "fotos"), es("photo", "photos")),
@@ -563,7 +568,6 @@ pub(super) fn resumen<'a>(archivos: impl Iterator<Item = &'a Archivo> + Clone, i
             _ => (Icono::Ejecutable, es("app", "apps"), es("app", "apps")),
         };
         let que = if idioma == Idioma::Es { en_es } else { en_en };
-        let pesan = suyos().map(|a| a.tamano).sum();
         (cuantos > 0).then(|| Fila::nueva(icono, format!("{cuantos} {que}"), peso(pesan, idioma)))
     });
     filas.collect()
@@ -611,5 +615,17 @@ mod pruebas {
         assert_eq!(dichas(&cosas, Idioma::Es), [par("2 fotos", "2 MB"), par("1 app", "9 MB")]);
         assert_eq!(dichas(&cosas, Idioma::En)[0], par("2 photos", "2 MB"));
         assert_eq!(dichas(&[("v.mov", 1_000_000)], Idioma::Es), [par("1 video", "1 MB")]);
+    }
+
+    /// Se arma en cada cuadro: con cien archivos no se puede repasar la lista una y otra vez.
+    #[test]
+    fn el_resumen_mira_cada_archivo_una_vez() {
+        let nombres = ["b.jpg", "c.mp4", "d.mp3", "e.pdf", "a.zip", "p.exe", "q.apk"];
+        let archivos: Vec<_> =
+            (0..100).map(|i| Archivo { nombre: nombres[i % nombres.len()].into(), tamano: 1_000_000 }).collect();
+        let mirados = std::cell::Cell::new(0);
+        let filas = resumen(archivos.iter().inspect(|_| mirados.set(mirados.get() + 1)), Idioma::Es);
+        assert_eq!(filas.len(), 6);
+        assert_eq!(mirados.get(), archivos.len());
     }
 }

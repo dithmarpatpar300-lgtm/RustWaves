@@ -4,12 +4,12 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use eframe::egui::epaint::text::{Blob, Fonts, LayoutJob, TextOptions, TextWrapping, VariationCoords};
 use eframe::egui::{Color32, ColorImage, Context, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Pos2, Rect};
 
-use crate::plataforma;
+use crate::{cerrojo, plataforma};
 
 /// Lo que se lee, según para qué está.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,20 +161,61 @@ fn pesos_de(nombre: &str) -> Vec<u16> {
     pesos
 }
 
-/// Va mirando cuáles hay, sin esperar: la primera vez el sistema tarda, y la
-/// lista se abriría con un tirón.
-pub fn ir_mirando() {
-    static UNA: std::sync::Once = std::sync::Once::new();
-    UNA.call_once(|| drop(std::thread::spawn(plataforma::familias)));
+/// Cada fuente instalada, con sus grosores.
+type Familias = Vec<(String, Vec<u16>)>;
+
+/// Las de la última mirada, de cualquier hilo; vacía si aún no acabó ninguna.
+static MIRADAS: Mutex<Familias> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+thread_local! {
+    /// Cuántas veces mandó mirar esta ventana.
+    pub(super) static MANDADAS: Cell<u32> = const { Cell::new(0) };
 }
 
-/// Todas las instaladas ahora, por orden alfabético.
-pub fn instaladas() -> Vec<&'static str> {
+/// Mira en otro hilo cuáles hay ahora y las guarda: el sistema tarda, y la lista
+/// se abriría con un tirón. Mientras, vale la de antes. Al acabar hace `luego`, allí.
+pub fn volver_a_mirar(luego: impl FnOnce() + Send + 'static) {
+    #[cfg(test)]
+    MANDADAS.set(MANDADAS.get() + 1);
+    std::thread::spawn(|| {
+        guardar(&MIRADAS, mirar());
+        luego();
+    });
+}
+
+/// Si el sistema no dio ninguna, sigue la de antes.
+fn guardar(donde: &Mutex<Familias>, hay: Familias) {
+    if !hay.is_empty() {
+        *cerrojo(donde) = hay;
+    }
+}
+
+/// Se lo pregunta al sistema. Por orden alfabético.
+fn mirar() -> Familias {
     // Con una coma o un salto no se podría guardar cuál es.
     let mut hay = plataforma::familias();
     hay.retain(|(nombre, _)| !nombre.is_empty() && !nombre.contains([',', '\n', '\r']));
     hay.sort_by_cached_key(|(nombre, _)| nombre.to_lowercase());
     hay.dedup_by(|a, b| a.0 == b.0);
+    hay
+}
+
+/// Las guardadas; si aún no hay, se miran aquí y se guardan.
+fn guardadas(donde: &Mutex<Familias>, mirar: impl FnOnce() -> Familias) -> Familias {
+    let ya = cerrojo(donde).clone();
+    if !ya.is_empty() {
+        return ya;
+    }
+    let hay = mirar();
+    guardar(donde, hay.clone());
+    hay
+}
+
+/// Todas las instaladas en la última mirada, por orden alfabético.
+pub fn instaladas() -> Vec<&'static str> {
+    let hay = guardadas(&MIRADAS, mirar);
+    // Lo sabido es de cada hilo: el que miró no lo deja puesto en este.
     SABIDOS.with_borrow_mut(|s| {
         // Las que se desinstalaron dejan de estar.
         s.clear();
@@ -778,6 +819,28 @@ mod pruebas {
         assert_eq!(falta.nombre(), Fuente::Equipo.nombre());
         assert_eq!(falta.pesos(), Fuente::Equipo.pesos());
         assert_eq!((falta.puesta(), Fuente::Serifa.puesta()), (Fuente::Equipo, Fuente::Serifa));
+    }
+
+    #[test]
+    fn la_lista_ya_mirada_no_se_vuelve_a_pedir() {
+        let una = |nombre: &str| vec![(nombre.to_string(), vec![400])];
+        let donde = Mutex::new(Vec::new());
+        // Sin ninguna guardada se espera, y esa se queda.
+        assert_eq!(guardadas(&donde, || una("Arial")), una("Arial"));
+        assert_eq!(guardadas(&donde, || panic!("ya estaba")), una("Arial"));
+        // Otra mirada la pone al día; si el sistema no contesta, sigue la que había.
+        guardar(&donde, una("Nueva"));
+        guardar(&donde, Vec::new());
+        assert_eq!(guardadas(&donde, || panic!("ya estaba")), una("Nueva"));
+    }
+
+    /// Los grosores sabidos son de cada hilo: la ventana los tiene aunque mirara otro.
+    #[test]
+    fn al_pedir_la_lista_se_saben_sus_grosores_en_este_hilo() {
+        std::thread::spawn(instaladas).join().unwrap();
+        assert!(SABIDOS.with_borrow(BTreeMap::is_empty));
+        let hay = instaladas();
+        assert!(!hay.is_empty() && SABIDOS.with_borrow(|s| hay.iter().all(|n| s.contains_key(*n))));
     }
 
     /// Cada una de las instaladas en este equipo, sin dejar ninguna.

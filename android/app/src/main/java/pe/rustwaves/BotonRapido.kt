@@ -142,7 +142,7 @@ class BotonRapido : TileService() {
             estado == Nativo.CONECTADO,
             Enlace.silenciado || Enlace.mudo,
             conectando,
-            Boveda(this).leer() != null,
+            Boveda(this).pc != null && !Enlace.sinLlave,
             Ajustes.sinPc || estado in CAIDA,
         )
     }

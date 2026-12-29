@@ -1,0 +1,24 @@
+# El medidor del sonido (laboratorio\medir\sonido.ps1). Va en su propio grupo, y
+# no en el del programa, para no tocar su Cargo.lock ni al banco:
+# scripts\comparar-versiones.ps1 compila el banco con las versiones viejas.
+[workspace]
+
+[package]
+name = "sonido"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+audio = { path = "../../../crates/audio" }
+banco = { path = ".." }
+enlace = { path = "../../../crates/enlace" }
+movil = { path = "../../../crates/movil" }
+pc = { path = "../../../crates/pc" }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+# Lo mismo que el programa: si no, se mediria otra cosa.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

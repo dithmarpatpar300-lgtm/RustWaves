@@ -155,7 +155,7 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 - **Los programas** también pasan, con una advertencia aparte. Lo mismo un tipo de archivo que RustWaves no conoce. Los accesos directos no pasan.
 - **Un enlace o un texto corto** no pregunta: se ve en el otro equipo, y tú decides si lo abres o lo copias. No se guarda.
 - **El sonido va primero:** si a la vez pasa voz o música, el archivo va más lento.
-- Hasta 100 archivos por envío, de 2 GB cada uno y 4 GB en total. Los dos deben tener la 0.7.0.
+- Hasta 100 archivos por envío, de 2 GB cada uno y 4 GB en total. Los dos deben tener la 0.7.0 o una posterior.
 
 > [!NOTE]
 > No es lo mismo que **Enviar**, sobre el botón del parlante: ese manda [el sonido del celular](#el-sonido-de-tu-celular-en-la-pc).
@@ -175,7 +175,7 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 
 <p align="center"><img src="docs/imagenes/cable.png" width="72%" alt="Ventana de RustWaves con el celular conectado por cable"></p>
 
-- En la PC, abre **?** → **¿Por qué no conecta?** → **Conectar por cable**. La página te lleva paso a paso y muestra qué falta.
+- En la PC, abre **?** → **¿No conecta?** → **Conectar por cable**. La página te lleva paso a paso y muestra qué falta.
 - La primera vez se lee un código QR. Al volver al wifi, el celular se conecta solo.
 
 > [!WARNING]
@@ -217,9 +217,9 @@ La isla nunca puede encender el micrófono. Los dos programas se hablan dentro d
 | 🔋 **Baterías** | La del celular, sus audífonos y su reloj se ven en la PC. En Windows avisa si al celular o a los audífonos les queda poca mientras los usas. La de una laptop se ve en el celular |
 | 🌙 **Pantalla apagada** | Sigue enviando, con un aviso fijo para silenciar |
 | 🕒 **Junto al reloj** | En Windows, la X lo esconde y el sonido sigue; su icono tiene un menú |
-| ⌨️ **Atajo** | Ctrl + Alt + M te silencia desde cualquier programa de Windows; se cambia o se apaga |
+| ⌨️ **Atajo** | Ctrl + Alt + M te silencia desde cualquier programa de Windows. Viene apagado: se enciende, o se cambian las teclas, en Ajustes › **Atajo de teclado** |
 | ⚡ **Botón rápido** | Enciende el micrófono desde la barra de Android, sin buscar la app |
-| 🩺 **¿Por qué no conecta?** | Revisa la red, el firewall y el cable virtual, arregla lo que puede y copia un informe para pedir ayuda |
+| 🩺 **¿No conecta?** | Revisa la red, el firewall y el cable virtual, arregla lo que puede y copia un informe para pedir ayuda |
 | 📞 **Llamadas** | Sigues oyendo la PC; tu micrófono hacia ella se apaga y queda bloqueado. Cuando acabe, tócalo para volver |
 | 🎛️ **Sonido** | Volumen, captura, igualar la voz (también si hablas lejos) y tres perfiles |
 | 🧹 **Filtros y efectos** | Limpiar mientras hablas; corte de graves y agudos, ruido; anti-pitido en captura natural o sin tratar; radio, voz grave, voz aguda y eco |
@@ -316,7 +316,7 @@ La voz, el sonido de la PC, el del celular, el control de la música y los archi
 - **Para encontrar tu PC, el celular pregunta por su nombre en el wifi en el que esté,** también fuera de casa. Esa pregunta no va cifrada: quien esté en ese wifi puede ver el nombre de tu PC. Solo entra la PC emparejada: se comprueba su huella.
 - **Los dos se cuentan lo justo, cifrado:** la PC, su nombre, sus direcciones en tu red, cuánto lleva encendida y cuándo durmió; y cada uno, su batería. El celular cuenta también el nombre y la batería de los aparatos que tiene conectados, nunca su dirección: solo si tocas **Ver batería** y, desde Android 12, das el permiso. No sale de tu red.
 - **No se graba audio** y la PC no escucha fuera de la red local.
-- **Por su cuenta, RustWaves solo usa internet para buscar versiones nuevas:** una vez al día lee un archivo pequeño de GitHub. GitHub ve tu dirección IP, como cuando abres esta página; no se manda nada tuyo. Se apaga en **Ajustes → Aspecto → Actualizaciones**.
+- **Por su cuenta, RustWaves solo usa internet para buscar versiones nuevas:** una vez al día lee un archivo pequeño de GitHub. GitHub ve tu dirección IP, como cuando abres esta página; no se manda nada tuyo. Se apaga en **Ajustes → Acerca de RustWaves → Buscar una vez al día**, en la PC y en el celular.
 - Las claves se guardan cifradas: por Windows en la PC y con el almacén de claves de Android en el celular. En Linux la clave solo la protege el permiso del archivo.
 - Límites conocidos: alguien dentro de tu red podría estorbar el emparejamiento, y el cifrado no es resistente a computadoras cuánticas.
 
@@ -373,7 +373,7 @@ En el celular, enciende **Manejar mi música** en Ajustes › **Desde la PC**. L
 
 <details><summary><b>No puedo enviar un archivo</b></summary>
 
-Los dos deben tener la 0.7.0 y estar conectados: abre RustWaves en el celular. En el equipo que recibe hay 60 s para aceptar; con la PC bloqueada, contesta que no hay nadie. Si dice que no recibe, enciéndelo en **Celulares** (PC) o en Ajustes › **Desde la PC** (celular). Solo va un envío a la vez. Si se corta, lo que ya llegó se queda, y **Enviar el resto** manda lo que falta. Una carpeta se envía como `.zip`.
+Los dos deben tener la 0.7.0 o una posterior y estar conectados: abre RustWaves en el celular. En el equipo que recibe hay 60 s para aceptar; con la PC bloqueada, contesta que no hay nadie. Si dice que no recibe, enciéndelo en **Celulares** (PC) o en Ajustes › **Desde la PC** (celular). Solo va un envío a la vez. Si se corta, lo que ya llegó se queda, y **Enviar el resto** manda lo que falta. Una carpeta se envía como `.zip`.
 
 </details>
 
@@ -405,6 +405,8 @@ La conexión, medida con la 0.1.0 y solo el micrófono:
 | Pantalla apagada 2 min | Cerca de 0,6 % de cortes; el retraso sube unos 20 a 30 ms |
 | Wi-Fi fuera 10 s | Vuelve solo; unos 12 s de silencio |
 
+Desde la 0.7.1, RustWaves va en Windows un paso por delante de los programas normales, para que la ventana conteste aunque la PC esté llena. No se midió si un juego lo nota.
+
 Sin medir: el retraso total de la voz, el aguante de una hora y cuánta batería gasta.
 
 </details>
@@ -431,6 +433,8 @@ cargo build --release --locked -p pc
 | `crates/audio` | Compresión, colchón y relojes |
 | `crates/pc` | Programa de Windows |
 | `crates/movil` | El lado del celular, usado desde Kotlin |
+| `crates/novedad` | Las versiones y el anuncio firmado de una nueva |
+| `crates/paquete` | El instalador de Windows |
 | `android/` | Aplicación Android |
 
 </details>
@@ -442,6 +446,7 @@ cargo build --release --locked -p pc
 - Si la PC cambia de dirección en una red que no deja buscarla por su nombre, hay que leer el código otra vez. El celular recuerda las cuatro últimas.
 - No controla la música de una PC con Linux.
 - No muestra la carátula de lo que suena en el celular, ni deja moverse por la canción. El título, solo con Spotify.
+- En la ventana de la PC, los títulos en japonés, chino, coreano o árabe salen como cuadros.
 - No envía carpetas, no sigue un archivo cortado a la mitad, no guarda un historial de envíos y no acepta archivos sin preguntar.
 - En Linux no hay parlante, y no está probado en una PC real.
 - Probado solo en Windows 11 y en [estos celulares](#celulares-probados).

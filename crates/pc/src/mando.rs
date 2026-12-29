@@ -29,8 +29,9 @@ pub use self::salida::Salida;
 
 /// Lo que se repite aunque no cambie, por si se perdió.
 const CADA: Duration = Duration::from_secs(1);
-/// Lo que se espera a que el programa haga caso.
-const PLAZO: Duration = Duration::from_secs(1);
+/// Lo que se espera a que el programa haga caso: con la PC llena tarda. El
+/// celular espera 2,5 s, y ahí tiene que caber también la noticia.
+const PLAZO: Duration = Duration::from_secs(2);
 /// Lo más seguido que se atienden órdenes y que se mueve una barra.
 const ORDENES_POR_SEGUNDO: usize = 10;
 const ENTRE_MOVIDAS: Duration = Duration::from_millis(100);
@@ -96,6 +97,8 @@ pub struct Memoria {
     barras: BTreeMap<String, u16>,
     /// El de la última carátula, y de qué imagen es.
     caratula: (u16, u64),
+    /// El de la última orden que llegó; sin conexión, ninguna.
+    orden: Option<u16>,
 }
 
 fn numerar(ids: &mut BTreeMap<String, u16>, clave: &str) -> u16 {
@@ -276,6 +279,7 @@ impl<F: Fuera> Mando<F> {
                 if es_posterior(n, self.visto) && self.cabe_otra(ahora) {
                     self.ordenes.push_back(ahora);
                     (self.visto, self.caso, self.limite) = (n, Caso::Espera, ahora + PLAZO);
+                    cerrojo(&self.memoria).orden = Some(n);
                     self.pedir(Pedido::Mandar { n, programa, orden, limite: self.limite });
                 }
                 // También el repetido: así deja de repetirlo.
@@ -467,10 +471,12 @@ impl<F: Fuera> Mando<F> {
 }
 
 /// Al irse la sesión, también de golpe, el permiso se va con ella: el siguiente
-/// celular trae el suyo.
+/// celular trae el suyo. Y lo que se quedó en la cola no se hace: el mismo celular
+/// puede volver enseguida y pedir otra.
 impl<F: Fuera> Drop for Mando<F> {
     fn drop(&mut self) {
         self.mezcla.permitir(None);
+        cerrojo(&self.memoria).orden = None;
         self.cerrar();
     }
 }
@@ -579,6 +585,28 @@ fn mover_programa(mezclador: &impl Mezclador, mezcla: &Mezcla, par: &Huella, cla
             }
         });
     }
+}
+
+/// Si una orden que esperaba su turno todavía se empieza: ni se pasó de tarde, ni
+/// se fue su conexión, ni llegó otra detrás. El celular solo manda otra cuando dio esa por perdida, y con
+/// las dos se saltarían dos canciones.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn se_empieza(memoria: &Mutex<Memoria>, n: u16, limite: Instant, ahora: Instant) -> bool {
+    ahora < limite && cerrojo(memoria).orden == Some(n)
+}
+
+/// Salta en un programa que solo se mueve tocando su ventana: `leer` dice si es
+/// de esos, y si no, `None`. Una ventana ocupada tarda, y con el permiso
+/// retenido esperaría también la voz: no se retiene, y `tocar` lo mira justo antes
+/// del toque. Si se quita en ese instante, ese salto acaba igual.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn saltar_en_su_ventana(
+    mezcla: &Mezcla,
+    par: &Huella,
+    leer: impl FnOnce() -> bool,
+    tocar: impl FnOnce(&dyn Fn() -> bool) -> bool,
+) -> Option<bool> {
+    leer().then(|| tocar(&|| mezcla.puede(par)))
 }
 
 /// Los programas que se mandan al celular con «Por app», estén ya bajados o no.

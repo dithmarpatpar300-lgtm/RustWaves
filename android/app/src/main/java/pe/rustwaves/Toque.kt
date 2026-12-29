@@ -31,6 +31,7 @@ class Toque : Activity() {
                 Enlace.hablando -> irse()
                 pedido -> if (tarde || Enlace.aviso == Aviso.MICROFONO) abrir() else reloj.postDelayed(this, PASO)
                 Enlace.estado == Nativo.CONECTADO -> encender()
+                Enlace.sinLlave -> abrir()
                 tarde || Enlace.aviso == Aviso.EMPAREJAR -> {
                     Ajustes.sinPc = true
                     abrir()
@@ -47,7 +48,7 @@ class Toque : Activity() {
         if (savedInstanceState != null || !BotonRapido.tomarToque()) return irse()
         mio = true
         Ajustes.abrir(this)
-        if (!BotonRapido.permisos(this) || Boveda(this).leer() == null || Enlace.hayLlamada(this)) return abrir()
+        if (!BotonRapido.permisos(this) || Boveda(this).pc == null || Enlace.hayLlamada(this)) return abrir()
         Enlace.aviso = null
         Enlace.sostenida = true
         desde = SystemClock.elapsedRealtime()
