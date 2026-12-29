@@ -24,9 +24,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
 };
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_LARGE_ICON, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NIM_SETVERSION, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
-    Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_REALTIME, NIF_SHOWTIP, NIF_TIP, NIIF_LARGE_ICON, NIIF_USER, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFY_ICON_MESSAGE,
+    NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW,
@@ -101,7 +101,7 @@ struct Comun {
     despertar: Box<dyn Fn() + Send + Sync>,
     llega: mpsc::Sender<Evento>,
     dicho: Mutex<(Estado, String)>,
-    aviso: Mutex<(String, String)>,
+    aviso: Mutex<Aviso>,
     /// El dibujo del último aviso. Windows lo lee después de aceptarlo: si ya no
     /// está, no enseña el aviso y no dice nada.
     dibujo: Mutex<Dibujo>,
@@ -110,6 +110,15 @@ struct Comun {
     isla: isla::Canal,
     puesto: AtomicBool,
     cerrando: AtomicBool,
+}
+
+/// Sin texto, quita el que hubiera.
+#[derive(Default, Clone)]
+struct Aviso {
+    titulo: String,
+    que: String,
+    /// Si Windows no puede enseñarlo ahora, que no lo guarde para después.
+    ya: bool,
 }
 
 #[derive(Default)]
@@ -167,10 +176,10 @@ impl Comun {
     }
 
     fn avisar(&self, ventana: HWND) {
-        let (titulo, que) = cerrojo(&self.aviso).clone();
+        let Aviso { titulo, que, ya } = cerrojo(&self.aviso).clone();
         let icono = icono::logo().unwrap_or_default();
         let mut ficha = ficha(ventana);
-        ficha.uFlags = NIF_INFO;
+        ficha.uFlags = if ya { NIF_INFO | NIF_REALTIME } else { NIF_INFO };
         ficha.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
         ficha.hBalloonIcon = icono;
         copiar(&titulo, &mut ficha.szInfoTitle);
@@ -383,6 +392,13 @@ impl Bandeja {
     }
 }
 
+impl Bandeja {
+    fn poner_aviso(&self, titulo: &str, que: &str, ya: bool) {
+        *cerrojo(&self.comun.aviso) = Aviso { titulo: titulo.into(), que: que.into(), ya };
+        self.mandar(AVISO);
+    }
+}
+
 impl Reloj for Bandeja {
     fn puesto(&self) -> bool {
         self.comun.puesto.load(Ordering::Relaxed)
@@ -402,8 +418,15 @@ impl Reloj for Bandeja {
     }
 
     fn avisar(&self, titulo: &str, que: &str) {
-        *cerrojo(&self.comun.aviso) = (titulo.into(), que.into());
-        self.mandar(AVISO);
+        self.poner_aviso(titulo, que, false);
+    }
+
+    fn avisar_ya(&self, titulo: &str, que: &str) {
+        self.poner_aviso(titulo, que, true);
+    }
+
+    fn retirar_aviso(&self) {
+        self.poner_aviso("", "", false);
     }
 
     fn despedirse(&self) {
@@ -616,6 +639,25 @@ mod pruebas {
         assert!(!vivo(dibujo), "y al cerrar se suelta");
     }
 
+    #[test]
+    fn la_pregunta_no_se_guarda_para_despues_y_se_puede_quitar() {
+        let (dice, dichos) = mpsc::channel();
+        let shell: Shell = Box::new(move |_, ficha| {
+            let _ = dice.send((ficha.uFlags, leer(&ficha.szInfoTitle), leer(&ficha.szInfo)));
+            true
+        });
+        let b = Bandeja::con(Path::new(r"C:\Prueba\pregunta"), shell, None, || {}).expect("sin ventana");
+        let dicho = || dichos.recv_timeout(Duration::from_secs(5)).expect("no se avisó");
+        b.avisar_ya("Pixel 8 quiere enviarte 3 fotos", "Tienes 1 minuto.");
+        let (que, titulo, texto) = dicho();
+        assert_eq!(que, NIF_INFO | NIF_REALTIME);
+        assert_eq!((titulo.as_str(), texto.as_str()), ("Pixel 8 quiere enviarte 3 fotos", "Tienes 1 minuto."));
+        b.retirar_aviso();
+        assert_eq!(dicho(), (NIF_INFO, String::new(), String::new()), "sin texto, Windows lo quita");
+        b.avisar("Batería baja", "15 %");
+        assert_eq!(dicho().0, NIF_INFO, "los demás esperan su turno");
+    }
+
     fn info() -> ICONINFOEXW {
         ICONINFOEXW { cbSize: size_of::<ICONINFOEXW>() as u32, ..Default::default() }
     }
@@ -645,10 +687,12 @@ mod pruebas {
         b.contar(Estado::Bien, "Señal buena");
         mandar(&b, WM_TIMER, 1, 0);
         assert!(!b.puesto(), "la X no puede esconderla con un icono sordo");
+        dichos.try_iter().for_each(drop);
         version.store(true, Ordering::Relaxed);
         mandar(&b, WM_TIMER, 1, 0);
         assert!(b.puesto());
-        assert_eq!(dichos.try_iter().last(), Some(NIM_SETVERSION));
+        // El reintento de verdad puede colarse antes: no tiene por qué ser lo último.
+        assert!(dichos.try_iter().any(|que| que == NIM_SETVERSION));
     }
 
     #[test]

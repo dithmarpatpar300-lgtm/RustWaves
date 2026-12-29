@@ -9,7 +9,7 @@ use enlace::estado::{App, Equipo, Mic};
 
 use super::ondas::{aro, suavizar};
 use super::senal::Desde;
-use super::piezas::{self, Icono, Opcion, SUAVE, TEXTO, Tono, VOZ, fuerte, letra, negrita, normal, raya, recortado, texto};
+use super::piezas::{self, Icono, Opcion, SUAVE, TEXTO, VOZ, fuerte, letra, negrita, normal, raya, recortado, texto};
 use super::textos::Textos;
 use super::voz::{haz_sonido, luz_sonido};
 use super::{LIMPIEZA, Momento, Ventana, llegada};
@@ -430,10 +430,7 @@ impl Ventana {
         // Un aviso y la ficha no caben a la vez.
         self.ficha_de_musica(ui, rect, hueco, t, v, !v.por_cable && dice.is_none());
 
-        let zona = Rect::from_min_max(pos2(rect.min.x, rect.max.y - 36.0), rect.max);
-        if piezas::boton(ui, "otro", zona, t.otro, Tono::Normal) {
-            self.fuente.ordenar(Orden::Invitar);
-        }
+        self.pie(ui, Rect::from_min_max(pos2(rect.min.x, rect.max.y - 36.0), rect.max), v);
     }
 }
 

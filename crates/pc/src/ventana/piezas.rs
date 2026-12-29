@@ -510,6 +510,18 @@ pub enum Icono {
     Tocar,
     Siguiente,
     AltavozBajo,
+    /// Los de «Enviar»: lo que viaja, un ejecutable, el antivirus y el minuto.
+    Subir,
+    Archivo,
+    Foto,
+    Video,
+    Escrito,
+    Clave,
+    Enlace,
+    Ejecutable,
+    Escudo,
+    Hora,
+    Cerrar,
     /// El punto de «encendido» de una pestaña, del color que se diga.
     Punto(Color32),
 }
@@ -616,6 +628,68 @@ pub fn icono(ui: &Ui, que: Icono, centro: Pos2, lado: f32, color: Color32) {
             }
         }
         Icono::Bien => linea(&[(5.0, 13.0), (9.0, 17.0), (19.0, 7.0)]),
+        Icono::Subir => {
+            linea(&[(12.0, 16.0), (12.0, 4.0)]);
+            linea(&[(7.0, 9.0), (12.0, 4.0), (17.0, 9.0)]);
+            linea(&[(5.0, 20.0), (19.0, 20.0)]);
+        }
+        Icono::Archivo => {
+            linea(&[(6.0, 3.0), (14.0, 3.0), (18.0, 7.0), (18.0, 21.0), (6.0, 21.0), (6.0, 2.5)]);
+            linea(&[(14.0, 3.0), (14.0, 7.0), (18.0, 7.0)]);
+        }
+        Icono::Foto => {
+            caja(3.0, 5.0, 18.0, 14.0, 2.0);
+            linea(&[(4.0, 17.0), (9.0, 12.0), (13.0, 16.0), (16.0, 13.0), (20.0, 17.0)]);
+            pintor.circle_stroke(p(15.5, 9.5), 1.2 * e, trazo);
+        }
+        Icono::Video => {
+            caja(3.0, 5.0, 18.0, 14.0, 2.0);
+            pintor.add(PathShape::closed_line(vec![p(10.0, 9.0), p(15.0, 12.0), p(10.0, 15.0)], trazo));
+        }
+        Icono::Escrito => {
+            for (y, hasta) in [(6.0, 19.0), (11.0, 19.0), (16.0, 14.0)] {
+                linea(&[(5.0, y), (hasta, y)]);
+            }
+        }
+        Icono::Clave => {
+            pintor.circle_stroke(p(8.0, 15.0), 4.0 * e, trazo);
+            linea(&[(11.0, 12.0), (19.0, 4.0)]);
+            linea(&[(16.0, 7.0), (18.5, 9.5)]);
+        }
+        Icono::Enlace => {
+            // Dos eslabones, cada uno el otro dado la vuelta.
+            let punto = |cx: f32, cy: f32, grados: f32| {
+                let (sen, cos) = grados.to_radians().sin_cos();
+                (cx + 4.0 * cos, cy + 4.0 * sen)
+            };
+            let mut uno: Vec<_> = (0..=6u8).map(|i| punto(12.85, 11.2, 135.0 - 15.0 * f32::from(i))).collect();
+            uno.extend((0..=12u8).map(|i| punto(15.85, 8.15, 45.0 - 15.0 * f32::from(i))));
+            uno.push((12.0, 6.3));
+            linea(&uno);
+            linea(&uno.iter().map(|&(x, y)| (24.0 - x, 24.0 - y)).collect::<Vec<_>>());
+        }
+        Icono::Ejecutable => {
+            caja(3.0, 4.0, 18.0, 16.0, 2.0);
+            linea(&[(3.0, 9.0), (21.0, 9.0)]);
+            linea(&[(7.0, 13.0), (9.5, 15.0), (7.0, 17.0)]);
+            linea(&[(12.5, 17.0), (16.0, 17.0)]);
+        }
+        Icono::Escudo => {
+            let lado = [(19.0, 6.0), (19.0, 11.0), (18.4, 14.2), (17.0, 16.8), (14.8, 19.2)];
+            let mut borde = vec![p(12.0, 3.0)];
+            borde.extend(lado.map(|(x, y)| p(x, y)));
+            borde.push(p(12.0, 21.0));
+            borde.extend(lado.iter().rev().map(|&(x, y)| p(24.0 - x, y)));
+            pintor.add(PathShape::closed_line(borde, trazo));
+        }
+        Icono::Hora => {
+            pintor.circle_stroke(centro, 9.0 * e, trazo);
+            linea(&[(12.0, 7.0), (12.0, 12.0), (15.0, 14.0)]);
+        }
+        Icono::Cerrar => {
+            linea(&[(5.0, 5.0), (19.0, 19.0)]);
+            linea(&[(19.0, 5.0), (5.0, 19.0)]);
+        }
         Icono::Lupa => {
             pintor.circle_stroke(p(11.0, 11.0), 6.0 * e, trazo);
             linea(&[(20.0, 20.0), (15.5, 15.5)]);

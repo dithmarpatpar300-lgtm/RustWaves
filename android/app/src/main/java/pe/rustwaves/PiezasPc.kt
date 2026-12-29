@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.roundToInt
 
@@ -41,6 +42,47 @@ fun View.comoBoton() {
             info.className = Button::class.java.name
         }
     }
+}
+
+/** De dónde sale lo que se envía a la PC desde la app. */
+enum class Entrada(val dibujo: Int) {
+    FOTOS(R.drawable.ic_foto), ARCHIVOS(R.drawable.ic_archivo), CAMARA(R.drawable.ic_camara), COPIADO(R.drawable.ic_copiar);
+
+    fun dicho() = when (this) {
+        FOTOS -> tx("Fotos y videos", "Photos and videos")
+        ARCHIVOS -> tx("Archivos", "Files")
+        CAMARA -> tx("Tomar una foto", "Take a photo")
+        COPIADO -> tx("Lo copiado", "What I copied")
+    }
+}
+
+/** Los botones de «Archivos y enlaces», de a dos por fila; con la letra muy grande, uno debajo de otro. */
+fun Context.entradas(alTocar: (Entrada) -> Unit): View = columna().apply {
+    for ((n, juntas) in Entrada.entries.chunked(if (letraGrande) 1 else 2).withIndex()) {
+        val fila = LinearLayout(context)
+        for ((i, una) in juntas.withIndex()) {
+            val lugar = LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { if (i > 0) marginStart = dp(8) }
+            fila.addView(entrada(una) { alTocar(una) }, lugar)
+        }
+        addView(fila, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (n > 0) topMargin = dp(8) })
+    }
+}
+
+private fun Context.entrada(cual: Entrada, accion: () -> Unit) = LinearLayout(this).apply {
+    gravity = Gravity.CENTER_VERTICAL
+    minimumHeight = dp(72)
+    setPadding(dp(16), dp(8), dp(12), dp(8))
+    background = fondo(0xFF000000.toInt(), 20f, RAYA)
+    foreground = alTocar(20f)
+    addView(icono(cual.dibujo, 22))
+    val nombre = texto(14f).apply {
+        text = cual.dicho()
+        // Entre renglones, 18 por cada 14 de letra.
+        lineHeight = (textSize * 18 / 14).roundToInt()
+    }
+    addView(nombre, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
+    comoBoton()
+    setOnClickListener { accion() }
 }
 
 /** Un sitio fijo donde lo nuevo ocupa el lugar de lo viejo en 0,2 s. Se funden sin moverse. */

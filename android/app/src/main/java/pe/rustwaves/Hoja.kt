@@ -31,6 +31,9 @@ class Hoja(context: Context, private val acciones: Acciones) :
         fun cambioLetras()
         fun abrirFuente()
         fun pedirCercanos()
+
+        /** Sigue siempre, se puedan dar avisos o no. Si ya dijo que no, no se vuelve a preguntar. */
+        fun trasPedirAvisos(accion: () -> Unit)
     }
 
     /** Cuándo se preguntó por olvidar; 0 si no se está preguntando. */
@@ -69,7 +72,7 @@ class Hoja(context: Context, private val acciones: Acciones) :
         Pagina.ACERCA -> acerca.clave()
         // Hace cuánto se supo solo se dice en horas.
         Pagina.DESDE_PC -> listOf(
-            conectado(), puedeTocarMusica(), Boveda(context).musica, Obediencia.conTitulo,
+            conectado(), puedeTocarMusica(), Boveda(context).musica, Boveda(context).recibir, Enlace.pc == null, Obediencia.conTitulo,
             Enlace.pcAnteriorA(SABE_MANEJAR), Enlace.pcAnteriorA(SABE_TITULOS),
             Ajustes.ingles, Ajustes.letras, OidoAparatos.conPermiso(context),
             Enlace.baterias.map { it.copy(hace = it.hace / 60) },
@@ -806,7 +809,19 @@ class Hoja(context: Context, private val acciones: Acciones) :
     // --- Desde la PC. ---
 
     /** Qué puede hacer la PC aquí y qué ve: la música y las baterías. */
-    private fun desdeLaPc() = Contenido(nombreDesdeLaPc(), manejarMusica() + lasBaterias())
+    private fun desdeLaPc() = Contenido(nombreDesdeLaPc(), listOf(recibirArchivos()) + manejarMusica() + lasBaterias())
+
+    /** El permiso es para esta PC: sin ninguna no hay a quién darlo. Sin conexión se puede cambiar igual. */
+    private fun recibirArchivos(): View {
+        val llave = context.filaLlave(
+            tx("Recibir de tu PC", "Receive from your PC"),
+            tx("Archivos y enlaces. Los archivos siempre preguntan.", "Files and links. Files always ask first."),
+            Boveda(context).recibir,
+        ) { Enlace.recibir(context, it) }
+        // Es un permiso: ningún toque vale con otra app dibujada encima.
+        llave.filterTouchesWhenObscured = true
+        return context.bloque(listOf(llave), apagado = Enlace.pc == null)
+    }
 
     /** El permiso es para esta PC: darlo pide estar conectado; quitarlo, no. */
     private fun puedeTocarMusica() = conectado() || Boveda(context).musica
@@ -817,9 +832,17 @@ class Hoja(context: Context, private val acciones: Acciones) :
             tx("Solo pausa, cambio de canción y volumen.", "Only pause, song change and volume."),
             Boveda(context).musica,
         ) {
-            Boveda(context).musica = it
-            // Lo enciende la pantalla, en su siguiente mirada.
-            if (it) Obediencia.abierta() else Obediencia.apagar(context)
+            if (it) {
+                // Antes de encenderlo, para que su aviso ya se vea.
+                acciones.trasPedirAvisos {
+                    Boveda(context).musica = true
+                    // Lo enciende la pantalla, en su siguiente mirada.
+                    Obediencia.abierta()
+                }
+            } else {
+                Boveda(context).musica = false
+                Obediencia.apagar(context)
+            }
         }
         // Es un permiso: ningún toque vale con otra app dibujada encima.
         llave.filterTouchesWhenObscured = true

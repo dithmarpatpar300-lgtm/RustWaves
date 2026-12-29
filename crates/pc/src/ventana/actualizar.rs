@@ -13,6 +13,7 @@ use super::bajada::{self, Ritmo};
 use super::celulares::cuando;
 use super::guia::{DESCARGAS, abrir_web};
 use super::piezas::{self, Icono, MEDIA, SUAVE, TEXTO, codigo, fuerte, letra, negrita, raya, texto};
+use super::pregunta_textos;
 use super::textos::{Idioma, Textos};
 use crate::actualizar::{Cambio, Copia, Vista as Busqueda, ahora};
 use crate::fichas::Fecha;
@@ -78,9 +79,18 @@ enum Pulsado {
     Entendido,
 }
 
-/// Lo que se cortaría al actualizar, dicho para preguntarlo.
-fn lo_que_se_corta(v: &Vista, t: &TextosActualizar) -> Option<&'static str> {
-    v.suena().then(|| if v.mic == Mic::Apagado { t.corta_parlante } else { t.corta_mic })
+/// Lo que se cortaría al actualizar, dicho para preguntarlo: dibujo, título y
+/// explicación. El envío va primero, porque no vuelve solo.
+fn lo_que_se_corta(v: &Vista, idioma: Idioma, t: &TextosActualizar) -> Option<(Icono, &'static str, &'static str)> {
+    if v.envio.a_medias() {
+        let suyos = pregunta_textos::de(idioma);
+        return Some((Icono::Subir, suyos.a_medias, suyos.se_corta));
+    }
+    let suena = match v.mic {
+        Mic::Apagado => (Icono::Altavoz, t.corta, t.corta_parlante),
+        _ => (Icono::Microfono, t.corta, t.corta_mic),
+    };
+    v.suena().then_some(suena)
 }
 
 fn en_megas(bytes: u64, idioma: Idioma) -> String {
@@ -224,14 +234,13 @@ impl Ventana {
             return;
         };
 
-        let corte = lo_que_se_corta(v, t.novedad);
+        let corte = lo_que_se_corta(v, self.ajustes.idioma, t.novedad);
         let espera = busqueda.cambio == Cambio::Espera;
         let escena = match corte.filter(|_| self.preguntando_actualizar || espera) {
-            Some(explica) => {
-                let icono = if v.mic == Mic::Apagado { Icono::Altavoz } else { Icono::Microfono };
+            Some((icono, titulo, explica)) => {
                 let botones =
                     vec![(t.novedad.ahora, true, Pulsado::Ahora), (t.novedad.despues, false, Pulsado::Despues)];
-                Escena::nueva(t.novedad.corta, explica, (icono, MEDIA), botones)
+                Escena::nueva(titulo, explica, (icono, MEDIA), botones)
             }
             None => escena(&busqueda, t.novedad, self.ajustes.idioma, copia),
         };

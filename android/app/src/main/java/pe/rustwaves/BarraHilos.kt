@@ -16,12 +16,13 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * La barra de una descarga de `ocupa` bytes: los tres hilos hasta lo que ya
- * llegó, más altos y agudos cuanto más deprisa llega, y delante una línea
- * tenue. Las mismas cuentas que en la PC (`ventana/bajada.rs`).
+ * La barra de algo de `ocupa` bytes que se descarga, se envía o se recibe: los
+ * tres hilos hasta lo que ya pasó (`van`), más altos y agudos cuanto más deprisa
+ * va, y delante una línea tenue. Las mismas cuentas que en la PC
+ * (`ventana/bajada.rs`).
  */
 @SuppressLint("ViewConstructor")
-class BarraHilos(context: Context, private val ocupa: Long) : View(context) {
+class BarraHilos(context: Context, private val ocupa: Long, private val van: () -> Long) : View(context) {
     private val d = resources.displayMetrics.density
     private val trazo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -45,9 +46,8 @@ class BarraHilos(context: Context, private val ocupa: Long) : View(context) {
     private var fuerza = 0f
     private var fase = 0f
 
-    private fun avanzar() {
+    private fun avanzar(van: Long) {
         val ahora = SystemClock.elapsedRealtime()
-        val van = Actualizar.bajado
         val dt = if (antes == 0L) 0f else (ahora - antes) / 1000f
         // El primer cuadro, o un rato sin mirarla: nada de lo de antes vale.
         if (antes == 0L || dt > 1f || van < medida) {
@@ -71,11 +71,13 @@ class BarraHilos(context: Context, private val ocupa: Long) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        avanzar()
+        // Una sola vez por cuadro: puede costar una llamada a Rust.
+        val ya = van()
+        avanzar(ya)
         val medio = height / 2f
         val desde = 4 * d
         val hasta = width - 4 * d
-        val parte = (Actualizar.bajado.toFloat() / ocupa.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val parte = (ya.toFloat() / ocupa.coerceAtLeast(1)).coerceIn(0f, 1f)
         val cabeza = desde + (hasta - desde) * parte
         canvas.drawLine(cabeza, medio, hasta, medio, falta)
         val alto = (1.5f + fuerza * 17f) * d

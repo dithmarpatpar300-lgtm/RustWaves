@@ -246,7 +246,7 @@ abstract class HojaMovil(context: Context, color: Int, altoDeLaBarrita: Int, pri
     }
 
     /** Baja hasta salir y entonces `alFin`. Mientras tanto, los toques son de la pantalla. */
-    fun irse(alFin: () -> Unit) {
+    open fun irse(alFin: () -> Unit) {
         seVa = true
         dedo = null
         val hasta = (afuera() / densidad).toDouble()

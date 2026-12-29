@@ -46,6 +46,30 @@
 //! `menunueva` y `menunadie`; con la música del celular manejada desde aquí,
 //! `menusuena`, `menupausa`, `menusinsaltar`, `menuapp`, `menusinsaber` y
 //! `menularga`. Los controles de música de Windows no se ponen nunca.
+//!
+//! Lo que llega del celular: `quierefotos`, `quiereprimera` (nunca le envió
+//! nada), `quieremuchas`, `quieremezcla` (con un programa aparte),
+//! `quieremezclalarga` (con un nombre larguísimo, la primera vez),
+//! `quieredetodo` (varios aparte), `quierelargo`, `quiereprograma`,
+//! `quieredisfraz`, `quieredesconocido`, `quierecomprimido`, `quieremacros`,
+//! `quierenoesta` (uno no se permite) y `quiereninguno`; y `dejaenlace`,
+//! `dejararo`, `dejatexto` y `dejaclave`. Con `130` detrás, con letra grande.
+//!
+//! Lo que sale de esta PC: la caja `enviacaja`, algo cogido encima (`enviasuelta`),
+//! lo que se confirma (`enviafotos`, `enviamuchos`, `enviaprograma`, `enviafuera`,
+//! `enviaenlace`, `enviaurl`, `enviatexto`, `enviaclave` y `enviacaptura`; tocados,
+//! `enviamuchoslista` y `enviaclaveabierta`) y lo que dice el pie. Al enviar:
+//! `pieacepta`, `pieenviando`, `pielento`, `piellego`, `piealgunos`, `piemitad`,
+//! `pienadie`, `pierechazo`, `pienoalavista`, `pieocupado`, `pienorecibe`,
+//! `pieenpausa`, `piesinespacio`, `piesinleer`, `piecorte`, `piecancelaron` y
+//! `pieotro`. Al recibir: `piellegando`, `piellegaantivirus`, `piellegabien`,
+//! `piellegarepetido`, `piellegaotro`, `piellegaprograma`, `piellegaquitado`,
+//! `piellegasinmarca`, `piellegasindejar`, `piellegalleno` y `piellegaquiso`. Lo
+//! que ni sale: `nosaleconexion`, `nosaleviejo`, `nosaleocupado`, `noescarpeta`,
+//! `noesacceso`, `noesenlace`, `noestipo`, `noesleido`, `noesgrande`, `noespeso`,
+//! `noescien`, `noesclave`, `noesnada` y `noesocupado`. Con un envío a medias,
+//! cerrar (`piecerrar`) o actualizar (`esperaenvio`). Con `tuya` detrás, con una
+//! letra más ancha.
 
 use std::f32::consts::TAU;
 use std::net::IpAddr;
@@ -54,15 +78,20 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use audio::bandas::Bandas;
-use eframe::egui::ViewportId;
+use eframe::egui::{self, Event, HoveredFile, Modifiers, PointerButton, ViewportCommand, ViewportId};
+use eframe::icon_data::IconDataExt;
 use novedad::{Archivo, Aviso, Novedad, Version};
 use pc::actualizar::{Busqueda, Cambio, Copia, Vista as Busquedas, ahora};
 use enlace::aparatos::{Aparato as Unido, Bateria, Estuche, Falta};
+use enlace::archivos::{self, Oferta, Respuesta, Resultado};
 use enlace::control::Medio;
+use enlace::envios::{self, Fase, Final, NoSale};
 use enlace::estado::{App, CAP_MUSICA_A_PC, Clase, Equipo, Mic, Modo};
 use enlace::identidad::Identidad;
+use enlace::sesion::Corte;
 use enlace::voz::{CAPTURA, Captura, LEJOS, LIMPIAR, Voz};
 use pc::conecta::{Categoria, Cortafuegos, PRIVADO, Red, Regla, Sistema, UDP};
+use pc::envio::{Captura as Imagen, EnMarcha, Fuera, Lista, PorQue};
 use pc::fichas::{self, Fecha, Ficha};
 use pc::manejada::{Cancion, Mandos, Manejada, Toque};
 use pc::motor::{Conexion, FalloCodigo, Llegada, Orden, VIGENCIA_QR, Vista};
@@ -129,7 +158,7 @@ fn buscada(estado: &str) -> Busquedas {
         "aldia" => v.aviso = Some(Aviso::AlDia),
         "buscando" => v.buscando = true,
         "sincomprobar" => v.aviso = Some(Aviso::NoValida),
-        "nueva" | "portadanueva" | "menunueva" | "bajando" | "instalando" | "hecho" | "volvio" => {
+        "nueva" | "portadanueva" | "menunueva" | "bajando" | "instalando" | "hecho" | "volvio" | "esperaenvio" => {
             let version = Version { menor: Version::ESTA.menor + 1, parche: 0, ..Version::ESTA };
             v.memoria.vista = version;
             let novedad = Novedad {
@@ -149,6 +178,7 @@ fn buscada(estado: &str) -> Busquedas {
                 "instalando" => Cambio::Instalando,
                 "hecho" => Cambio::Hecho(Some(novedad.clone())),
                 "volvio" => Cambio::Volvio,
+                "esperaenvio" => Cambio::Espera,
                 _ => Cambio::Ninguno,
             };
             v.aviso = Some(Aviso::Hay { novedad, omitida: false });
@@ -198,6 +228,9 @@ impl Fuente for Mentira {
             Orden::Controla(huella, si) => {
                 cerrojo(&self.vista).fichas.entry(huella).or_default().controla = si;
             }
+            Orden::Recibe(huella, si) => {
+                cerrojo(&self.vista).fichas.entry(huella).or_default().no_recibe = !si;
+            }
             Orden::Renombrar(huella, nombre) => {
                 cerrojo(&self.vista).fichas.entry(huella).or_default().apodo = fichas::apodo(&nombre);
             }
@@ -223,7 +256,8 @@ impl Fuente for Mentira {
                 let mut v = cerrojo(&self.vista);
                 (v.salida_musica, v.sin_salida_musica) = (Some(salida), false);
             }
-            Orden::Salir => {}
+            // Lo de «Enviar» se enseña fijo.
+            Orden::Envio(_) | Orden::Salir => {}
         }
     }
 }
@@ -268,7 +302,301 @@ fn unido(aparato: Unido, nombre: &str, carga: u8) -> Bateria {
     Bateria { aparato, nombre: nombre.into(), ..Bateria::propia(carga, false) }
 }
 
+/// Lo que llega del celular y espera a la persona.
+fn llega_un_envio(estado: &str, v: &mut Vista) {
+    let muchas: Vec<String> = (1..=18).map(|n| format!("IMG_20271226_1504{n:02}.jpg")).collect();
+    let fotos = || muchas.iter().map(|n| (n.as_str(), 6_100_000));
+    let documentos = [("Presupuesto.pdf", 2_400_000), ("Acta.docx", 300_000)];
+    let largo = "Informe anual de la junta directiva con todos los anexos del periodo 2026 y 2027 corregido.pdf";
+    let programa = format!("{}ajustes.exe", "Instalador de la impresora ".repeat(7));
+    let archivos: Vec<(&str, u64)> = match estado {
+        "quierefotos" | "quiereprimera" => {
+            vec![("Playa.jpg", 4_200_000), ("Recibo.jpg", 3_100_000), ("Pizarra.jpg", 5_100_000)]
+        }
+        "quieremuchas" => fotos().chain(documentos).collect(),
+        "quieremezcla" => fotos().chain(documentos).chain([("ajustes.exe", 2_100_000)]).collect(),
+        "quieredetodo" => vec![("Playa.jpg", 4_200_000), ("a.exe", 1_000_000), ("b.exe", 1_000_000), ("c.dwgx", 9_000)],
+        "quierelargo" => vec![(largo, 2_400_000)],
+        "quieremezclalarga" => {
+            vec![("Playa.jpg", 4_200_000), (programa.as_str(), 2_100_000), ("Planilla.xlsm", 420_000)]
+        }
+        "quiereprograma" => vec![("instalador.exe", 48_000_000)],
+        "quieredisfraz" => vec![("foto-de-la-playa.jpg.exe", 2_100_000)],
+        "quieredesconocido" => vec![("plano.dwgx", 3_300_000)],
+        "quierecomprimido" => vec![("Trabajo final.zip", 14_000_000)],
+        "quieremacros" => vec![("Planilla.xlsm", 420_000)],
+        "quierenoesta" => vec![("Playa.jpg", 4_200_000), ("Planilla.xlsm", 420_000)],
+        "quiereninguno" => vec![("Planilla.xlsm", 420_000)],
+        _ => Vec::new(),
+    };
+    let texto = |texto: &str, privado| Oferta::Texto { texto: texto.into(), privado };
+    let oferta = match estado {
+        "dejaenlace" => Oferta::Enlace("https://www.youtube.com/watch?v=a1B2c3D4e5F".into()),
+        // La segunda y la tercera letra son cirílicas.
+        "dejararo" => Oferta::Enlace("https://g\u{43e}\u{43e}gle.com/cuenta/entrar".into()),
+        "dejatexto" => texto("Comprar cables HDMI, dos regletas y pilas AA para el mando de la sala.", false),
+        "dejaclave" => texto("muestra-sin-valor", true),
+        _ => Oferta::Archivos(
+            archivos.iter().map(|(n, t)| archivos::Archivo { nombre: (*n).into(), tamano: *t }).collect(),
+        ),
+    };
+    let Some(par) = v.huella else { return };
+    v.fichas.entry(par).or_default().ya_recibio =
+        !["quiereprimera", "quieremezclalarga"].contains(&estado);
+    let envio = envios::Vista {
+        n: 1,
+        par,
+        sale: false,
+        oferta: Arc::new(oferta),
+        prohibidos: match estado {
+            "quierenoesta" => 0b10,
+            "quieremezclalarga" => 0b100,
+            "quiereninguno" => 0b1,
+            _ => 0,
+        },
+        aceptados: 0,
+        fase: if archivos.is_empty() { Fase::ALaVista } else { Fase::Preguntando },
+        resultados: vec![None; archivos.len()],
+        van: 0,
+        total: 0,
+        por_segundo: 0,
+        lento: false,
+        queda: None,
+    };
+    let para_contestar = (!archivos.is_empty()).then_some(Duration::from_secs(47));
+    v.envio.envio = Some(EnMarcha { envio, para_contestar, nombres: Default::default(), antes: (0, 0), por_repetir: 0 });
+}
+
+/// Una captura de mentira: unas ventanas sobre un fondo.
+fn captura() -> Imagen {
+    let (width, height) = (1920u32, 1080u32);
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let punto = match (x, y) {
+                (200..=1100, 150..=190) => [0x2c, 0x5a, 0x8c, 0xff],
+                (200..=1100, 191..=800) => [0xf2, 0xf2, 0xf2, 0xff],
+                (900..=1700, 400..=430) => [0x8c, 0x3a, 0x2c, 0xff],
+                (900..=1700, 431..=980) => [0x24, 0x24, 0x24, 0xff],
+                _ => [0x10, (0x30 + y / 12) as u8, (0x50 + x / 16) as u8, 0xff],
+            };
+            rgba.extend(punto);
+        }
+    }
+    let png = egui::IconData { rgba, width, height }.to_png_bytes().expect("se escribe en PNG");
+    Imagen(Arc::new(png))
+}
+
+/// Lo que la persona da para enviar y hay que confirmar, o no puede salir.
+fn por_confirmar(estado: &str) -> Lista {
+    let archivos = |cuales: &[(&str, u64)]| {
+        Oferta::Archivos(cuales.iter().map(|(n, t)| archivos::Archivo { nombre: (*n).into(), tamano: *t }).collect())
+    };
+    let fotos = [("Playa.jpg", 4_200_000), ("Recibo.jpg", 3_100_000), ("Pizarra.jpg", 5_100_000)];
+    let muchas: Vec<String> = (1..=18).map(|n| format!("IMG_20271226_1504{n:02}.jpg")).collect();
+    let varios: Vec<(&str, u64)> = muchas
+        .iter()
+        .map(|n| (n.as_str(), 6_100_000))
+        .chain([("Presupuesto.pdf", 2_400_000), ("Acta.docx", 300_000), ("Paseo.mp4", 86_000_000)])
+        .collect();
+    let texto = |texto: &str, privado| Oferta::Texto { texto: texto.into(), privado };
+    let oferta = match estado {
+        "enviafotos" => archivos(&fotos),
+        "enviamuchos" => archivos(&varios),
+        "enviaprograma" => archivos(&[("ajustes.apk", 2_100_000)]),
+        "enviafuera" => archivos(&fotos[..2]),
+        "enviaenlace" | "enviaurl" => Oferta::Enlace("https://www.youtube.com/watch?v=a1B2c3D4e5F".into()),
+        "enviatexto" => texto("Comprar cables HDMI, dos regletas y pilas AA para el mando de la sala.", false),
+        "enviaclave" => texto("muestra-sin-valor", true),
+        _ => archivos(&[("Captura.png", 1_800_000)]),
+    };
+    let fuera = |nombre: &str, por| Fuera { nombre: nombre.into(), por };
+    let nada = |nombre, por| vec![fuera(nombre, por)];
+    let fuera = match estado {
+        "enviafuera" => vec![
+            fuera("Viajes", PorQue::Carpeta),
+            fuera("Juego.lnk", PorQue::AccesoDirecto),
+            fuera("Página.url", PorQue::EsEnlace),
+            fuera("Consola.lnk", PorQue::AccesoDirecto),
+        ],
+        "noescarpeta" => nada("Viajes", PorQue::Carpeta),
+        "noesacceso" => nada("Juego.lnk", PorQue::AccesoDirecto),
+        "noesenlace" => nada("Página.url", PorQue::EsEnlace),
+        "noestipo" => nada("Mar.theme", PorQue::EsteTipo),
+        "noesleido" => nada("Playa.jpg", PorQue::NoSeLeyo),
+        "noesgrande" => nada("Vacaciones.mp4", PorQue::MuyGrande),
+        "noespeso" => nada("", PorQue::PesanMucho),
+        "noescien" => nada("", PorQue::Demasiados),
+        "noesclave" => nada("", PorQue::ClaveLarga),
+        "noesnada" => nada("", PorQue::NadaCopiado),
+        "noesocupado" => nada("", PorQue::PortapapelesOcupado),
+        _ => Vec::new(),
+    };
+    Lista {
+        oferta: (!estado.starts_with("noes")).then(|| Arc::new(oferta)),
+        fuera: Arc::new(fuera),
+        captura: (estado == "enviacaptura").then(captura),
+        de_url: estado == "enviaurl",
+        para: None,
+    }
+}
+
+/// Lo que dice el pie mientras va, y cómo acaba.
+fn en_el_pie(estado: &str, v: &mut Vista) {
+    let Some(par) = v.huella else { return };
+    // Con `llega` delante, es del celular a la PC.
+    let sale = !estado.starts_with("piellega");
+    let nombres = match estado {
+        "piellegaantivirus" | "piellegaprograma" | "piellegaquitado" | "piellegasinmarca" => vec!["ajustes.exe"],
+        "piellegaotro" => vec!["Presupuesto de la obra.pdf"],
+        "piellegarepetido" => vec!["Playa.jpg"],
+        "piemitad" => vec!["Playa.jpg"; 100],
+        _ => vec!["Playa.jpg", "Recibo.jpg", "Pizarra.jpg"],
+    };
+    let todos = nombres.len();
+    let fin = |con| Fase::Fin(Final::Contesto(con));
+    let fase = match estado {
+        "pieacepta" => Fase::Esperando,
+        "pieenviando" | "pielento" | "piecerrar" => Fase::Pasando(0),
+        "piellegando" => Fase::Pasando(2),
+        "piellegaantivirus" => Fase::Guardando(0),
+        "pienadie" | "piellegaquiso" => fin(Respuesta::NadieContesto),
+        "pierechazo" => fin(Respuesta::Rechazado),
+        "pienoalavista" => fin(Respuesta::NoALaVista),
+        "pieocupado" => fin(Respuesta::Ocupado),
+        "pienorecibe" => fin(Respuesta::NoRecibo),
+        "pieenpausa" => fin(Respuesta::EnPausa(600)),
+        "piesinespacio" => fin(Respuesta::SinEspacio(2_100_000_000)),
+        "piecorte" | "piemitad" => Fase::Fin(Final::SinAvance),
+        "piecancelaron" => Fase::Fin(Final::Cancelado { por_mi: false }),
+        "pieotro" => Fase::Fin(Final::Corte(Some(Corte::Reemplazado))),
+        _ => Fase::Fin(Final::Listo),
+    };
+    let mut resultados = vec![None; todos];
+    match estado {
+        "piemitad" => resultados[..62].fill(Some(Resultado::Guardado)),
+        "piellegaquitado" => resultados.fill(Some(Resultado::Antivirus)),
+        "piellegasinmarca" => resultados.fill(Some(Resultado::SinProteger)),
+        "piellegasindejar" => resultados.fill(Some(Resultado::NoLoDejo)),
+        "piellegalleno" => resultados.fill(Some(Resultado::SinEspacio)),
+        "piesinleer" => resultados.fill(Some(Resultado::NoSeLeyo)),
+        _ if fase == Fase::Fin(Final::Listo) => resultados.fill(Some(Resultado::Guardado)),
+        _ => {}
+    }
+    if estado == "piealgunos" {
+        resultados[2] = Some(Resultado::Fallo);
+    }
+    let por_repetir = match estado {
+        "pienadie" | "pienoalavista" | "pieocupado" | "piecorte" | "piesinleer" => 3,
+        "piealgunos" => 1,
+        "piemitad" => 38,
+        _ => 0,
+    };
+    let envio = envios::Vista {
+        n: 1,
+        par,
+        sale,
+        oferta: Arc::new(Oferta::Archivos(
+            nombres.iter().map(|n| archivos::Archivo { nombre: (*n).into(), tamano: 4_000_000 }).collect(),
+        )),
+        prohibidos: 0,
+        aceptados: (1 << todos) - 1,
+        fase,
+        resultados,
+        van: if estado == "piellegando" { 64 } else { 42 },
+        total: 100,
+        por_segundo: 0,
+        lento: estado == "pielento",
+        queda: None,
+    };
+    let otro = match estado {
+        "piellegaotro" => Some("Presupuesto de la obra (2).pdf"),
+        "piellegarepetido" => Some("Playa (2).jpg"),
+        _ => None,
+    };
+    let nombres = otro.map(|n| (0, n.to_string())).into_iter().collect();
+    v.envio.envio = Some(EnMarcha { envio, para_contestar: None, nombres, antes: (0, 0), por_repetir });
+}
+
+/// Dónde toca la mano: el botón del pie, «Ver la lista» o el «Ver» de la clave.
+fn toca_en(estado: &str) -> Option<egui::Pos2> {
+    match estado {
+        "enviacaja" | "enviacaja130" | "enviacajatuya" => Some(egui::pos2(548.0, 470.0)),
+        "enviamuchoslista" => Some(egui::pos2(90.0, 288.0)),
+        "enviaclaveabierta" => Some(egui::pos2(385.0, 248.0)),
+        _ => None,
+    }
+}
+
+/// La ventana con lo que haría la mano: tocar algo o tenerlo cogido encima.
+struct ConMano {
+    ventana: Ventana,
+    estado: String,
+    desde: Instant,
+    tocado: u8,
+}
+
+impl eframe::App for ConMano {
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        self.ventana.clear_color(visuals)
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.ventana.logic(ctx, frame);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.ventana.ui(ui, frame);
+    }
+
+    /// Las teclas de copiar no se atienden: la muestra no lee el portapapeles.
+    fn raw_input_hook(&mut self, _: &egui::Context, entrada: &mut egui::RawInput) {
+        // Lo pedido sale a los 2 s.
+        if self.desde.elapsed() < Duration::from_millis(2500) {
+            return;
+        }
+        if self.estado.starts_with("enviasuelta") {
+            let path = Some(std::env::temp_dir().join("rustwaves-muestra").join("Vacaciones.mp4"));
+            entrada.hovered_files = vec![HoveredFile { path, ..Default::default() }];
+        } else if let Some(pos) = toca_en(&self.estado).filter(|_| self.tocado < 3) {
+            // Ahí, y después lejos.
+            let boton = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            entrada.events = match self.tocado {
+                0 => vec![Event::PointerMoved(pos), boton(true)],
+                1 => vec![boton(false)],
+                _ => vec![Event::PointerGone],
+            };
+            self.tocado += 1;
+        }
+    }
+}
+
 fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
+    let suyo = estado.trim_end_matches("130").trim_end_matches("tuya");
+    v.envio.no_salio = match suyo {
+        "nosaleconexion" => Some(NoSale::SinConexion),
+        "nosaleviejo" => Some(NoSale::NoSabe),
+        "nosaleocupado" => Some(NoSale::Ocupado),
+        _ => None,
+    };
+    if suyo.starts_with("noes") || suyo.starts_with("envia") && !["enviacaja", "enviasuelta"].contains(&suyo) {
+        v.envio.lista = Some(por_confirmar(suyo.trim_end_matches("lista").trim_end_matches("abierta")));
+        return;
+    }
+    if suyo == "esperaenvio" {
+        return en_el_pie("pieenviando", v);
+    }
+    if suyo.starts_with("pie") {
+        return en_el_pie(suyo, v);
+    }
+    if estado.starts_with("quiere") || estado.starts_with("deja") && !estado.starts_with("dejade") {
+        return llega_un_envio(estado.trim_end_matches("130"), v);
+    }
     match estado {
         "dejadeoir" => (v.parlante, v.oido) = (false, false),
         "dejadellegar" => v.llegada = Llegada::Cortado,
@@ -534,6 +862,8 @@ fn main() -> Result<(), eframe::Error> {
         "letrasguardada" | "partesguardada" => &format!("{TUYA}en-su-lugar=equipo\n"),
         "letrasserifa" => "estilo=serifa\n",
         "mudada150" | "perdidabusca150" => "tamano=150\n",
+        _ if estado.ends_with("130") => "tamano=130\n",
+        _ if estado.ends_with("tuya") => TUYA,
         _ => "",
     };
     // Ajustes aparte, para no tocar los de la persona.
@@ -584,8 +914,9 @@ fn main() -> Result<(), eframe::Error> {
         _ => None,
     };
     let novedad = buscada(&estado);
-    let en_acerca = ["acerca", "nueva","aldia", "buscando", "sincomprobar", "bajando", "instalando", "hecho", "volvio"]
-        .contains(&estado.as_str());
+    let en_acerca =
+        ["acerca", "nueva", "aldia", "buscando", "sincomprobar", "bajando", "instalando", "hecho", "volvio", "esperaenvio"]
+            .contains(&estado.as_str());
     // Si se pide la lista, y por cuál se pregunta.
     let lista = match estado.as_str() {
         "celulares" | "noguardo" | "noolvido" | "ninguno" | "celularesbateria" | "celularescargando" | "celularesbaja"
@@ -624,6 +955,9 @@ fn main() -> Result<(), eframe::Error> {
                 }
                 pasar_a(&estado, &mut cerrojo(&vista), &mezcla);
                 ctx.request_repaint_of(ViewportId::ROOT);
+                if estado.starts_with("piecerrar") {
+                    ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+                }
             });
             let mut ventana = Ventana::nueva(cc, fuente, carpeta, pestana).con_busqueda(Box::new(Buscada(novedad)));
             if en_acerca {
@@ -649,6 +983,9 @@ fn main() -> Result<(), eframe::Error> {
             #[cfg(windows)]
             if estado_inicial.starts_with("menu") {
                 ventana = ventana.con_el_menu(pc::bandeja::lugar((1000, 800)));
+            }
+            if toca_en(&estado_inicial).is_some() || estado_inicial.starts_with("enviasuelta") {
+                return Ok(Box::new(ConMano { ventana, estado: estado_inicial, desde: Instant::now(), tocado: 0 }));
             }
             Ok(Box::new(match (hoja, lista) {
                 (Some(hoja), _) => ventana.en_ajustes(hoja),

@@ -27,8 +27,9 @@ Free and open source. No accounts, no ads and no cloud.</p>
   <a href="#download">Download</a> ·
   <a href="#use">Use</a> ·
   <a href="#your-pcs-sound-on-the-phone">Speaker</a> ·
-  <a href="#your-phones-sound-on-the-pc">Send</a> ·
+  <a href="#your-phones-sound-on-the-pc">Send sound</a> ·
   <a href="#control-your-pcs-music">Control</a> ·
+  <a href="#send-files-photos-and-links">Files</a> ·
   <a href="#if-the-connection-drops">Reconnect</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#security-and-privacy">Security</a> ·
@@ -43,7 +44,7 @@ Free and open source. No accounts, no ads and no cloud.</p>
   <a href="https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/rustwaves.apk"><img src="docs/imagenes/boton-android-en.svg" width="272" alt="Download for Android"></a>
 </p>
 
-Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC receives it as one more microphone. You can also hear your PC's sound on the phone, or your phone's sound on the PC. And you run the PC's music from the phone: pause, change songs, move through them and turn the volume up or down. It works the other way too: from the PC you pause the phone's music, change songs and move its volume.
+Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC receives it as one more microphone. You can also hear your PC's sound on the phone, or your phone's sound on the PC. And you run the PC's music from the phone: pause, change songs, move through them and turn the volume up or down. It works the other way too: from the PC you pause the phone's music, change songs and move its volume. And between the two you pass files, photos, links and text.
 
 <p align="center">
   <img src="docs/imagenes/voice.png" width="72%" alt="RustWaves window with a voice coming in">
@@ -70,9 +71,9 @@ Talk into your phone and Discord, WhatsApp, Meet, Zoom or any program on the PC 
 
 | Phone | What was tested | PC |
 | :--- | :--- | :--- |
-| Samsung Galaxy S26 Ultra | Everything: microphone, speaker and sending | Windows 11 LTSC |
+| Samsung Galaxy S26 Ultra | Everything: microphone, speaker, sending the sound and passing files | Windows 11 LTSC |
 | Honor X6 | Works | Windows 11 Pro |
-| Samsung Galaxy S25 FE | Everything: microphone, speaker and sending | Windows 11 LTSC |
+| Samsung Galaxy S25 FE | Microphone, speaker and sending the sound | Windows 11 LTSC |
 
 Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm/RustWaves/issues), whether it works or not.
 
@@ -87,14 +88,15 @@ Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm
 5. **To hear the phone on the PC:** on the phone, pick **Send** above that same button and tap it.
 6. **To run the PC's music:** on the PC, turn on **Can control this PC** in the **Phones** tab; on the phone, tap the disc next to your PC.
 7. **To run the phone's music:** on the phone, turn on **Control my music** in Settings › **From the PC**; on the PC, use the buttons in **Speaker**.
+8. **To send files, photos or links:** on the phone, tap the disc next to your PC or use **Share** in another app; on the PC, press **Send to phone** or drag them onto the window. Files are accepted on the other device.
 
 > [!TIP]
-> With both on, wear headphones on the phone to avoid echo. No Wi-Fi? [Connect them by cable](#no-wi-fi-by-usb-cable).
+> With the microphone and the speaker on, wear headphones on the phone to avoid echo. No Wi-Fi? [Connect them by cable](#no-wi-fi-by-usb-cable).
 
 <p align="center">
   <picture>
     <source media="(max-width: 640px)" srcset="docs/imagenes/flujo-en-movil.svg">
-    <img src="docs/imagenes/flujo-en.svg" width="720" alt="From installing to using: same Wi-Fi, pair once with the QR code and, once connected, turn on the microphone, the speaker or sending the phone's sound; what each one lets you choose and what turns it off">
+    <img src="docs/imagenes/flujo-en.svg" width="720" alt="From installing to using: same Wi-Fi, pair once with the QR code and, once connected, turn on the microphone, the speaker or sending the phone's sound, what each one lets you choose and what turns it off; and send files, photos and links both ways">
   </picture>
 </p>
 
@@ -140,6 +142,24 @@ Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm
 - **You start the music on the phone.** YT Music without Premium goes silent when it is no longer on screen: there, only the volume moves.
 - Both need 0.6.5 or later; to see what is playing, 0.6.6.
 
+## Send files, photos and links
+
+<p align="center">
+  <img src="docs/imagenes/files.png" width="72%" alt="RustWaves window with the question before saving what the phone sends">
+  <img src="docs/imagenes/files-phone.png" width="21%" alt="The same question on the phone, when the PC sends">
+</p>
+
+- **From the phone:** tap the disc next to your PC and, under **Files and links**, pick photos, files, a photo you take right there or **What I copied**. From another app too, with **Share** › RustWaves.
+- **From the PC:** press **Send to phone**, drag onto the window or press Ctrl + V, also with a screenshot. On Windows, from the menu of the icon next to the clock as well.
+- **Whoever receives decides:** no file is saved without **Accept**, and there are 60 s to do it. It goes to **Downloads › RustWaves**, without replacing another, and RustWaves never opens it by itself.
+- **Programs** go through too, with a separate warning. So does a type of file RustWaves does not know. Shortcuts do not go through.
+- **A link or a short text** does not ask: it shows on the other device, and you decide whether to open or copy it. It is not saved.
+- **The sound goes first:** if voice or music is passing at the same time, the file goes slower.
+- Up to 100 files at a time, 2 GB each and 4 GB in total. Both need 0.7.0.
+
+> [!NOTE]
+> This is not the same as **Send**, above the speaker button: that one sends [the phone's sound](#your-phones-sound-on-the-pc).
+
 ## If the connection drops
 
 <p align="center">
@@ -172,7 +192,8 @@ The island can never turn the microphone on. The two apps talk inside your PC, w
 > [!WARNING]
 > Tried only inside Windows (WSL, Ubuntu 22.04), where a real phone paired and its voice reached the microphone. Nobody has tried it yet on a real Linux PC.
 
-- **Microphone only:** your phone's voice reaches your apps. The speaker and the control of the PC's music are Windows only for now. The phone's sound on the PC and the buttons for its music are untested on Linux.
+- **What was tried is the microphone:** your phone's voice reaches your apps. The speaker and the control of the PC's music are Windows only for now. The phone's sound on the PC, the buttons for its music and sending files are untested on Linux.
+- **To send files** you drag them onto the window: there is no button to pick them, no Ctrl + V and no notifications. What arrives carries no mark and goes through no antivirus, and a text is saved instead of copied.
 - No VB-CABLE: RustWaves creates a microphone called **RustWaves** while it is open. It needs PipeWire or PulseAudio.
 - Install the `.deb` with `sudo apt install ./RustWaves-linux-x64.deb`, or extract the `.tar.gz` and follow its `LEEME.txt`.
 - With a firewall on, open UDP port 47800 to your local network only.
@@ -187,6 +208,7 @@ The island can never turn the microphone on. The two apps talk inside your PC, w
 | 📲 **Send** | The phone's sound on the PC, everything or only the apps you pick |
 | 🎵 **Control the PC** | Pause, song, position and volume of the PC's music, from the phone (Windows) |
 | ⏯️ **Control the phone** | Pause, song and volume of the phone's music, from the PC. On Windows, also with the media keys |
+| 📁 **Files and links** | Files, photos, programs, links and text, from the phone to the PC and back. Files are saved only if you accept them |
 | 🔌 **By cable** | Without Wi-Fi, over USB, with a page that guides you |
 | 〰️ **Live waves** | Bass, mids and treble drawn from what is really sounding, on both screens |
 | 🎧 **Choose the microphone** | The phone's, a wired one or, from Android 12, your Bluetooth headset |
@@ -207,7 +229,7 @@ The island can never turn the microphone on. The two apps talk inside your PC, w
 
 ## How it works
 
-Your voice, the PC's sound, the phone's sound and the music control travel over the same encrypted link.
+Your voice, the PC's sound, the phone's sound, the music control and the files travel over the same encrypted link.
 
 **Your voice, from the phone to the PC**
 
@@ -254,6 +276,15 @@ Your voice, the PC's sound, the phone's sound and the music control travel over 
   </picture>
 </p>
 
+**A file, in either direction**
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/imagenes/archivos-en-movil.svg">
+    <img src="docs/imagenes/archivos-en.svg" width="720" alt="Where a file goes: the sender picks and confirms it, and only its name and size go first; the receiver has 60 seconds to accept it; then it travels encrypted and is saved in Downloads › RustWaves, on Windows with the mark that it came from outside, and it does not open by itself">
+  </picture>
+</p>
+
 **Finding your PC after a drop**
 
 <p align="center">
@@ -274,12 +305,14 @@ Your voice, the PC's sound, the phone's sound and the music control travel over 
 
 ## Security and privacy
 
-- **The sound, the controls and everything the two devices tell each other are encrypted** (TLS 1.3), and only paired devices get in.
+- **The sound, the controls, the files and everything the two devices tell each other are encrypted** (TLS 1.3), and only paired devices get in.
 - **The microphone only turns on with a tap on the phone.** The PC cannot turn it on.
 - **The PC's sound only goes to your paired phone** and starts off; it only carries on by itself after a drop of under 30 s, if you were already hearing it.
-- **The phone's sound is only sent when you tap Send,** and only to your paired PC. The PC cannot turn it on or choose what is sent; it can only stop it.
+- **The phone's sound is only sent when you tap the speaker button with Send picked,** and only to your paired PC. The PC cannot turn it on or choose what is sent; it can only stop it.
 - **The phone only controls the PC's music if you allow it on the PC.** The permission covers music and volume, nothing else. Without it, the PC does not even send the titles.
 - **The PC only controls the phone's music if you allow it on the phone.** It covers pause, song change and volume, and only for that PC. The phone tells whether something is playing, its volume, the name of the app and, with Spotify, the song; the waves are six numbers, not the sound. None of it leaves your network.
+- **No file is saved unless you accept it on the device that receives it.** After three refusals in a row, that device stops asking for 10 min. If you do not want to receive, turn it off on the PC, in **Phones**, and on the phone, in Settings › **From the PC**.
+- **On Windows, what arrives is marked as coming from outside,** like what you download from the internet; on a disk that does not take that mark, a program is not saved. Programs, compressed files, documents with macros and unknown types are handed to Windows so your antivirus can look at them. None of that promises a file is harmless: save only what you expect.
 - **To find your PC, the phone asks for its name on whatever Wi-Fi it is on,** away from home too. That question is not encrypted: anyone on that Wi-Fi can see your PC's name. Only the paired PC gets in: its fingerprint is checked.
 - **They tell each other only what is needed, encrypted:** the PC, its name, its addresses on your network, how long it has been on and when it slept; and each one, its battery. The phone also tells the name and battery of the devices connected to it, never their address: only if you tap **See battery** and, from Android 12 on, give permission. It never leaves your network.
 - **No audio is recorded** and the PC does not listen outside the local network.
@@ -303,7 +336,7 @@ Keep RustWaves open on the phone and tap the speaker. If the PC is playing throu
 
 <details><summary><b>Does it work over the internet?</b></summary>
 
-No. Phone and PC must be on the same router or joined by a USB cable, and no sound ever leaves your network.
+No. Phone and PC must be on the same router or joined by a USB cable, and neither the sound nor the files leave your network.
 
 </details>
 
@@ -338,6 +371,12 @@ On the phone, turn on **Control my music** in Settings › **From the PC**. Both
 
 </details>
 
+<details><summary><b>I can't send a file</b></summary>
+
+Both need version 0.7.0 and to be connected: open RustWaves on the phone. The receiving device has 60 s to accept; if the PC is locked, it answers that nobody is there. If it says it doesn't receive, turn it on in **Phones** (PC) or in Settings › **From the PC** (phone). Only one transfer runs at a time. If it is cut off, what already arrived stays, and **Send the rest** sends what is missing. Send a folder as a `.zip`.
+
+</details>
+
 <details><summary><b>What do I need?</b></summary>
 
 - A PC with Windows 11 (Linux x64 is experimental).
@@ -350,7 +389,7 @@ On the phone, turn on **Control my music** in Settings › **From the PC**. Both
 
 <details><summary><b>How big is it and what does it use?</b></summary>
 
-The Windows program weighs about 12 MB. Single readings on one PC:
+The Windows program weighs about 13 MB. Single readings on one PC:
 
 | Situation on the PC | Memory | Processor |
 | :--- | :--- | :--- |
@@ -403,6 +442,7 @@ cargo build --release --locked -p pc
 - If the PC changes address on a network that does not let the phone look for it by name, you have to scan the code again. The phone remembers the last four.
 - It does not control the music of a Linux PC.
 - It does not show the cover of what is playing on the phone, nor let you move through the song. The title, only with Spotify.
+- It does not send folders, does not resume a file cut off halfway, keeps no history of transfers and does not accept files without asking.
 - On Linux there is no speaker, and it is untested on a real PC.
 - Tested only on Windows 11 and on [these phones](#tested-phones).
 

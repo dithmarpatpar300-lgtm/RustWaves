@@ -3,8 +3,9 @@
 //! una de estas pruebas falla, lo que está mal es el cambio, no la prueba.
 
 use enlace::aparatos::{Aparato, Bateria, DeEstaPc, Estuche, Falta, Suspension};
+use enlace::archivos::{Archivo, Oferta, Respuesta};
 use enlace::estado::{
-    App, CAP_BATERIAS, CAP_MEJORAS, CAP_MI_MUSICA, CAP_VOLUMEN, Clase, Escucha, Mensaje, Mic, Modo, Pedido,
+    App, CAP_BATERIAS, CAP_ENVIAR, CAP_MEJORAS, CAP_MI_MUSICA, CAP_VOLUMEN, Clase, Escucha, Mensaje, Mic, Modo, Pedido,
 };
 use enlace::voz::Voz;
 
@@ -127,4 +128,44 @@ fn los_avisos_de_la_0_6_4() {
     let sola = DeEstaPc { encendida: 9, suspension: None, nombre: String::new(), direcciones: Vec::new() };
     comprobar(&bytes, Mensaje::DeEstaPc(sola));
     assert_eq!((CAP_MI_MUSICA, CAP_BATERIAS), (64, 128));
+}
+
+/// La 0.7.0: lo que se ofrece por el canal de un envío y lo que se contesta.
+#[test]
+fn las_ofertas_y_las_respuestas_de_la_0_7_0() {
+    let archivo = |nombre: &str, tamano| Archivo { nombre: nombre.into(), tamano };
+    let lista = [&[2][..], &[0, 0, 0, 0, 0, 0, 1, 2, 9], b"Playa.jpg", &[0, 0, 0, 0, 0, 0, 0, 0, 5], b"a.txt"].concat();
+    for (clase, cuerpo, oferta) in [
+        (1, &lista[..], Oferta::Archivos(vec![archivo("Playa.jpg", 258), archivo("a.txt", 0)])),
+        (2, &[1, 0xC3, 0xB1, b'u'], Oferta::Texto { texto: "ñu".into(), privado: true }),
+        (3, b"\0https://a.pe/", Oferta::Enlace("https://a.pe/".into())),
+    ] {
+        let bytes = [&[clase, 0, 0, 0, cuerpo.len() as u8][..], cuerpo].concat();
+        assert_eq!(oferta.codificar(), Some(bytes), "{oferta:?}");
+        assert!(Oferta::leer(clase, cuerpo) == Some(oferta));
+    }
+
+    // El código, el dato (8) y un bit por archivo aceptado (16).
+    let mut acepta = [0; 25];
+    (acepta[21], acepta[24]) = (8, 5);
+    let mut pausa = [0; 25];
+    (pausa[0], pausa[7], pausa[8]) = (6, 2, 88);
+    for (bytes, respuesta) in [(acepta, Respuesta::Acepta(1 << 27 | 0b101)), (pausa, Respuesta::EnPausa(600))] {
+        assert_eq!(respuesta.codificar(), bytes);
+        assert_eq!(Respuesta::leer(&bytes), Some(respuesta));
+    }
+    for (codigo, respuesta) in [
+        (1, Respuesta::Recibido),
+        (2, Respuesta::Rechazado),
+        (3, Respuesta::NadieContesto),
+        (4, Respuesta::Ocupado),
+        (5, Respuesta::NoRecibo),
+        (7, Respuesta::SinEspacio(0)),
+        (8, Respuesta::NoALaVista),
+        (9, Respuesta::NoValida),
+        (10, Respuesta::NoEntiendo),
+    ] {
+        assert_eq!(respuesta.codificar()[0], codigo);
+    }
+    assert_eq!(CAP_ENVIAR, 256);
 }

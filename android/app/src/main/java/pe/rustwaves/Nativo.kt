@@ -442,4 +442,82 @@ object Nativo {
      * primero [obedeceVolumen] con el que quedó y después esto.
      */
     external fun obedeceResultado(id: Long, encargo: Long, hecho: Boolean)
+
+    // --- Enviar y recibir archivos, textos y enlaces. Hay un solo envío a la vez en toda la app, y no es de ningún cliente:
+    // sobrevive a la conexión. Un número de envío que ya no existe no hace nada. ---
+
+    /** En [traspasoPresentar]: que conteste la persona. */
+    const val TRASPASO_PREGUNTAR = -1
+
+    /** Lo que devuelve [traspasoSiguiente] cuando no es un archivo. */
+    const val TRASPASO_ESPERA = -1
+    const val TRASPASO_FIN = -2
+
+    /** Si se recibe de esa PC, que va como la da [pcGuardada]. Antes de abrir su cliente. Sin decirlo, sí. */
+    external fun traspasoPermitir(pc: String, recibe: Boolean)
+
+    /** 0, se puede enviar; si no, por qué: el número de [NoSalio], desde 1. */
+    external fun traspasoPuede(id: Long): Int
+
+    /** El número del envío, desde 1; si no salió, el porqué de [traspasoPuede] en negativo. */
+    external fun traspasoOfrecer(nombres: Array<String>, tamanos: LongArray): Int
+
+    /** Igual. Si todo el texto es un enlace y no es `privado`, va como enlace. Hasta 1000 letras. */
+    external fun traspasoOfrecerTexto(texto: String, privado: Boolean): Int
+
+    /** Los que se aceptan, por su índice; `null` lo rechaza. */
+    external fun traspasoContestar(n: Int, aceptados: IntArray?)
+
+    external fun traspasoCancelar(n: Int)
+
+    /** Olvida lo que ya acabó, o el enlace o el texto que está a la vista. */
+    external fun traspasoVisto(n: Int)
+
+    /** El envío que hay, para [VistaTraspaso.de]; vacío, ninguno. No espera a nada: vale desde la pantalla. */
+    external fun traspasoVer(): ByteArray
+
+    /**
+     * Bloquea su hilo hasta que [traspasoVer] enseñe otra cosa que cuando se devolvió `visto` (0, la primera vez). El avance
+     * no cuenta. [SIN_CLIENTE], ese cliente ya se cerró. Nunca en el hilo principal.
+     */
+    external fun traspasoEsperar(id: Long, visto: Long): Long
+
+    /** Qué es un archivo aquí, por su nombre ya limpio: el número de [TipoTraspaso]. */
+    external fun traspasoTipo(nombre: String): Int
+
+    /** Si un texto iría como enlace, y cómo se enseña: para [ContenidoTraspaso.de]. */
+    external fun traspasoMirarTexto(texto: String): ByteArray
+
+    /** La dirección que guarda un `.url`, para enviarla como texto; vacío si no la hay. */
+    external fun traspasoDeUrl(contenido: ByteArray): String
+
+    /**
+     * Contesta a [FaseTraspaso.Mirando], antes de 5 s: [TRASPASO_PREGUNTAR] o el número de una [RespuestaTraspaso], con los
+     * bytes que faltan en `dato`.
+     */
+    external fun traspasoPresentar(n: Int, no: Int, dato: Long)
+
+    /**
+     * Bloquea su hilo hasta que haya algo que hacer: en los 8 bits bajos, el índice del archivo que toca leer o escribir;
+     * [TRASPASO_ESPERA], se vuelve a preguntar; [TRASPASO_FIN], ya nada. Cada archivo se da una vez.
+     */
+    external fun traspasoSiguiente(n: Int): Int
+
+    /** Lee y envía. Bloquea su hilo. El descriptor (`detachFd`) pasa a ser de Rust, que lo cierra siempre. */
+    external fun traspasoLeer(n: Int, i: Int, fd: Int): Boolean
+
+    /** Lo mismo con algo que no está en el disco. */
+    external fun traspasoLeerDeMemoria(n: Int, i: Int, bytes: ByteArray): Boolean
+
+    /** No se pudo abrir para enviarlo. */
+    external fun traspasoNoSeLeyo(n: Int, i: Int)
+
+    /**
+     * Escribe según llega y vuelve con el archivo cerrado. Bloquea su hilo. El descriptor pasa a ser de Rust. Devuelve el
+     * número del [ResultadoTraspaso]: con otro que [ResultadoTraspaso.Guardado] hay que borrarlo.
+     */
+    external fun traspasoEscribir(n: Int, i: Int, fd: Int): Int
+
+    /** Cómo quedó uno recibido, siempre: `Guardado`, solo con el archivo ya en su sitio. */
+    external fun traspasoGuardado(n: Int, i: Int, como: Int)
 }

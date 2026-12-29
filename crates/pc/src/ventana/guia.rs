@@ -15,8 +15,7 @@ pub(super) const RECORRIDO: &str = "https://github.com/dithmarpatpar300-lgtm/Rus
 
 /// Abre una dirección en el navegador de la persona.
 pub(super) fn abrir_web(direccion: &str) {
-    let con = if cfg!(windows) { "explorer" } else { "xdg-open" };
-    let _ = std::process::Command::new(con).arg(direccion).spawn();
+    crate::plataforma::abrir_enlace(direccion);
 }
 
 /// Cómo va un paso.

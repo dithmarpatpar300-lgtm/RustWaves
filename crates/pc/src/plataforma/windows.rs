@@ -2,7 +2,11 @@
 //! direcciones; proteger la clave; el fondo translúcido de la ventana, abrirse
 //! al iniciar sesión, el portapapeles y avisar de un fallo sin consola.
 
+mod abrir;
+pub mod adjunto;
 mod fuentes;
+pub mod portapapeles;
+pub mod selector;
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -13,7 +17,7 @@ use std::sync::{OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HLOCAL, HWND, LPARAM, LRESULT, LocalFree, WPARAM};
+use windows::Win32::Foundation::{HLOCAL, HWND, LPARAM, LRESULT, LocalFree, WPARAM};
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::Graphics::Dwm::{
     DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWINDOWATTRIBUTE,
@@ -25,14 +29,16 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
 };
-use windows::Win32::Storage::FileSystem::{FILE_FLAGS_AND_ATTRIBUTES, MOVEFILE_WRITE_THROUGH, MoveFileExW};
-use windows::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW};
-use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::Win32::Storage::FileSystem::{
+    FILE_FLAGS_AND_ATTRIBUTES, GetDiskFreeSpaceExW, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+};
+use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+};
+use windows::Win32::System::RemoteDesktop::{
+    WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK, WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW, WTSSessionInfoEx,
 };
 use windows::Win32::System::SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW, GetTickCount64};
 use windows::Win32::System::Threading::{GetCurrentThreadId, SetProcessShutdownParameters};
@@ -49,6 +55,7 @@ use cpal::traits::DeviceTrait;
 use crate::fichas::Fecha;
 use crate::ventana::ESCONDIDO;
 
+pub use self::abrir::*;
 pub use self::fuentes::*;
 
 /// El icono que Windows enseña para ese programa: su lado y sus puntos en RGBA.
@@ -450,28 +457,38 @@ pub const COPIA: bool = true;
 /// Deja `texto` en el portapapeles de Windows. `false` si no se pudo: otro
 /// programa lo puede tener abierto.
 pub fn copiar(texto: &str) -> bool {
-    let letras: Vec<u16> = texto.encode_utf16().chain([0]).collect();
-    // SAFETY: el bloque tiene sitio para `letras` entero. Si Windows lo acepta
-    // pasa a ser suyo; si no, se libera aquí.
+    portapapeles::copiar_con(texto, false)
+}
+
+/// La carpeta Descargas de la persona, donde la tenga puesta.
+pub fn descargas() -> Option<PathBuf> {
+    paquete::carpeta_conocida(&FOLDERID_Downloads)
+}
+
+/// Lo que la persona puede escribir aún en el disco de esa carpeta, que ya existe.
+pub fn libre(carpeta: &Path) -> Option<u64> {
+    let mut libre = 0;
+    // SAFETY: la cadena y `libre` viven durante la llamada.
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(carpeta.as_os_str()), Some(&mut libre), None, None) }.ok()?;
+    Some(libre)
+}
+
+/// Si la sesión de Windows está bloqueada ahora. Si no se sabe, no.
+pub fn bloqueada() -> bool {
+    estado_de_la_sesion() == Some(WTS_SESSIONSTATE_LOCK)
+}
+
+fn estado_de_la_sesion() -> Option<u32> {
+    let mut datos = PWSTR::null();
+    let mut bytes = 0;
+    // SAFETY: Windows reserva `datos` y dice cuánto mide; se copia y se libera aquí.
     unsafe {
-        if OpenClipboard(None).is_err() {
-            return false;
-        }
-        let puesto = EmptyClipboard().is_ok()
-            && GlobalAlloc(GMEM_MOVEABLE, letras.len() * 2).is_ok_and(|bloque| {
-                let destino = GlobalLock(bloque).cast::<u16>();
-                if !destino.is_null() {
-                    destino.copy_from_nonoverlapping(letras.as_ptr(), letras.len());
-                    let _ = GlobalUnlock(bloque);
-                    if SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(bloque.0))).is_ok() {
-                        return true;
-                    }
-                }
-                let _ = GlobalFree(Some(bloque));
-                false
-            });
-        let _ = CloseClipboard();
-        puesto
+        WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut datos, &mut bytes).ok()?;
+        let entero = !datos.is_null() && bytes as usize >= size_of::<WTSINFOEXW>();
+        let dicho = entero.then(|| datos.0.cast::<WTSINFOEXW>().read_unaligned());
+        WTSFreeMemory(datos.0.cast());
+        // Solo el nivel 1 trae este dato.
+        dicho.filter(|d| d.Level == 1).map(|d| d.Data.WTSInfoExLevel1.SessionFlags as u32)
     }
 }
 
@@ -557,8 +574,6 @@ pub fn al_apagar(devolver: impl Fn() + Send + Sync + 'static) -> Option<isize> {
 
 #[cfg(test)]
 mod pruebas {
-    use windows::Win32::Foundation::HGLOBAL;
-    use windows::Win32::System::DataExchange::GetClipboardData;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use windows::Win32::System::Threading::GetProcessShutdownParameters;
@@ -647,25 +662,13 @@ mod pruebas {
         assert_eq!(apunta_a(&para_abrir(este), este), Some(true));
     }
 
-    fn pegado() -> Option<String> {
-        // SAFETY: se lee mientras el portapapeles está abierto y bloqueado, y
-        // solo hasta el primer cero.
-        unsafe {
-            OpenClipboard(None).ok()?;
-            let leido = GetClipboardData(u32::from(CF_UNICODETEXT.0)).ok().and_then(|dato| {
-                let bloque = HGLOBAL(dato.0);
-                let inicio = GlobalLock(bloque).cast::<u16>();
-                if inicio.is_null() {
-                    return None;
-                }
-                let largo = (0..).take_while(|i| *inicio.add(*i) != 0).count();
-                let texto = String::from_utf16_lossy(std::slice::from_raw_parts(inicio, largo));
-                let _ = GlobalUnlock(bloque);
-                Some(texto)
-            });
-            let _ = CloseClipboard();
-            leido
-        }
+    #[test]
+    fn se_sabe_el_sitio_libre_y_como_esta_la_sesion() {
+        assert!(libre(&std::env::temp_dir()).is_some_and(|b| b > 0));
+        assert_eq!(libre(&std::env::temp_dir().join("rustwaves-no-existe").join("nada")), None);
+        assert!(descargas().is_some_and(|d| d.is_absolute()));
+        // Abierta o bloqueada, según cuándo se corra: que Windows conteste.
+        assert!(estado_de_la_sesion().is_some());
     }
 
     #[test]
@@ -677,14 +680,6 @@ mod pruebas {
         // Sin ruta completa o sin programa se usa la letra.
         assert!(icono_de("explorer.exe").is_none());
         assert!(icono_de(r"C:\no\existe.exe").is_none());
-    }
-
-    /// Pisa el portapapeles de quien la corre: solo a mano (`--ignored`).
-    #[test]
-    #[ignore = "pisa el portapapeles"]
-    fn copiar_llega_al_portapapeles() {
-        assert!(copiar("CABLE Output · ñ"), "no se pudo copiar");
-        assert_eq!(pegado().as_deref(), Some("CABLE Output · ñ"));
     }
 
     /// La biblioteca de ventanas crea otra de 16×16, sin título, en la esquina:

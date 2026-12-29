@@ -10,6 +10,7 @@ mod bajada;
 mod banda;
 mod bateria;
 mod cadena;
+mod caja;
 mod caras;
 mod cable;
 mod cable_textos;
@@ -19,6 +20,8 @@ mod conecta_textos;
 mod configurar;
 mod controles;
 mod deshacer;
+mod enviar;
+mod enviar_textos;
 mod guia;
 mod guia_textos;
 mod hoja_atajo;
@@ -42,6 +45,8 @@ mod parlante;
 mod pasos;
 mod pasos_textos;
 pub(crate) mod piezas;
+mod pregunta;
+mod pregunta_textos;
 mod senal;
 mod sitios;
 pub(crate) mod textos;
@@ -67,9 +72,11 @@ use novedad::Version;
 use self::ajustes::Ajustes;
 use self::celulares::{DESPEDIDA, Tarjeta};
 use self::deshacer::Deshacer;
+use self::enviar::Enviar;
 use self::pasos::Mirando;
 use self::letras::{Letras, Muestra, Parte as ParteDeLetras};
 use self::piezas::{Icono, SUAVE, TEXTO, VOZ, marca, texto, velo};
+use self::pregunta::Pregunta;
 use self::senal::{Desde, Medida, Voz, analizar};
 use self::sitios::{Pagina, Parte, Pila};
 use self::textos::Textos;
@@ -80,6 +87,7 @@ use crate::conecta::Ocupante;
 use crate::motor::{Conexion, Motor, Opciones, Orden, Oyente, Vista};
 use crate::{EN_PANTALLA, Mezcla, captura, cerrojo, plataforma};
 
+pub(crate) use self::enviar::lo_que_paso;
 pub use self::controles::{Controles, Puestos};
 pub use self::isla::{MicDicho, ParaIsla, Pide};
 pub use self::menu::{Estado, Evento, Lugar, Reloj};
@@ -341,6 +349,9 @@ pub struct Ventana {
     /// El tamaño que ya tiene la ventana, de `TAMANOS`, y a dónde va al cambiarlo.
     agrandada: usize,
     lugar_nuevo: Option<egui::Pos2>,
+    /// Lo que se le envía al celular, y lo que llega de él.
+    enviar: Enviar,
+    pregunta: Pregunta,
 }
 
 impl Ventana {
@@ -429,6 +440,8 @@ impl Ventana {
             pedido_en_ficha: None,
             mandado_en_ficha: None,
             controles: None,
+            enviar: Enviar::default(),
+            pregunta: Pregunta::default(),
         }
     }
 
@@ -547,7 +560,9 @@ impl Ventana {
     /// Lo que se atiende en cada pase, se vea o no la ventana.
     fn seguir(&mut self, ctx: &egui::Context) {
         self.agrandar(ctx);
-        let mut salir = self.atender_menu(ctx);
+        // Solo se pregunta si cierra la persona: el instalador y Windows, no.
+        let del_menu = self.atender_menu(ctx);
+        let mut salir = self.cierra_igual();
         while let Some(evento) = self.reloj.as_ref().and_then(|r| r.evento()) {
             match evento {
                 Evento::Abrir => self.volver(ctx),
@@ -557,7 +572,15 @@ impl Ventana {
                 Evento::Isla(que) => self.pide_la_isla(que),
             }
         }
-        self.cierre(ctx, salir);
+        let del_aspa = ctx.input(|i| i.viewport().close_requested()) && !self.con_icono();
+        if (del_menu || del_aspa) && !salir && self.saliendo.is_none() && self.pregunta_al_cerrar() {
+            if del_aspa {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            }
+            self.volver(ctx);
+        } else {
+            self.cierre(ctx, salir || del_menu);
+        }
         self.seguir_atajo(ctx);
         self.contar(ctx);
         self.contar_a_la_isla();
@@ -582,7 +605,7 @@ impl Ventana {
             } else {
                 ctx.request_repaint_after(CUADRO);
             }
-        } else if pedido && !salir && self.reloj.as_ref().is_some_and(|r| r.puesto()) {
+        } else if pedido && !salir && self.con_icono() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.esconder(ctx);
         } else if salir || pedido && self.voz.apagado.p < 1.0 {
@@ -595,6 +618,11 @@ impl Ventana {
             self.fuente.ordenar(Orden::Salir);
             ctx.request_repaint_after(CUADRO);
         }
+    }
+
+    /// Si la X solo la esconde: queda su icono.
+    fn con_icono(&self) -> bool {
+        self.reloj.as_ref().is_some_and(|r| r.puesto())
     }
 
     /// Deja solo el icono. La primera vez se dice dónde queda.
@@ -727,6 +755,16 @@ impl eframe::App for Ventana {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.cuadro(ui);
+        if plataforma::COPIA {
+            enviar::copiar_a_todos(ui.ctx(), plataforma::copiar);
+        }
+    }
+
+    /// Donde se llega al portapapeles, sus teclas llegan sin traducir.
+    fn raw_input_hook(&mut self, ctx: &egui::Context, entrada: &mut egui::RawInput) {
+        if plataforma::COPIA {
+            self.teclas_de_copiar(ctx, &mut entrada.events, plataforma::portapapeles::leer);
+        }
     }
 }
 
@@ -805,9 +843,12 @@ impl Ventana {
                 self.tocar_parte(Parte::Ayuda);
             }
         }
+        self.lo_que_entra(&ctx, &vista);
+        let tapada = self.con_algo_encima(&vista);
         // «Volver» y Escape hacen lo mismo: suben un nivel.
         // Si se están eligiendo teclas, Escape solo cancela eso.
         if self.pila.arriba().is_some()
+            && !tapada
             && ctx.input(|i| i.key_pressed(egui::Key::Escape))
             && self.eligiendo.take().is_none()
         {
@@ -827,18 +868,27 @@ impl Ventana {
                 ctx.request_repaint_after(CUADRO);
             }
         }
+        let lado = Rect::from_min_max(pos2(cuerpo.max.x - 280.0, cuerpo.min.y), cuerpo.max);
+        let escena = Rect::from_min_max(cuerpo.min, pos2(lado.min.x - 8.0, cuerpo.max.y));
+        // Una caja tapa la escena; donde no hay columna aparte, todo. Lo de debajo se
+        // ve igual, pero ni el teclado llega a él.
+        let con_columna = self.pila.arriba().is_none() && !self.emparejando;
+        let sitio = if con_columna { escena } else { cuerpo };
+        let mut debajo = ui.new_child(egui::UiBuilder::new().max_rect(sitio));
+        if tapada {
+            debajo.disable();
+            debajo.set_opacity(1.0);
+        }
         // Si se está dibujando la escena de «Parlante».
         let mut en_parlante = false;
         match self.pila.arriba() {
-            Some(pagina) => self.pagina(ui, cuerpo, t, &vista, momento, pagina),
-            None if self.emparejando => self.emparejar(ui, cuerpo, t, &vista),
+            Some(pagina) => self.pagina(&mut debajo, cuerpo, t, &vista, momento, pagina),
+            None if self.emparejando => self.emparejar(&mut debajo, cuerpo, t, &vista),
             None if self.sitio == Sitio::Celulares => self.celulares(ui, cuerpo, t, &vista, momento),
             None => {
-                let lado = Rect::from_min_max(pos2(cuerpo.max.x - 280.0, cuerpo.min.y), cuerpo.max);
-                let escena = Rect::from_min_max(cuerpo.min, pos2(lado.min.x - 8.0, cuerpo.max.y));
                 if self.pestana == Pestana::Parlante {
                     en_parlante = true;
-                    self.escena_parlante(ui, escena, t, &vista, momento);
+                    self.escena_parlante(&mut debajo, escena, t, &vista, momento);
                     self.lado_parlante(ui, lado, t, &vista, momento);
                 } else {
                     let pista = match (momento, vista.ocupado) {
@@ -848,7 +898,7 @@ impl Ventana {
                         (Momento::SinEscucha, Some(Ocupante::Otro)) => t.pista_otro_programa,
                         _ => momento.pista(t),
                     };
-                    self.escena(ui, escena, t, momento, pista);
+                    self.escena(&mut debajo, escena, t, momento, pista);
                     self.lado(ui, lado, t, &vista, momento);
                     // Al cerrar «Ajustes», la onda vuelve a su sitio por encima.
                     if let Some(u) = self.transito.onda(&ctx) {
@@ -857,6 +907,8 @@ impl Ventana {
                 }
             }
         }
+
+        self.encima(ui, sitio, cuerpo, &vista);
 
         self.decir_si_se_mira(&ctx);
 
@@ -904,6 +956,8 @@ pub fn como_abrir() -> eframe::NativeOptions {
             .with_decorations(false)
             .with_transparent(true),
         centered: true,
+        // Con ellas traducidas no se sabría de Ctrl + V más que si hay un texto.
+        clipboard_shortcuts: !plataforma::COPIA,
         ..Default::default()
     }
 }

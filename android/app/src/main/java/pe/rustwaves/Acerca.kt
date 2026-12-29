@@ -298,7 +298,7 @@ class Acerca(private val context: Context, private val repintar: () -> Unit) {
             return
         }
         avance = cabeza(caja, R.drawable.ic_bajar, tx("Descargando la ${oferta.version}", "Downloading ${oferta.version}"), " ")
-        poner(caja, BarraHilos(context, oferta.ocupa), context.dp(48))
+        poner(caja, BarraHilos(context, oferta.ocupa) { Actualizar.bajado }, context.dp(48))
         avanzar()
         boton(caja, tx("Cancelar", "Cancel")) {
             Actualizar.soltar(context)

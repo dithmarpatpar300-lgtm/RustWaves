@@ -5,6 +5,7 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -26,6 +27,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.os.ext.SdkExtensions
+import android.provider.MediaStore
 import android.provider.Settings
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -50,6 +53,7 @@ import android.window.OnBackInvokedDispatcher
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
 /** En qué situación está el celular. */
@@ -241,6 +245,24 @@ class Pantalla : Activity(), Hoja.Acciones {
     private var apps: List<String>? = null
     private var appsDe: Any? = null
 
+    /** Lo compartido o elegido que aún no se ha enseñado. */
+    private var porEnviar: PorEnviar? = null
+
+    /** [porEnviar] espera a que se cierre lo que tiene delante. */
+    private var detras = false
+
+    /** El último lote pedido: si llega otra cosa antes de acabar de mirarlo, ya no vale. */
+    private var mirando: PorEnviar.Archivos? = null
+
+    /** Se tocó el aviso de algo que ya no está. */
+    private var seFue = false
+
+    /** Se tocó el aviso del avance. */
+    private var comoVa = false
+
+    /** Se abrió la cámara y no ha vuelto: su foto no se borra, tampoco si Android cierra la app mientras tanto. */
+    private var enCamara = false
+
     /** Mientras algo se mueve, 30 cuadros por segundo; quieto, 4 miradas. */
     private val latido = object : Runnable {
         override fun run() {
@@ -257,6 +279,8 @@ class Pantalla : Activity(), Hoja.Acciones {
             val bailando = baile.moviendo && seVeBailar()
             if (bailando && baile.avanzar()) (encima as? HojaPc)?.bailar() ?: disco.invalidate()
             ultimoCuadro = ahora
+            // Una hoja que se cerró sola en esta mirada ya puso otro: serían dos para siempre.
+            reloj.removeCallbacks(this)
             reloj.postDelayed(this, if (moviendo || bailando) CUADRO else LENTO)
         }
     }
@@ -284,6 +308,31 @@ class Pantalla : Activity(), Hoja.Acciones {
         // Las teclas de volumen mandan en el sonido de la PC también antes de que suene.
         volumeControlStream = AudioManager.STREAM_MUSIC
         armar()
+        enCamara = savedInstanceState?.getBoolean(EN_CAMARA) == true
+        porEnviar = lastNonConfigurationInstance as? PorEnviar
+        detras = porEnviar != null
+        limpiar()
+        // Con estado guardado Android solo la rehace: su `Intent` ya se atendió.
+        if (savedInstanceState == null) recibir(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        recibir(intent)
+        // Con la app a la vista no pasa por `onStart`.
+        reloj.post(::alVolver)
+    }
+
+    /** Android la rehace (el tema, la letra, el tamaño): lo que faltaba confirmar pasa a la nueva, por la memoria. */
+    override fun onRetainNonConfigurationInstance(): Any? {
+        aparcar()
+        return porEnviar
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(EN_CAMARA, enCamara)
     }
 
     override fun onStart() {
@@ -301,15 +350,22 @@ class Pantalla : Activity(), Hoja.Acciones {
         if (Enlace.pc != null) conRed { Enlace.conectar(this) }
         pantallaEncendida()
         foto = null
+        AvisoPregunta.pantalla = ::preguntar
+        AvisoPregunta.quitar(this)
+        // Después de lo que traiga el `Intent` o la cámara, que llega enseguida.
+        reloj.post(::alVolver)
         refrescar()
     }
 
     override fun onStop() {
+        AvisoPregunta.pantalla = null
         reloj.removeCallbacks(latido)
         // Salir de la app (atrás, inicio) no la destruye: hay que despedirse aquí.
         if (!isChangingConfigurations) {
             Enlace.visible = false
             Enlace.debajo = !getSystemService(PowerManager::class.java).isInteractive
+            // Lo que la PC preguntó o dejó a la vista sigue en un aviso.
+            AvisoPregunta.poner(this)
             if (!Enlace.hablando) Enlace.cerrar()
         }
         // En la barra del sistema se sigue viendo, pero nada baila.
@@ -424,6 +480,10 @@ class Pantalla : Activity(), Hoja.Acciones {
         (encima as? ListaMic)?.mirar()
         (encima as? ListaOir)?.mirar()
         (encima as? Elegir)?.mirar()
+        (encima as? HojaTraspaso)?.pintar()
+        // Fuera de esta mirada: cambian de hoja, y eso vuelve a mirar.
+        if (encima !is HojaTraspaso) reloj.post(::contarFinal)
+        if (porEnviar != null) reloj.post(::ensenarPendiente)
         if (nueva == foto) return
         if (nueva.enlazado && foto?.let { it.cara in SIN_ELLA || it.busca == Busca.BUSCANDO } == true) vinculo.unir()
         foto = nueva
@@ -1152,10 +1212,21 @@ class Pantalla : Activity(), Hoja.Acciones {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == PEDIDO_CAMARA) {
+            enCamara = false
+            // La cámara puede contestar sin datos: la foto está en su sitio.
+            if (resultCode == RESULT_OK) porEnviar = PorEnviar.Foto else FotoPropia.borrar(this)
+            return
+        }
         if (resultCode != RESULT_OK || data == null) return
-        if (requestCode == PEDIDO_FUENTE) {
+        if (requestCode == PEDIDO_FUENTE || requestCode == PEDIDO_ENVIAR) {
             val varias = data.clipData?.let { suyas -> List(suyas.itemCount) { suyas.getItemAt(it).uri } }
-            TusFuentes.abrir(this, varias ?: listOfNotNull(data.data)) { (encima as? Hoja)?.abierta(it) }
+            val elegidas = (varias ?: listOf(data.data)).filterNotNull()
+            if (requestCode == PEDIDO_FUENTE) {
+                TusFuentes.abrir(this, elegidas) { (encima as? Hoja)?.abierta(it) }
+            } else {
+                porEnviar = PorEnviar.Archivos(elegidas)
+            }
             return
         }
         if (requestCode != PEDIDO_COPIAR) return
@@ -1164,6 +1235,206 @@ class Pantalla : Activity(), Hoja.Acciones {
 
     private fun abrirEnviar() = poner(ListaEnviar(this, ::cerrarHoja))
 
+    // --- Enviar a la PC, y lo que ella envía. ---
+
+    /** Al abrir la app, fuera del hilo de la pantalla: lo que otra vez quedó a medias. */
+    private fun limpiar() {
+        val app = applicationContext
+        val conFoto = enCamara || Enlace.traspasando || Traspaso.hayOtraVez || porEnviar == PorEnviar.Foto
+        thread(name = "limpieza") {
+            // Primero la foto: enseguida se puede tomar otra.
+            if (!conFoto) FotoPropia.borrar(app)
+            Descargas(app).limpiar()
+        }
+    }
+
+    /** Lo que trae el `Intent` con que se abrió. Puede ser de cualquier app: nada de lo que traiga la cierra. */
+    private fun recibir(pide: Intent) {
+        PorEnviar.de(pide)?.let {
+            porEnviar = it
+            return
+        }
+        try {
+            seFue = AvisoPregunta.seFue(pide)
+            comoVa = pide.getBooleanExtra(Traspaso.COMO_VA, false)
+        } catch (_: RuntimeException) {
+            // Mal hecho: no era un aviso nuestro.
+        }
+    }
+
+    /** [Enlace.visible] no distingue: al rehacerla Android, lo que la de antes dejó pendiente en el reloj no debe enviar ni enseñar nada. */
+    private fun seVe() = Enlace.visible && !isDestroyed
+
+    /**
+     * Al verse otra vez: la pregunta de la PC, o cómo va si se tocó su aviso, sobre cualquier hoja; cómo va o cómo acabó un
+     * envío, solo si no hay ninguna.
+     */
+    private fun alVolver() {
+        if (!seVe()) return
+        val vencida = seFue
+        val pedida = comoVa
+        seFue = false
+        comoVa = false
+        val que = AlVolver.de(Traspaso.ver(), Traspaso.llegaron)
+        val hayQueVer = que == AlVolver.ComoVa || Traspaso.buscando || Traspaso.noSalio != null
+        when {
+            que == AlVolver.Pregunta || pedida && hayQueVer -> taparCon { seguir() }
+            vencida -> taparCon { avisar(AvisoTraspaso.YaNoEsta) }
+            // Lo que se acaba de compartir va antes.
+            encima == null && (porEnviar == null || detras) && hayQueVer -> conTraspaso { seguir() }
+        }
+    }
+
+    /** Con la app a la vista: cómo acabó lo que ya no se miraba, si no hay ninguna hoja. Lo que no hay que contar se olvida. */
+    private fun contarFinal() {
+        if (!seVe() || Enlace.traspasando || encima is HojaTraspaso) return
+        val vista = Traspaso.ver()
+        if (Traspaso.noSalio != null || AlVolver.de(vista, Traspaso.llegaron) == AlVolver.ComoVa) {
+            // Si algo espera detrás, no se queda bajo otra hoja.
+            if (if (porEnviar == null) encima == null else detras) conTraspaso { seguir() }
+        } else if (vista?.fase == FaseTraspaso.Fin) {
+            Traspaso.cerrar(this)
+        }
+    }
+
+    /** Lo que se estaba confirmando, mirando o por enseñar espera a que se cierre lo que se pone delante. */
+    private fun aparcar() {
+        porEnviar = porEnviar ?: (encima as? HojaTraspaso)?.porConfirmar ?: mirando
+        detras = porEnviar != null
+    }
+
+    private fun taparCon(que: HojaTraspaso.() -> Unit) {
+        aparcar()
+        conTraspaso(que)
+    }
+
+    /** La PC ofrece algo con la app a la vista. `false`: no se puede enseñar ahora, y a la PC se le dice que está ocupado. */
+    private fun preguntar(n: Int): Boolean {
+        val vista = Traspaso.ver()?.takeIf { it.n == n } ?: return false
+        val puede = when (val puesta = encima) {
+            is HojaTraspaso -> puesta.sePuedeQuitar
+            // Un enlace o un texto no interrumpe los ajustes.
+            is Hoja -> vista.contenido is ContenidoTraspaso.Archivos
+            else -> true
+        }
+        // Se puede contestar al volver de aquí.
+        if (puede) reloj.post { if (seVe()) taparCon { seguir() } }
+        return puede
+    }
+
+    /** En la hoja de enviar y recibir. Si ya está puesta, en la misma; cualquier otra se cierra. */
+    private fun conTraspaso(que: HojaTraspaso.() -> Unit) {
+        (encima as? HojaTraspaso)?.let { return it.que() }
+        cerrarHoja()
+        poner(HojaTraspaso(this, ::trasPedirAvisos, ::cerrarHoja).apply(que))
+    }
+
+    /** Por qué no se puede enviar nada ahora. Sin conexión se sigue: puede estar volviendo. */
+    private fun impide(): NoSalio? {
+        if (Enlace.traspasando) return NoSalio.Ocupado
+        return NoSalio.entries.getOrNull(Nativo.traspasoPuede(Enlace.id) - 1).takeIf { it != NoSalio.SinConexion }
+    }
+
+    private fun ensenarPendiente() {
+        val que = porEnviar ?: return
+        if (!seVe()) return
+        if (PorEnviar.espera(que, Traspaso.ver(), Enlace.traspasando, detras, encima is HojaTraspaso)) {
+            val empieza = !detras
+            detras = true
+            // Una vez se enseña qué tiene delante.
+            if (empieza && Traspaso.enMarcha) conTraspaso { seguir() }
+            return
+        }
+        porEnviar = null
+        detras = false
+        mirando = null
+        // Sin PC no hay a quién: se ven los primeros pasos.
+        if (Enlace.pc == null) return
+        val no = impide()
+        when {
+            // Si no sale, lo dice la hoja al seguirla.
+            que is PorEnviar.Foto -> enviarFoto()
+            no != null -> conTraspaso { avisar(AvisoTraspaso.NoSalio(no)) }
+            que is PorEnviar.Archivos -> mirarLote(que)
+            que is PorEnviar.Mirados -> conTraspaso { ensenar(que.armado) }
+            que is PorEnviar.Texto -> conTraspaso { confirmarTexto(que.texto, que.privado, que.copiado) }
+        }
+    }
+
+    /** Puede tardar: contesta la app que lo comparte. */
+    private fun mirarLote(suyo: PorEnviar.Archivos) {
+        mirando = suyo
+        Lote.armar(this, suyo.uris) { armado ->
+            if (suyo !== mirando || isDestroyed) return@armar
+            mirando = null
+            porEnviar = PorEnviar.Mirados(armado)
+            ensenarPendiente()
+        }
+    }
+
+    private fun HojaTraspaso.ensenar(armado: Armado) = when (armado) {
+        is Armado.Listo -> confirmar(armado)
+        is Armado.NoSeLeyo -> avisar(AvisoTraspaso.NoSeLeyo(armado.nombres.ifEmpty { listOf("") }))
+        is Armado.NoCabe -> avisar(AvisoTraspaso.NoCabe(armado.porQue))
+    }
+
+    /** Usarla en la cámara ya fue decir que sí. */
+    private fun enviarFoto() {
+        val pieza = FotoPropia.pieza(this) ?: return conTraspaso { avisar(AvisoTraspaso.NoSeLeyo(emptyList())) }
+        val lote = Lote(listOf(pieza))
+        Traspaso.enviar(this, lote)
+        conTraspaso { seguir(lote) }
+        trasPedirAvisos {}
+    }
+
+    /** Uno de los botones de «Archivos y enlaces». Con un envío en marcha, cómo va, con su «Cancelar». */
+    private fun elegirPara(cual: Entrada) {
+        if (Traspaso.enMarcha) return conTraspaso { seguir() }
+        impide()?.let { no -> return conTraspaso { avisar(AvisoTraspaso.NoSalio(no)) } }
+        when (cual) {
+            Entrada.FOTOS -> elegirFotos()
+            Entrada.ARCHIVOS -> preguntarPor(explorador(), PEDIDO_ENVIAR)
+            Entrada.CAMARA -> tomarFoto()
+            Entrada.COPIADO -> {
+                // Solo ahora se lee: Android lo cuenta en pantalla.
+                val suyo = Copiado.leer(this)
+                conTraspaso {
+                    if (suyo == null) avisar(AvisoTraspaso.NadaCopiado) else confirmarTexto(suyo.texto, suyo.privado, copiado = true)
+                }
+            }
+        }
+    }
+
+    /** El de Android, que no pide permisos y solo presta lo elegido; donde no está, el explorador. */
+    private fun elegirFotos() {
+        val hay = Build.VERSION.SDK_INT >= 33 ||
+            Build.VERSION.SDK_INT >= 30 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R) >= 2
+        if (hay) {
+            val cuantas = minOf(ReglasTraspaso.MAS_ARCHIVOS, MediaStore.getPickImagesMaxLimit())
+            val pide = Intent(MediaStore.ACTION_PICK_IMAGES).putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, cuantas)
+            if (preguntarPor(pide, PEDIDO_ENVIAR)) return
+        }
+        preguntarPor(explorador().putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")), PEDIDO_ENVIAR)
+    }
+
+    private fun tomarFoto() {
+        val donde = FotoPropia.preparar(this)
+        val pide = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+            .putExtra(MediaStore.EXTRA_OUTPUT, donde)
+            // A mano: Android dejará de ponerlos solo.
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        pide.clipData = ClipData.newRawUri("", donde)
+        enCamara = preguntarPor(pide, PEDIDO_CAMARA)
+    }
+
+    /** Abre otra app para elegir algo. `false`: el celular no tiene ninguna para eso. */
+    private fun preguntarPor(pide: Intent, pedido: Int): Boolean = try {
+        startActivityForResult(pide, pedido)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    }
+
     // --- La hoja de ajustes. ---
 
     private fun abrirHoja() = poner(Hoja(this, this))
@@ -1171,7 +1442,7 @@ class Pantalla : Activity(), Hoja.Acciones {
     /** Abre también sin permiso: dentro dice cómo darlo. Se avisa ya a la PC, para que cuente los volúmenes. */
     private fun abrirPc() {
         if (encima != null) return
-        val hoja = HojaPc(this, baile, ::cerrarHoja)
+        val hoja = HojaPc(this, baile, ::elegirPara, ::cerrarHoja)
         poner(hoja)
         refrescar()
         // Hasta que la hoja no tenga su tamaño no se sabe a dónde va la carátula.
@@ -1348,6 +1619,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         Microfono.silenciar(this)
         Mando.apagar(this)
         Obediencia.apagar(this)
+        Traspaso.olvidar(this)
         Enlace.olvidar(this)
         Enlace.aviso = null
         cerrarHoja()
@@ -1378,19 +1650,16 @@ class Pantalla : Activity(), Hoja.Acciones {
         cambioIdioma()
     }
 
-    /** Con el explorador del celular: no hace falta ningún permiso. */
+    /** Se enseñan todos: muchos celulares no saben que un .ttf es una fuente. */
     override fun abrirFuente() {
-        val pregunta = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            // Muchos celulares no saben que un .ttf es una fuente.
-            .setType("*/*")
-            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        try {
-            startActivityForResult(pregunta, PEDIDO_FUENTE)
-        } catch (_: ActivityNotFoundException) {
-            // Sin explorador de archivos no hay de dónde elegir.
-        }
+        preguntarPor(explorador(), PEDIDO_FUENTE)
     }
+
+    /** El explorador del celular, con varios a la vez: no hace falta ningún permiso. */
+    private fun explorador() = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("*/*")
+        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
 
     private fun pantallaEncendida() {
         if (Ajustes.pantalla) {
@@ -1460,6 +1729,10 @@ class Pantalla : Activity(), Hoja.Acciones {
         }
         nodo = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER }
         nodo.setImageResource(R.drawable.ic_pc)
+        // El dibujo de la PC abre lo mismo que su disco; quien usa un lector ya tiene el disco.
+        nodo.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        nodo.filterTouchesWhenObscured = true
+        nodo.setOnClickListener { if (disco.isEnabled) disco.performClick() }
         disco = DiscoPc(this, baile, ::abrirPc).apply { translationX = -dp(DiscoPc.LADO.toFloat()) }
         fun redondo(recurso: Int, alTocar: () -> Unit) = ImageView(this).apply {
             setImageResource(recurso)
@@ -1686,6 +1959,8 @@ class Pantalla : Activity(), Hoja.Acciones {
                     margenes.systemWindowInsetBottom,
                 )
             }
+            // Si se abrió con algo compartido, la hoja se puso antes de saberlos.
+            encima?.setPadding(vista.paddingLeft, vista.paddingTop, vista.paddingRight, vista.paddingBottom)
             margenes
         }
         setContentView(raiz)
@@ -1709,7 +1984,15 @@ class Pantalla : Activity(), Hoja.Acciones {
     private fun leerQr() {
         val opciones = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
         GmsBarcodeScanning.getClient(this, opciones).startScan()
-            .addOnSuccessListener { codigo -> codigo.rawValue?.let { Enlace.emparejar(this, it) } }
+            .addOnSuccessListener { codigo ->
+                codigo.rawValue?.let {
+                    // Puede ser otra PC: lo que quedó por enviar no era para ella.
+                    Traspaso.olvidar(this)
+                    porEnviar = null
+                    mirando = null
+                    Enlace.emparejar(this, it)
+                }
+            }
             .addOnFailureListener { Enlace.fallo(Aviso.LECTOR, it) }
     }
 
@@ -1745,6 +2028,11 @@ class Pantalla : Activity(), Hoja.Acciones {
         if (Build.VERSION.SDK_INT < 33 || !falta(Manifest.permission.POST_NOTIFICATIONS)) return accion()
         pendiente = accion
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PEDIDO_AVISOS)
+    }
+
+    override fun trasPedirAvisos(accion: () -> Unit) {
+        val negado = Build.VERSION.SDK_INT >= 33 && shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+        if (negado) accion() else conAvisos(accion)
     }
 
     /** Cuándo se pidió [Manifest.permission.BLUETOOTH_CONNECT] sin que Android pidiera explicarlo; 0, pidiéndolo. */
@@ -1821,6 +2109,11 @@ class Pantalla : Activity(), Hoja.Acciones {
         const val PEDIDO_COPIAR = 4
         const val PEDIDO_FUENTE = 5
         const val PEDIDO_CERCANOS = 6
+        const val PEDIDO_ENVIAR = 7
+        const val PEDIDO_CAMARA = 8
+
+        /** En el estado guardado. */
+        const val EN_CAMARA = "enCamara"
 
         /** Nadie alcanza a leer la pregunta y contestarla en menos. */
         const val SIN_PREGUNTAR = 500L

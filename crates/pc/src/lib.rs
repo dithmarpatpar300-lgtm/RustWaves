@@ -13,6 +13,7 @@ pub mod conecta;
 pub mod consola;
 #[cfg(windows)]
 mod controles;
+pub mod envio;
 pub mod fichas;
 pub mod filtros;
 #[cfg(windows)]
@@ -27,6 +28,7 @@ mod porapp;
 pub mod prioridad;
 mod propia;
 pub mod recepcion;
+mod recibidos;
 pub mod red;
 mod reproductor;
 mod salida;
@@ -146,6 +148,8 @@ pub struct Mezcla {
     vivos: mando::Vivos,
     /// La música del celular, manejada desde aquí.
     manejada: manejada::Acceso,
+    /// Lo de «Enviar»: uno por programa, sobrevive a las conexiones.
+    traspaso: Arc<envio::Traspaso>,
     /// Lo de «Por app».
     apps: Mutex<Apps>,
     /// Lo que se le cuenta al celular de esta PC.
@@ -288,6 +292,7 @@ impl Mezcla {
             volumenes: Mutex::default(),
             vivos: mando::Vivos::default(),
             manejada: manejada::Acceso::default(),
+            traspaso: envio::Traspaso::nuevo(),
             apps: Mutex::default(),
             propia: Mutex::default(),
             muestras: Mutex::default(),

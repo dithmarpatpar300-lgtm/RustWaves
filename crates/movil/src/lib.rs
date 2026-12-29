@@ -6,6 +6,8 @@ mod cliente;
 pub mod envio;
 #[cfg(target_os = "android")]
 mod jni_android;
+#[cfg(target_os = "android")]
+mod jni_traspaso;
 pub mod letra;
 pub mod llamada;
 mod mando;
@@ -16,6 +18,7 @@ pub mod novedades;
 mod obedece;
 mod ondas;
 pub mod puerta;
+pub mod traspaso;
 
 pub use crate::cliente::{Busqueda, Cliente, EnPc, Estado, PcGuardada};
 pub use enlace::manejo::{EnControl, Resultado};

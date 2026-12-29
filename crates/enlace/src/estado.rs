@@ -11,6 +11,7 @@ use novedad::Version;
 
 use crate::aparatos::{self, Bateria, DeEstaPc};
 use crate::control::Control;
+use crate::nombre::a_la_vista;
 use crate::voz::{Campos, DE_SIEMPRE, TODOS, Voz};
 
 /// El primer byte lo distingue del sonido, que empieza por 1.
@@ -51,6 +52,8 @@ pub const CAP_MEJORAS: u32 = 32;
 pub const CAP_MI_MUSICA: u32 = 64;
 /// Los dos: sabe leer [`Mensaje::Baterias`].
 pub const CAP_BATERIAS: u32 = 128;
+/// Los dos: sabe recibir y enviar archivos, enlaces y textos ([`crate::envios`]).
+pub const CAP_ENVIAR: u32 = 256;
 /// Bytes de un nombre (del celular o de su micrófono), como mucho.
 pub const MAX_NOMBRE: usize = 40;
 
@@ -213,14 +216,8 @@ fn leer_apps(cuantas: u8, mut resto: &[u8]) -> Option<Vec<App>> {
 
 /// Deja solo lo que se puede enseñar, sin pasar de `tope` bytes.
 pub(crate) fn limpiar(texto: &str, tope: usize) -> String {
-    let mut limpio = String::new();
-    for c in texto.chars().filter(|c| !c.is_control()) {
-        if limpio.len() + c.len_utf8() > tope {
-            break;
-        }
-        limpio.push(c);
-    }
-    limpio
+    let limpio = a_la_vista(texto);
+    limpio[..limpio.floor_char_boundary(tope)].trim_end().to_string()
 }
 
 fn de_nombre(texto: &str) -> String {
@@ -704,5 +701,15 @@ mod pruebas {
             panic!("no se leyó");
         };
         assert_eq!(nombre, "a".repeat(MAX_NOMBRE));
+    }
+
+    /// El nombre del celular es quien «quiere enviarte» algo.
+    #[test]
+    fn un_nombre_no_engana_con_lo_que_no_se_ve() {
+        assert_eq!(de_nombre(" Pixel\u{202E}\u{200B}\u{3000}  8\u{FEFF} "), "Pixel 8");
+        assert_eq!(de_nombre("\u{2800}\u{3164} "), "", "como si no trajera nombre");
+        let justo = de_nombre(&format!("{} bcd", "a".repeat(MAX_NOMBRE - 1)));
+        assert_eq!(justo, "a".repeat(MAX_NOMBRE - 1), "ni un espacio colgando al cortar");
+        assert_eq!(de_nombre(&justo), justo);
     }
 }

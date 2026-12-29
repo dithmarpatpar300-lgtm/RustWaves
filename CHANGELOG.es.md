@@ -4,7 +4,38 @@
 
 Qué cambió en cada versión de [RustWaves](README.es.md), qué se midió y qué sigue sin probar. La más nueva va primero.
 
-Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, la 0.6.0 y la 0.6.1 dos días después, y la 0.6.2, la 0.6.3, la 0.6.4 y la 0.6.6 tres. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, la 0.6.0 y la 0.6.1 dos días después, la 0.6.2, la 0.6.3, la 0.6.4 y la 0.6.6 tres, y la 0.7.0 cuatro. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+
+## 0.7.0 · 2026-12-28
+
+Archivos, fotos, enlaces y textos entre el celular y la PC, en los dos sentidos.
+
+**Nuevo**
+
+- **Desde el celular:** toca el disco junto a tu PC. En **Archivos y enlaces** están **Fotos y videos**, **Archivos**, **Tomar una foto** y **Lo copiado**. También con **Compartir** desde otra app. Nada sale sin que lo confirmes.
+- **Desde la PC:** **Enviar al celular**, en la ventana y en el menú del icono junto al reloj; arrastrar a la ventana, o Ctrl + V, también con una captura. Si son más de tres archivos, hay un programa o es algo copiado, antes te lo enseña.
+- **Ningún archivo se guarda sin que lo aceptes** en el equipo que lo recibe, en 60 s. Va a **Descargas › RustWaves**: con el nombre repetido se numera, no reemplaza a otro. RustWaves nunca lo abre solo.
+- **Los programas y los tipos que RustWaves no conoce** llevan su propia advertencia. Entre otros archivos van aparte y apagados: **Aceptar** guarda lo demás. Los accesos directos y los archivos que Windows puede usar sin que los abras no pasan.
+- **En Windows, lo que llega queda marcado como venido de fuera.** Los programas, los comprimidos, los documentos con macros y los tipos desconocidos se le entregan a Windows para que tu antivirus los mire.
+- **Un enlace o un texto de hasta 1000 letras** se ve en el otro equipo y no se guarda: ahí lo abres o lo copias. Uno más largo viaja como **Texto.txt**. Lo que una app marcó como clave llega tapado y nunca se vuelve archivo. Una dirección con letras poco comunes se enseña sin **Abrir**.
+- **El sonido va primero:** si pasa voz o música, el archivo va más lento y lo dice. El celular sigue enviando aunque salgas de la app; si la quitas de recientes, se corta.
+- **Si se corta,** lo que ya llegó se queda y **Enviar el resto** manda lo que falta.
+- **Recibir se puede apagar:** en la PC, en **Celulares**, para cada celular; en el celular, en Ajustes › **Desde la PC**. Después de tres rechazos seguidos, ese equipo no pregunta más durante 10 min.
+- Hasta 100 archivos por envío, de 2 GB cada uno y 4 GB en total. Tiene que quedar 1 GB libre en el equipo que recibe.
+
+**Corregido**
+
+- Al encender **Manejar mi música** sin haber dado el permiso de notificaciones, su aviso callado no se veía. Ahora la app lo pide en ese momento; si dices que no, se enciende igual.
+- En Windows, RustWaves abría las páginas web llamando a otro programa por su nombre. Ahora se lo pide directamente a Windows.
+
+**Todavía no**
+
+- **Carpetas:** envíalas como `.zip`. Tampoco sigue un archivo cortado a la mitad, no guarda un historial y no acepta sin preguntar.
+- Va un solo envío a la vez, contando los dos sentidos. Con RustWaves cerrado en el celular, la PC no puede enviarle nada.
+- Actualiza los dos: con una anterior en uno de ellos no se puede enviar.
+- **En Linux** se envía arrastrando a la ventana: no hay botón para elegir, Ctrl + V ni avisos. Lo que llega no lleva marca ni pasa por un antivirus. Un texto se puede guardar, no copiar; una clave, solo verla.
+- **Probado solo en un celular.** Con la app terminada, en un Galaxy S26 Ultra y una PC con Windows 11, funcionó: compartir fotos, la foto directa, arrastrar un archivo y pegar una captura, un video grande con sonido y la pantalla apagada, aceptar desde el aviso y enviar un programa. Antes de construirla, un programa de ensayo pasó más de 1 GB en cada sentido con ese celular, cerca del router: no se perdió nada de la voz, faltó un 0,19 % de la música en uno de los sentidos, y el sonido se retrasó 41 ms en el peor caso.
+- Sin probar: Android 10 a 16, una PC con Linux de verdad, Descargas en OneDrive o en una memoria USB, y lejos del router.
 
 ## 0.6.6 · 2026-12-27
 

@@ -12,7 +12,7 @@ use super::piezas::{
 };
 use super::textos::{Idioma, Textos};
 use super::{Momento, Pestana, Sitio, Ventana};
-use crate::motor::{Conexion, Orden, Vista};
+use crate::motor::{Conexion, Vista};
 use crate::{CABLE_SALIDA, plataforma};
 
 /// El comienzo de la huella basta para reconocer un celular.
@@ -155,10 +155,7 @@ impl Ventana {
             self.tira_de_musica(ui, rect, caja.max.y, t, v);
         }
 
-        let zona = Rect::from_min_max(pos2(rect.min.x, rect.max.y - 36.0), rect.max);
-        if piezas::boton(ui, "otro", zona, t.otro, Tono::Normal) {
-            self.fuente.ordenar(Orden::Invitar);
-        }
+        self.pie(ui, Rect::from_min_max(pos2(rect.min.x, rect.max.y - 36.0), rect.max), v);
     }
 
     /// Que Windows suena por el cable, y cómo arreglarlo. En `arriba`, a lo

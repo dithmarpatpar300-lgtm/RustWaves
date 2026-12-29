@@ -94,8 +94,8 @@ pub enum Cambio {
         van: u64,
         total: u64,
     },
-    /// Ya bajada y comprobada, pero mientras tanto empezó a sonar: se vuelve
-    /// a preguntar.
+    /// Ya bajada y comprobada, pero mientras tanto empezó algo que se
+    /// cortaría: se vuelve a preguntar.
     Espera,
     /// Comprobado: se pide permiso y se instala.
     Instalando,
@@ -193,7 +193,7 @@ struct Nucleo<R> {
     paciencia: Duration,
     /// Lo que se baja para actualizar esta copia.
     archivo: &'static str,
-    /// Si cerrar ahora cortaría algún sonido.
+    /// Si cerrar ahora cortaría algún sonido o un envío.
     en_uso: Box<dyn Fn() -> bool + Send>,
     /// Si algún proceso está cambiando el programa.
     en_marcha: Box<dyn Fn() -> bool + Send>,
@@ -372,7 +372,7 @@ pub trait Busqueda {
     fn automatica(&self, sola: bool);
     fn omitir(&self);
     /// Baja e instala la versión anunciada. Sin `aunque_corte`, si al acabar de
-    /// bajar está sonando algo se queda en [`Cambio::Espera`].
+    /// bajar se cortaría algo se queda en [`Cambio::Espera`].
     fn actualizar(&self, aunque_corte: bool);
     /// La persona ya vio cómo fue la actualización.
     fn entendido(&self);
@@ -422,7 +422,7 @@ pub struct Actualizador {
 impl Actualizador {
     /// `None` si este programa no lleva claves: no hay nada que creer.
     /// `avisar` se llama cuando llega algo; `en_uso` dice si cerrar ahora
-    /// cortaría algún sonido.
+    /// cortaría algún sonido o un envío.
     pub fn nuevo(
         carpeta: PathBuf,
         en_uso: Box<dyn Fn() -> bool + Send>,

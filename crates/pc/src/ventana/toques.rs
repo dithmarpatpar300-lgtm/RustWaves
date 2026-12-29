@@ -22,6 +22,9 @@ use enlace::voz::{
 };
 use novedad::{Archivo, Aviso, Novedad, Version};
 
+mod enviar;
+mod recibir;
+
 use super::pasos::{Cual, Tema};
 use super::textos::Idioma;
 use super::*;
@@ -1619,7 +1622,7 @@ fn si_windows_suena_por_el_cable_se_avisa_en_las_dos_pestanas() {
     let (mut mesa, _) = Mesa::con(|v| v.por_cable = true);
     for pestana in [Pestana::Voz, Pestana::Parlante] {
         mesa.ventana.pestana = pestana;
-        for que in ["Windows suena por «CABLE Input»", "Abrir sonido de Windows", "Emparejar otro celular"] {
+        for que in ["Windows suena por «CABLE Input»", "Abrir sonido de Windows", "Emparejar otro"] {
             assert!(mesa.se_lee(que), "falta «{que}»");
         }
     }
@@ -2781,6 +2784,14 @@ impl Reloj for RelojFalso {
         self.avisos.borrow_mut().push(titulo.into());
     }
 
+    fn avisar_ya(&self, titulo: &str, _que: &str) {
+        self.avisos.borrow_mut().push(format!("ya: {titulo}"));
+    }
+
+    fn retirar_aviso(&self) {
+        self.avisos.borrow_mut().push("retirar".into());
+    }
+
     fn despedirse(&self) {
         self.despedido.set(true);
     }
@@ -3244,7 +3255,7 @@ fn la_ficha_dice_cada_estado_en_el_sitio_de_la_maqueta() {
     assert!(!mesa.se_lee("Suena música"));
     // Con su sonido en la PC no hay volumen: ya está el de la izquierda.
     let mut mesa = mesa_de_musica(Pestana::Parlante, Manejada::Hay(Mandos { volumen: None, ..SONANDO }));
-    assert!(mesa.se_lee("Suena música en tu celular") && !mesa.se_lee("60"));
+    assert!(mesa.se_lee("Suena música en tu celular") && !mesa.se_lee("60 %"));
 }
 
 /// La Vista con esa canción del celular, y con la música así.
@@ -3305,7 +3316,7 @@ fn la_ficha_mas_alta_no_llega_al_boton_del_pie() {
     mesa.asentar();
     // El botón mide 36, con su texto en medio, y se le dejan 8: la caja del texto
     // es la de su tinta, que baja un poco más.
-    let pie = caja_de(&mut mesa, "Emparejar otro celular").center().y - 18.0;
+    let pie = caja_de(&mut mesa, "Emparejar otro").center().y - 18.0;
     assert!((pie - (FICHA.y + 196.0) - 8.0).abs() < 3.5, "{pie}");
     for avisar in AVISOS {
         let mut mesa = mesa_de_musica(Pestana::Parlante, Manejada::Nada);

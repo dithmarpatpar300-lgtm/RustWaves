@@ -26,15 +26,23 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * «Tu PC»: lo que suena allí y sus volúmenes. Lo que cambia a menudo (la
- * canción, la pausa, las barras) cambia en su sitio; la página solo se rehace si
- * cambian sus filas. Nada de esto enciende el micrófono ni el sonido.
+ * «Tu PC»: lo que suena allí, sus volúmenes y qué enviarle. Lo que cambia a
+ * menudo (la canción, la pausa, las barras) cambia en su sitio; la página solo se
+ * rehace si cambian sus filas. Nada de esto enciende el micrófono ni el sonido.
  */
 @SuppressLint("ViewConstructor")
-class HojaPc(context: Context, private val baile: Baile, private val cerrar: () -> Unit) : HojaPaginas(context, Pagina.PC, cerrar) {
+class HojaPc(
+    context: Context,
+    private val baile: Baile,
+    private val alEnviar: (Entrada) -> Unit,
+    private val cerrar: () -> Unit,
+) : HojaPaginas(context, Pagina.PC, cerrar) {
     private enum class Estado { ESPERA, SIN_SENAL, ANTERIOR, NO_TIENE, SIN_PERMISO, QUITADO, PUEDE }
 
     private var estado = Estado.ESPERA
+
+    /** La PC está y sabe recibir archivos, aunque ahora haya otro envío. No depende del permiso de controlarla. */
+    private var recibe = false
 
     /** La PC dio permiso con la hoja abierta: si falta después, es que lo quitó. */
     private var tuvo = false
@@ -81,6 +89,8 @@ class HojaPc(context: Context, private val baile: Baile, private val cerrar: () 
             tuvo -> Estado.QUITADO
             else -> Estado.SIN_PERMISO
         }
+        val no = NoSalio.entries.getOrNull(Nativo.traspasoPuede(Enlace.id) - 1)
+        recibe = estado != Estado.ESPERA && estado != Estado.SIN_SENAL && no != NoSalio.SinConexion && no != NoSalio.PcAntigua
         val ids = if (estado == Estado.PUEDE) c?.programas.orEmpty().map { it.id } else emptyList()
         orden = orden.filter { it in ids } + ids.filter { it !in orden }
         // Entre dos canciones la PC se queda un instante sin decirlo: la tarjeta no encoge por eso.
@@ -120,9 +130,9 @@ class HojaPc(context: Context, private val baile: Baile, private val cerrar: () 
         val c = Enlace.control
         return when {
             // De la batería, solo si la hay: el número cambia en su sitio.
-            estado != Estado.PUEDE -> listOf(estado, Ajustes.ingles, Enlace.bateriaPc != null)
+            estado != Estado.PUEDE -> listOf(estado, recibe, Ajustes.ingles, Enlace.bateriaPc != null)
             pagina == Pagina.FUENTES -> listOf(c?.fuentes, c?.medio?.id, Ajustes.ingles)
-            else -> listOf(estado, Ajustes.ingles, Enlace.bateriaPc != null, conBarra, c?.pc?.soloCelular, programas().map { Triple(it.id, it.enCelular, it.nombre) })
+            else -> listOf(estado, recibe, Ajustes.ingles, Enlace.bateriaPc != null, conBarra, c?.pc?.soloCelular, programas().map { Triple(it.id, it.enCelular, it.nombre) })
         }
     }
 
@@ -169,7 +179,7 @@ class HojaPc(context: Context, private val baile: Baile, private val cerrar: () 
         laptop = null
         barras.clear()
         if (pagina == Pagina.FUENTES) return Contenido(tx("¿Qué controlas?", "What do you control?"), listOf(fuentes()))
-        val cuerpo = if (estado == Estado.PUEDE) mandos() else listOf(aviso())
+        val cuerpo = if (estado == Estado.PUEDE) mandos() else conEnviar(aviso())
         if (estado == Estado.PUEDE) pintar()
         return Contenido(tx("Tu PC", "Your PC"), conBaterias(cuerpo))
     }
@@ -191,10 +201,18 @@ class HojaPc(context: Context, private val baile: Baile, private val cerrar: () 
     private fun mandos(): List<View> {
         val suya = Tarjeta(context, if (conBarra) BarraCancion(context, baile) else null) { ir(Pagina.FUENTES) }.also { tarjeta = it }
         val filas = volumenes()
-        if (filas.isEmpty()) return listOf(suya)
-        suya.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+        val arriba = conEnviar(suya)
+        if (filas.isEmpty()) return arriba
+        arriba.last().layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
         val bloque = Bloque(context, recorta = true).apply { apilar(filas) }
-        return listOf(suya, context.rotulo(tx("Volumen", "Volume"), 16), bloque)
+        return arriba + context.rotulo(tx("Volumen", "Volume"), 16) + bloque
+    }
+
+    /** Debajo de lo que suena, o de por qué no se puede controlar. */
+    private fun conEnviar(arriba: View): List<View> {
+        if (!recibe) return listOf(arriba)
+        arriba.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+        return listOf(arriba, context.rotulo(tx("Archivos y enlaces", "Files and links"), 16), context.entradas(alEnviar))
     }
 
     // --- El volumen. ---

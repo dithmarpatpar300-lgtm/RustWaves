@@ -113,7 +113,7 @@ object Enlace {
         if (id != 0L) Nativo.moverVolumen(id, pasos)
     }
 
-    /** La pantalla está a la vista. Sin ella y sin nada [enMarcha] no queda conexión. */
+    /** La pantalla está a la vista. Sin ella y sin nada más que la use no queda conexión. */
     @Volatile var visible = false
 
     /** Se dejó de ver solo porque se apagó la pantalla: al desbloquear vuelve sola. */
@@ -135,9 +135,30 @@ object Enlace {
     /** La PC puede manejar la música de aquí ([Obediencia]). También la mantiene, sin abrirla. */
     @Volatile var obedeciendo = false
 
-    /** Alguien la usa: sin esto no se abre ni se mantiene. */
+    /** Se envía o se recibe algo ([Traspaso]). También la mantiene, sin abrirla. */
+    @Volatile var traspasando = false
+
+    /** La usa un servicio: Android no duerme la app aunque no se vea. */
+    val conServicio: Boolean
+        get() = enMarcha || controlando || obedeciendo || traspasando
+
+    /** Alguien la usa: sin esto no se abre ni se mantiene. Una pregunta sin contestar la mantiene su minuto. */
     private val usada: Boolean
-        get() = visible || enMarcha || sostenida || controlando || obedeciendo
+        get() = visible || sostenida || conServicio || id != 0L && Traspaso.ver()?.sinContestar == true
+
+    /** Cambia si se recibe lo que envía esta PC. Vale desde ya. */
+    @Synchronized
+    fun recibir(context: Context, quiere: Boolean) {
+        val suya = Boveda(context)
+        suya.recibir = quiere
+        permitir(suya)
+    }
+
+    /** Rust recuerda el permiso de cada PC, no el del cliente: se le dice antes de que pueda ofrecer algo. */
+    @Synchronized
+    private fun permitir(suya: Boveda) {
+        guardado?.let { Nativo.traspasoPermitir(it, suya.recibir) }
+    }
 
     /** -1 la PC no ha dicho qué es, 0 dice que no tiene parlante, 1 que sí. */
     val sabeParlante: Int
@@ -471,6 +492,7 @@ object Enlace {
             pc = suya.pc
             guardado = suya.direcciones
             regreso.recordar(suya.direcciones)
+            permitir(guardada)
             runCatching { abrir(app, Nativo.reconectar(suya.identidad, suya.direcciones)) }
                 .onFailure { fallo(Aviso.EMPAREJAR, it) }
         }
@@ -490,9 +512,15 @@ object Enlace {
                 val partes = Nativo.emparejar(identidad, qr, antes?.direcciones.orEmpty()).split(" ", limit = 2)
                 // Antes de abrirla: lo que se le permitió a la PC de antes no vale para esta.
                 guardada.musica = false
+                // A la misma, si se le dijo que no, sigue siendo que no.
+                if (antes?.pc?.substringBefore(' ') != partes[1].substringBefore(' ')) {
+                    guardada.recibir = true
+                    guardada.yaRecibio = false
+                }
+                guardado = partes[1]
+                permitir(guardada)
                 abrir(app, partes[0].toLong())
                 guardada.guardar(identidad, partes[1])
-                guardado = partes[1]
                 empezar(partes[1])
                 pc = partes[1].substringBefore('\n')
                 guiaPuesta = false
@@ -553,6 +581,7 @@ object Enlace {
         oidoBateria = OidoBateria(context) { contarBaterias(nuevo, propia = true, listOfNotNull(it)) }
         oidoAparatos = OidoAparatos(context) { contarBaterias(nuevo, propia = false, it) }
         oidoRed = OidoRed(context) { Nativo.volvioLaRed(nuevo) }
+        AvisoPregunta.oir(context, nuevo)
         Nativo.avisar(nuevo, mic, Build.MODEL)
         microfono?.let { (clase, respaldo, nombre) -> Nativo.avisarMicrofono(nuevo, clase, respaldo, nombre) }
         if (fuente != null) avisarEnvio()

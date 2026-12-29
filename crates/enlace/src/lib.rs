@@ -1,15 +1,20 @@
 //! Enlace cifrado y emparejado entre el celular y la PC.
 
 pub mod aparatos;
+pub mod archivos;
 pub mod confianza;
 pub mod control;
+pub mod direccion;
+pub mod envios;
 pub mod estado;
 pub mod identidad;
 pub mod invitacion;
 pub mod manejo;
+pub mod nombre;
 pub mod protocolo;
 pub mod red;
 pub mod sesion;
+pub mod tipo;
 mod tls;
 mod ventana;
 pub mod voz;

@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Align2, Color32, CornerRadius, Frame, Key, Rangef, Rect, ScrollArea, Sense, Shape, Stroke, StrokeKind,
+    Align2, Color32, CornerRadius, Frame, Key, Modifiers, Rangef, Rect, ScrollArea, Sense, Shape, Stroke, StrokeKind,
     TextEdit, Ui, UiBuilder, pos2, vec2,
 };
 use enlace::estado::Escucha;
@@ -15,6 +15,7 @@ use super::piezas::{
     self, BUENA, Icono, MEDIA, NADA, SUAVE, TEXTO, VOZ, cifra, codigo, fuerte, letra, negrita, normal, parrafo, raya,
     texto, velo,
 };
+use super::pregunta_textos;
 use super::senal::{PUNTOS, Voz};
 use super::textos::Textos;
 use super::voz::{linea, luz_enlace, recuadro, trazar};
@@ -25,7 +26,8 @@ use crate::motor::{Conexion, Orden, Vista};
 const FILA: f32 = 60.0;
 /// Si esta PC se puede controlar desde un celular: en Linux todavía no.
 const MANDO: bool = cfg!(windows);
-/// El alto de la fila de ese permiso en la tarjeta.
+/// Los permisos de cada celular en la tarjeta, y el alto de su fila.
+const PERMISOS: usize = 1 + MANDO as usize;
 const PERMISO: f32 = 52.0;
 /// Un doble clic en «Olvidar» no debe confirmar sin haber leído la pregunta.
 const PARA_LEER: Duration = Duration::from_millis(500);
@@ -119,15 +121,12 @@ impl Ventana {
         self.enlace_de(ui, escena, t, v, momento, elegido);
 
         let otro = Rect::from_min_max(pos2(lado.min.x, lado.max.y - 36.0), lado.max);
-        let alto = 130.0 + if MANDO { PERMISO + 2.0 } else { 0.0 };
+        let alto = 104.0 + (PERMISO + 2.0) * PERMISOS as f32;
         let ficha = Rect::from_min_max(pos2(lado.min.x, otro.min.y - 8.0 - alto), pos2(lado.max.x, otro.min.y - 8.0));
         let lista = Rect::from_min_max(lado.min, pos2(lado.max.x, ficha.min.y - 8.0));
         self.lista(ui, lista, t, v, elegido);
         self.tarjeta(ui, ficha, t, v, elegido);
-        if boton(ui, "otro-mas", otro, t.otro, Estilo::Suave, 12) {
-            self.tarjeta = Tarjeta::Datos;
-            self.fuente.ordenar(Orden::Invitar);
-        }
+        self.pie(ui, otro, v);
     }
 
     /// El escenario: la conexión, el sonido y, al pie, los aparatos del celular.
@@ -292,16 +291,10 @@ impl Ventana {
         match std::mem::take(&mut self.tarjeta) {
             Tarjeta::Datos => {
                 let hoy = Fecha::ahora();
-                let conectado = v.huella == Some(elegido) && v.conexion == Conexion::Conectado;
-                let visto = if conectado {
-                    t.ya.to_string()
-                } else {
-                    cuando(ficha.and_then(|f| f.visto), hoy, t, true)
-                };
                 let huella: String = elegido.to_string().chars().take(9).collect();
+                // La última vez ya está en la lista.
                 let datos = [
                     (t.emparejado_el, cuando(ficha.and_then(|f| f.emparejado), hoy, t, false)),
-                    (t.ultima_vez, visto),
                     (t.huella, huella),
                 ];
                 for (i, (nombre, valor)) in datos.iter().enumerate() {
@@ -310,20 +303,27 @@ impl Ventana {
                         raya(ui, dentro.min.x..=dentro.max.x, y - 12.0);
                     }
                     texto(ui, pos2(dentro.min.x, y), Align2::LEFT_CENTER, nombre, letra(12.0), SUAVE);
-                    let fuente = if i == 2 { codigo(13.0) } else { fuerte(12.5) };
+                    let fuente = if i == 1 { codigo(13.0) } else { fuerte(12.5) };
                     texto(ui, pos2(dentro.max.x, y), Align2::RIGHT_CENTER, valor, fuente, TEXTO);
                 }
-                if MANDO {
-                    let en = pos2(dentro.min.x, dentro.min.y + 24.0 * datos.len() as f32);
-                    let fila = Rect::from_min_size(en, vec2(dentro.width(), PERMISO));
+                let permiso = |i: usize, clave: &str, (que, nota): (&str, &str), puesto: bool| {
+                    let y = dentro.min.y + 24.0 * datos.len() as f32 + (PERMISO + 2.0) * i as f32;
+                    let fila = Rect::from_min_size(pos2(dentro.min.x, y), vec2(dentro.width(), PERMISO));
                     raya(ui, fila.min.x..=fila.max.x, fila.min.y);
                     let y = fila.center().y;
-                    texto(ui, pos2(fila.min.x, y - 9.0), Align2::LEFT_CENTER, t.controla, letra(14.0), TEXTO);
-                    texto(ui, pos2(fila.min.x, y + 9.0), Align2::LEFT_CENTER, t.controla_que, letra(12.0), SUAVE);
+                    texto(ui, pos2(fila.min.x, y - 9.0), Align2::LEFT_CENTER, que, letra(14.0), TEXTO);
+                    texto(ui, pos2(fila.min.x, y + 9.0), Align2::LEFT_CENTER, nota, letra(12.0), SUAVE);
+                    piezas::interruptor(ui, &format!("{clave}-{elegido}"), fila, puesto)
+                };
+                if MANDO {
                     let puede = ficha.is_some_and(|f| f.controla);
-                    if piezas::interruptor(ui, &format!("controla-{elegido}"), fila, puede) {
+                    if permiso(0, "controla", (t.controla, t.controla_que), puede) {
                         self.fuente.ordenar(Orden::Controla(elegido, !puede));
                     }
+                }
+                let recibe = !ficha.is_some_and(|f| f.no_recibe);
+                if permiso(PERMISOS - 1, "recibe", pregunta_textos::de(self.ajustes.idioma).recibir, recibe) {
+                    self.fuente.ordenar(Orden::Recibe(elegido, !recibe));
                 }
                 if boton(ui, "renombrar", no, t.cambiar_nombre, Estilo::Suave, 8) {
                     self.tarjeta = Tarjeta::Nombre(v.nombre_de(&elegido).to_string());
@@ -361,7 +361,9 @@ impl Ventana {
                     .char_limit(24)
                     .align(Align2::CENTER_CENTER);
                 let r = ui.put(campo.shrink2(vec2(10.0, 4.0)), editor);
-                let (intro, escape) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+                // Escape es suyo: no contesta también lo que haya encima.
+                let (intro, escape) =
+                    ui.input_mut(|i| (i.key_pressed(Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape)));
                 if !r.has_focus() && !intro && !escape {
                     r.request_focus();
                 }

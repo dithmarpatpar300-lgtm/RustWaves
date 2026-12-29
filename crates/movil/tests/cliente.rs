@@ -16,8 +16,8 @@ use enlace::aparatos::{Aparato, Bateria, DeEstaPc, Estuche, Falta, MAX_BATERIAS}
 use enlace::confianza::Confianza;
 use enlace::control::{Caso, Control, Fuente, Medio, Mira, Orden, Programa, Volumen};
 use enlace::estado::{
-    App, CAP_BATERIAS, CAP_CONTROL, CAP_MEJORAS, CAP_MI_MUSICA, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP,
-    CAP_VOLUMEN, Clase, Equipo, Escucha, Mensaje, Mic, Modo,
+    App, CAP_BATERIAS, CAP_CONTROL, CAP_ENVIAR, CAP_MEJORAS, CAP_MI_MUSICA, CAP_MUSICA_A_PC, CAP_PARLANTE,
+    CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo, Escucha, Mensaje, Mic, Modo,
 };
 use novedad::Version;
 use enlace::identidad::{Huella, Identidad};
@@ -438,11 +438,11 @@ fn el_celular_y_la_pc_se_dicen_que_son() {
     let (cliente, _) = emparejar(&pc);
     // Esta PC no captura, así que no ofrece el parlante; tocar lo del celular, sí. Que la controlen, solo en Windows.
     let control = if cfg!(windows) { CAP_CONTROL } else { 0 };
-    let capacidades = CAP_MUSICA_A_PC | CAP_VOLUMEN | CAP_MEJORAS | CAP_BATERIAS | control;
+    let capacidades = CAP_MUSICA_A_PC | CAP_VOLUMEN | CAP_MEJORAS | CAP_BATERIAS | CAP_ENVIAR | control;
     let suyo = Equipo { version: Version::ESTA, capacidades, android: 0 };
     hasta("el celular sabe qué PC es", || cliente.equipo() == Some(suyo));
-    let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC | CAP_BATERIAS | CAP_MI_MUSICA;
-    let del_celular =Equipo { version: Version::ESTA, capacidades, android: 0 };
+    let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC | CAP_BATERIAS | CAP_MI_MUSICA | CAP_ENVIAR;
+    let del_celular = Equipo { version: Version::ESTA, capacidades, android: 0 };
     hasta("la PC sabe qué celular es", || *pc.oido.equipo.lock().unwrap() == Some(del_celular));
 }
 

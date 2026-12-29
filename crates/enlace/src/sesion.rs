@@ -1,6 +1,7 @@
 //! La conexión cifrada: la PC escucha, el celular conecta y viajan datagramas.
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -21,9 +22,10 @@ use crate::invitacion::{Invitacion, Pendiente};
 use crate::protocolo::{ACEPTADO, MAX_SALUDO, RECHAZADO, Saludo, codificar, leer};
 use crate::red::es_local;
 use crate::tls::{CualquierEquipo, SoloEstaPc, proveedor};
-use crate::ventana::Ventanas;
+use crate::ventana::{Freno, TOPE, Ventanas};
 
 mod caratula;
+mod entrega;
 
 pub use caratula::MAX_CARATULA;
 
@@ -45,6 +47,13 @@ const MAX_POR_SEGUNDO: f64 = 400.0;
 /// Lo que el wifi retuvo llega de golpe y no es exceso: caben los 10 s de sonido
 /// que aguanta una sesión callada.
 const MAX_DE_GOLPE: f64 = 2000.0;
+/// Lo que pueden llevar de camino los canales mientras no hay un archivo: caben
+/// varias carátulas.
+const POR_CANALES: u64 = 1024 * 1024;
+/// El primer byte de una trama de voz y el de una de música (`audio`).
+const SONIDO: [u8; 2] = [1, 3];
+/// Sin una trama este tiempo, ya no hay sonido que cuidar.
+const SIN_SONIDO: Duration = Duration::from_secs(1);
 
 /// El motivo que escribe la otra parte no pasa a nuestros mensajes.
 fn perdida(e: ConnectionError) -> Error {
@@ -67,8 +76,9 @@ fn transporte(caratulas: u32) -> Arc<TransportConfig> {
     let mut t = TransportConfig::default();
     t.max_concurrent_bidi_streams(VarInt::from_u32(1));
     t.max_concurrent_uni_streams(VarInt::from_u32(caratulas));
-    // Por un canal no viaja nada más grande que una carátula.
-    t.stream_receive_window(VarInt::from_u32((caratula::CABEZA + MAX_CARATULA) as u32));
+    // Es también lo más que ocupa aquí quien mande algo antes de tiempo.
+    t.stream_receive_window(VarInt::from_u32(TOPE as u32));
+    t.send_window(POR_CANALES);
     t.datagram_receive_buffer_size(Some(64 * 1024));
     // Con la red atascada se tira lo más viejo: el sonido atrasado no sirve, y
     // con el megabyte de fábrica la música quedaría un minuto por detrás.
@@ -167,11 +177,44 @@ pub struct Sesion {
     par: Huella,
     por_codigo: bool,
     ritmo: Mutex<Ritmo>,
+    abierta: Instant,
+    /// Cuándo pasó la última trama de sonido, en milisegundos desde `abierta`
+    /// y sumando uno; 0, ninguna.
+    sonido: AtomicU64,
 }
 
 impl Sesion {
     fn nueva(conexion: Connection, par: Huella) -> Sesion {
-        Sesion { conexion, par, por_codigo: false, ritmo: Mutex::new(Ritmo::nuevo(Instant::now())) }
+        let ahora = Instant::now();
+        let ritmo = Mutex::new(Ritmo::nuevo(ahora));
+        Sesion { conexion, par, por_codigo: false, ritmo, abierta: ahora, sonido: AtomicU64::new(0) }
+    }
+
+    fn en_ms(&self) -> u64 {
+        self.abierta.elapsed().as_millis() as u64 + 1
+    }
+
+    fn anotar_sonido(&self, datos: &[u8]) {
+        if datos.first().is_some_and(|b| SONIDO.contains(b)) {
+            self.sonido.store(self.en_ms(), Relaxed);
+        }
+    }
+
+    /// Si pasó voz o música hace menos de un segundo, en cualquier sentido.
+    pub fn hay_sonido(&self) -> bool {
+        let ultima = self.sonido.load(Relaxed);
+        ultima != 0 && self.en_ms().saturating_sub(ultima) < SIN_SONIDO.as_millis() as u64
+    }
+
+    /// Lo tiene quien manda un archivo, mientras lo manda.
+    pub(crate) fn con_archivo(&self) -> Frenado<'_> {
+        let freno = Freno::de(self.conexion.congestion_state());
+        if let Some(freno) = &freno {
+            freno.empezar();
+        }
+        let frenado = Frenado { sesion: self, freno };
+        frenado.ajustar();
+        frenado
     }
 
     /// En la PC: el equipo acaba de entrar canjeando una invitación.
@@ -180,6 +223,7 @@ impl Sesion {
     }
 
     pub fn enviar(&self, datos: Bytes) -> Result<(), Error> {
+        self.anotar_sonido(&datos);
         self.conexion.send_datagram(datos).map_err(fallo)
     }
 
@@ -197,6 +241,7 @@ impl Sesion {
                 return Err(perdida(motivo));
             }
             if cerrojo(&self.ritmo).admite(Instant::now()) {
+                self.anotar_sonido(&datos);
                 return Ok(datos);
             }
         }
@@ -233,6 +278,35 @@ impl Sesion {
 impl Drop for Sesion {
     fn drop(&mut self) {
         self.cerrar();
+    }
+}
+
+/// Un archivo en marcha: el sonido va primero. Al soltarse todo queda como antes.
+pub(crate) struct Frenado<'a> {
+    sesion: &'a Sesion,
+    freno: Option<Arc<Freno>>,
+}
+
+impl Frenado<'_> {
+    /// Antes de cada trozo. `true` si hay sonido, y por eso va más lento.
+    pub(crate) fn ajustar(&self) -> bool {
+        let hay = self.sesion.hay_sonido();
+        if let Some(freno) = &self.freno {
+            freno.hay_sonido(hay);
+            // También con la red callada: si no, al volver el wifi saldría de
+            // golpe todo lo escrito, por delante de la voz.
+            self.sesion.conexion.set_send_window(freno.extra());
+        }
+        hay
+    }
+}
+
+impl Drop for Frenado<'_> {
+    fn drop(&mut self) {
+        if let Some(freno) = &self.freno {
+            freno.acabar();
+        }
+        self.sesion.conexion.set_send_window(POR_CANALES);
     }
 }
 

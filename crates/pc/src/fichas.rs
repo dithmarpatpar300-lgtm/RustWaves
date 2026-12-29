@@ -13,6 +13,9 @@ use enlace::voz::Voz;
 const ARCHIVO: &str = "celulares.txt";
 /// Cómo se escribe el permiso; cualquier otra cosa es que no.
 const CONTROLA: &str = "controla";
+/// Lo mismo con lo de «Enviar».
+const NO_RECIBE: &str = "no-recibe";
+const YA_RECIBIO: &str = "ya-recibio";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ficha {
@@ -25,6 +28,10 @@ pub struct Ficha {
     pub voz: Voz,
     /// «Puede controlar esta PC». Solo lo da y lo quita la persona en la PC.
     pub controla: bool,
+    /// La persona apagó «Recibir de este celular». De fábrica se recibe.
+    pub no_recibe: bool,
+    /// Ya llegó algo de él: la primera vez se explica más.
+    pub ya_recibio: bool,
 }
 
 pub type Fichas = HashMap<Huella, Ficha>;
@@ -126,7 +133,10 @@ fn leer_linea(linea: &str) -> Option<(Huella, Ficha)> {
     let controla = campos.next() == Some(CONTROLA);
     // Lo de la 0.6.1; sin ello, apagado.
     let voz = voz.con_mejoras(campos.next().and_then(|n| n.parse().ok()).unwrap_or(0));
-    Some((huella, Ficha { nombre, apodo, emparejado, visto, voz, controla }))
+    // Hasta la 0.6.6 acaba ahí: se recibe, y aún no llegó nada.
+    let no_recibe = campos.next() == Some(NO_RECIBE);
+    let ya_recibio = campos.next() == Some(YA_RECIBIO);
+    Some((huella, Ficha { nombre, apodo, emparejado, visto, voz, controla, no_recibe, ya_recibio }))
 }
 
 /// Lo que no se entiende se ignora: a ese celular se le verá sin datos.
@@ -143,9 +153,11 @@ pub fn guardar(carpeta: &Path, fichas: &Fichas) -> std::io::Result<()> {
         .iter()
         .map(|(h, f)| {
             let (emparejado, visto) = (fecha(f.emparejado), fecha(f.visto));
-            let controla = if f.controla { CONTROLA } else { "" };
+            let si = |vale: bool, palabra| if vale { palabra } else { "" };
+            let controla = si(f.controla, CONTROLA);
+            let envio = format!("{}\t{}", si(f.no_recibe, NO_RECIBE), si(f.ya_recibio, YA_RECIBIO));
             let (voz, mejoras) = (f.voz.empacar(), f.voz.mejoras());
-            format!("{h}\t{}\t{}\t{emparejado}\t{visto}\t{voz}\t{controla}\t{mejoras}\n", f.nombre, f.apodo)
+            format!("{h}\t{}\t{}\t{emparejado}\t{visto}\t{voz}\t{controla}\t{mejoras}\t{envio}\n", f.nombre, f.apodo)
         })
         .collect();
     let (ruta, temporal) = (carpeta.join(ARCHIVO), carpeta.join("celulares.tmp"));
@@ -189,6 +201,8 @@ mod pruebas {
             visto: Some(fecha),
             voz: Voz { volumen: 80, limpiar: true, ..Voz::default() },
             controla: true,
+            no_recibe: true,
+            ya_recibio: true,
         };
         let fichas = Fichas::from([(Huella([7; 32]), entera), (Huella([9; 32]), Ficha::default())]);
         guardar(&carpeta, &fichas).unwrap();
@@ -225,6 +239,27 @@ mod pruebas {
         // La de la 0.6.0 acaba en el permiso.
         for (resto, esperadas) in [("controla", 0), ("", 0), ("controla\t1", 1), ("\t3", 3), ("\tx", 0), ("\t900", 0)] {
             assert_eq!(mejoras(resto), esperadas, "{resto:?}");
+        }
+    }
+
+    #[test]
+    fn una_ficha_de_antes_recibe_y_aun_no_recibio_nada() {
+        let h = Huella([7; 32]);
+        let envio = |resto: &str| {
+            let (_, f) = leer_linea(&format!("{h}\tPixel\t\t\t\t0\tcontrola\t3{resto}")).unwrap();
+            assert!(f.controla && f.voz.mejoras() == 3, "lo de antes no se mueve: {resto:?}");
+            (f.no_recibe, f.ya_recibio)
+        };
+        // La primera es la de la 0.6.6.
+        for (resto, esperado) in [
+            ("", (false, false)),
+            ("\t\t", (false, false)),
+            ("\tno-recibe\t", (true, false)),
+            ("\t\tya-recibio", (false, true)),
+            ("\tno-recibe\tya-recibio", (true, true)),
+            ("\t1\ttrue", (false, false)),
+        ] {
+            assert_eq!(envio(resto), esperado, "{resto:?}");
         }
     }
 

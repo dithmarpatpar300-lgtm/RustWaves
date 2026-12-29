@@ -35,6 +35,16 @@ fn cliente(id: i64) -> Option<Arc<Cliente>> {
     clientes().get(&id).cloned()
 }
 
+/// Sin tomarlo: quien pregunta puede tardar en soltar su hilo.
+pub(crate) fn existe(id: i64) -> bool {
+    clientes().contains_key(&id)
+}
+
+/// La PC ya dijo su versión y lo que sabe.
+pub(crate) fn se_sabe_que_es(id: i64) -> bool {
+    cliente(id).is_some_and(|c| c.equipo().is_some())
+}
+
 fn guardar(cliente: Cliente) -> i64 {
     let id = SIGUIENTE.fetch_add(1, Ordering::Relaxed);
     clientes().insert(id, Arc::new(cliente));
@@ -589,4 +599,6 @@ pub fn cerrar(id: i64) {
     // Se suelta fuera del cerrojo: cerrar espera a que salga el adiós.
     let cliente = clientes().remove(&id);
     drop(cliente);
+    // Quien esperaba una oferta se va ahora, con lo que hubiera ya cortado: es lo último que mira.
+    crate::traspaso::avisar();
 }

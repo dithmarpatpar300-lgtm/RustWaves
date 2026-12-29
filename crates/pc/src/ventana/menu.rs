@@ -67,6 +67,11 @@ pub trait Reloj {
     fn contar(&mut self, estado: Estado, linea: &str);
     /// Una notificación.
     fn avisar(&self, titulo: &str, que: &str);
+    /// Una que solo sirve ahora, como una pregunta que vence: si no puede salir
+    /// ya, no sale más tarde. Tocarla abre la ventana, nada más.
+    fn avisar_ya(&self, titulo: &str, que: &str);
+    /// Quita la que hubiera: ya no viene al caso.
+    fn retirar_aviso(&self);
     /// El programa se está cerrando: ya no se le puede pedir que se muestre.
     fn despedirse(&self);
     /// Avisar al pulsar esas teclas; sin ellas, se sueltan. `false` si las
@@ -97,6 +102,7 @@ pub struct TextosMenu {
     pub nadie: &'static str,
     pub actualizar: &'static str,
     pub abrir: &'static str,
+    pub enviar: &'static str,
     pub callar: &'static str,
     pub oir: &'static str,
     pub parar: &'static str,
@@ -115,6 +121,7 @@ pub const ES: TextosMenu = TextosMenu {
     nadie: "Abre RustWaves en tu celular",
     actualizar: "Actualizar a la",
     abrir: "Abrir RustWaves",
+    enviar: "Enviar al celular",
     callar: "Silenciar el micrófono",
     oir: "Oír la PC en el celular",
     parar: "Parar la música del celular",
@@ -132,6 +139,7 @@ pub const EN: TextosMenu = TextosMenu {
     nadie: "Open RustWaves on your phone",
     actualizar: "Update to",
     abrir: "Open RustWaves",
+    enviar: "Send to phone",
     callar: "Mute the microphone",
     oir: "Hear the PC on the phone",
     parar: "Stop the phone's music",
@@ -183,6 +191,7 @@ pub(super) fn cabecera(v: &Vista, momento: Momento, senal: u8, t: &Textos) -> Ca
 enum Que {
     Actualizar,
     Abrir,
+    Enviar,
     Callar,
     Oir,
     Parar,
@@ -217,6 +226,7 @@ fn filas(v: &Vista, momento: Momento, modo: Modo, captura: bool, nueva: Option<V
     }
     filas.push(fila(Que::Abrir, m.abrir));
     if v.conexion == Conexion::Conectado {
+        filas.push(fila(Que::Enviar, m.enviar));
         let llave = Some(modo == Modo::Silenciado);
         filas.push(Fila { llave, activa: momento.manda(), ..fila(Que::Callar, m.callar) });
         filas.push(if llegada::llega(v) {
@@ -440,6 +450,7 @@ fn fila(ui: &Ui, rect: Rect, fila: &Fila, marcada: bool) {
     let (dibujo, lado) = match fila.que {
         Que::Actualizar => (Icono::Bajar, 16.0),
         Que::Abrir => (Icono::Programa, 16.0),
+        Que::Enviar => (Icono::Subir, 16.0),
         Que::Callar => (Icono::Microfono, 16.0),
         Que::Oir => (Icono::Altavoz, 16.0),
         // Su cuadrado es algo menor que el de la maqueta.
@@ -652,6 +663,10 @@ impl Ventana {
                 Que::Parar => self.fuente.ordenar(Orden::PararMusica),
                 Que::Cerrar => salir = true,
                 Que::Abrir => self.volver(ctx),
+                Que::Enviar => {
+                    self.volver(ctx);
+                    self.abrir_enviar();
+                }
                 Que::Actualizar => {
                     self.volver(ctx);
                     if self.pila.arriba() != Some(Pagina::Acerca) {
@@ -689,6 +704,9 @@ impl Ventana {
                 }
                 Toca::Esperar(falta) => ctx.request_repaint_after(falta),
             }
+            let delante = !self.escondida
+                && ctx.input(|i| i.viewport().minimized != Some(true) && i.viewport().focused != Some(false));
+            self.pregunta.avisar(&**reloj, &vista, self.ajustes.idioma, delante);
         }
         let Some(menu) = &mut self.menu else { return };
         // Un interruptor recién movido espera a que el motor lo confirme; si no

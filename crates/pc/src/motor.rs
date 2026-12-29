@@ -22,6 +22,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::captura;
 use crate::conecta::{Ocupante, quien_ocupa, sigue_abierta};
+use crate::envio;
 use crate::fichas::{self, Fecha, Fichas};
 use crate::manejada::{Cancion, Manejada, Toque};
 use crate::musica;
@@ -40,6 +41,8 @@ pub const PRUEBA: Duration = Duration::from_secs(8);
 pub const VIGENCIA_QR: Duration = Duration::from_secs(120);
 /// Para que la despedida salga antes de cerrar.
 const DESPEDIDA: Duration = Duration::from_millis(150);
+/// Para que el disco borre lo que quedara a medias antes de cerrar.
+const BORRAR: Duration = Duration::from_secs(2);
 /// Cada cuánto se mira si la PC debe quedar en silencio.
 const VIGIA: Duration = Duration::from_millis(250);
 /// Cada cuánto se leen los medidores de las apps mientras la ventana los mira.
@@ -193,6 +196,8 @@ pub struct Vista {
     pub sin_olvidar: Vec<Huella>,
     /// No se pudo ni abrir la lista: el celular sigue siendo de confianza.
     pub no_se_olvido: bool,
+    /// Lo de «Enviar». Lo pone al día [`Motor::vista`].
+    pub envio: envio::Vista,
 }
 
 impl Vista {
@@ -468,6 +473,22 @@ fn permitir(vista: &mut Vista, mezcla: &Mezcla, huella: Huella, controla: bool) 
     true
 }
 
+/// Si se recibe lo que mande un celular, conectado o no. `false` si no es uno de
+/// los emparejados.
+fn recibir(vista: &mut Vista, mezcla: &Mezcla, huella: Huella, recibe: bool) -> bool {
+    if !vista.conocidos.contains(&huella) {
+        return false;
+    }
+    vista.fichas.entry(huella).or_default().no_recibe = !recibe;
+    mezcla.traspaso.envios.permitir(huella, recibe);
+    true
+}
+
+/// Llegó algo de ese celular; `true` si es lo primero y hay que guardarlo.
+fn anotar_recibido(vista: &mut Vista, huella: Huella) -> bool {
+    vista.fichas.get_mut(&huella).is_some_and(|f| !std::mem::replace(&mut f.ya_recibio, true))
+}
+
 /// La PC se calla solo con el celular oyéndola, y nunca durante una prueba, que
 /// suena en sus altavoces.
 fn toca_callar(vista: &Vista, mezcla: &Mezcla) -> bool {
@@ -572,6 +593,10 @@ pub enum Orden {
     Ajustar(Huella, Voz, Campos),
     /// Si ese celular puede controlar esta PC.
     Controla(Huella, bool),
+    /// Si se recibe lo que mande ese celular.
+    Recibe(Huella, bool),
+    /// Algo de «Enviar».
+    Envio(envio::Pide),
     /// Ponerle a un celular el nombre que la persona quiera; vacío, el suyo.
     Renombrar(Huella, String),
     Salir,
@@ -585,6 +610,8 @@ pub struct Opciones {
     pub carpeta: PathBuf,
     /// Abrir sin enseñar la ventana, solo junto al reloj.
     pub escondida: bool,
+    /// No hay dónde enseñar lo de «Enviar»: ni se anuncia ni se recibe.
+    pub sin_enviar: bool,
 }
 
 /// Lo que avisa hacia fuera: que la vista cambió, o algo que contar.
@@ -638,6 +665,12 @@ impl Compartido {
     }
 }
 
+/// Algún sonido, o un envío, que esa vista no lleva puesto.
+pub(crate) fn en_uso(vista: &Mutex<Vista>, traspaso: &envio::Traspaso) -> bool {
+    let suena = cerrojo(vista).suena();
+    suena || traspaso.ver().a_medias()
+}
+
 pub struct Motor {
     compartido: Arc<Compartido>,
     ordenes: mpsc::UnboundedSender<Orden>,
@@ -651,13 +684,26 @@ impl Motor {
     /// Vuelve cuando la PC ya escucha y suena, o con el motivo si no se pudo.
     pub fn arrancar(opciones: Opciones, oyente: Oyente) -> Result<Motor, String> {
         let compartido = Arc::new(Compartido::nuevo(oyente));
-        let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));
+        let mut mezcla = Mezcla::nueva(Duration::ZERO);
+        if opciones.sin_enviar {
+            mezcla.traspaso = envio::Traspaso::sin_ventana();
+        }
+        let mezcla = Arc::new(mezcla);
+        let suyo = compartido.clone();
+        mezcla.traspaso.escuchar(move |llego| {
+            if llego.is_some_and(|h| anotar_recibido(&mut cerrojo(&suyo.vista), h)) {
+                suyo.sin_guardar.store(true, Ordering::Relaxed);
+            }
+            (suyo.oyente.cambio)();
+        });
+        envio::barrer();
         let (ordenes, recibe) = mpsc::unbounded_channel();
         let (listo, arranque) = std::sync::mpsc::channel();
         let (suyo, suya) = (compartido.clone(), mezcla.clone());
         let (terminado, fin) = std::sync::mpsc::channel::<()>();
         let hilo = thread::spawn(move || {
             let _terminado = terminado;
+            let traspaso = suya.traspaso.clone();
             let resultado = prioridad::entorno()
                 .map_err(|e| e.to_string())
                 .and_then(|entorno| {
@@ -666,6 +712,8 @@ impl Motor {
             if let Err(e) = resultado {
                 let _ = listo.send(Err(e));
             }
+            // Con las conexiones ya cerradas y el sonido devuelto.
+            traspaso.esperar(BORRAR);
         });
         arranque.recv().map_err(|_| "no arrancó".to_string())??;
         Ok(Motor { compartido, ordenes, mezcla, hilo: Some(hilo), fin: Arc::new(Mutex::new(fin)) })
@@ -683,13 +731,14 @@ impl Motor {
     }
 
     pub fn vista(&self) -> Vista {
-        cerrojo(&self.compartido.vista).clone()
+        let vista = cerrojo(&self.compartido.vista).clone();
+        Vista { envio: self.mezcla.traspaso.ver(), ..vista }
     }
 
-    /// Lo mismo que [`Vista::suena`], para preguntarlo fuera de la ventana.
+    /// Si cerrar ahora cortaría algo, para preguntarlo fuera de la ventana.
     pub fn en_uso(&self) -> impl Fn() -> bool + Send + 'static {
-        let compartido = self.compartido.clone();
-        move || cerrojo(&compartido.vista).suena()
+        let (compartido, traspaso) = (self.compartido.clone(), self.mezcla.traspaso.clone());
+        move || en_uso(&compartido.vista, &traspaso)
     }
 
     pub fn ordenar(&self, orden: Orden) {
@@ -774,10 +823,11 @@ impl Escucha {
             }
             let ahora = de(&vista);
             // Antes de que salga la primera respuesta: los ajustes de este celular
-            // y si puede controlar la PC.
+            // y si puede controlar la PC o mandarle algo.
             if let (Aviso::Conectado(huella, _), Some(f)) = (&aviso, &ahora) {
                 sonido.fijar_voz(f.voz);
                 sonido.permitir(f.controla.then_some(*huella));
+                sonido.traspaso.envios.permitir(*huella, !f.no_recibe);
             }
             if ficha != ahora || por_codigo {
                 suyo.sin_guardar.store(true, Ordering::Relaxed);
@@ -1158,6 +1208,16 @@ async fn correr(
                         (compartido.oyente.cambio)();
                     }
                 }
+                (Some(Orden::Recibe(huella, si)), _) => {
+                    let hecho = recibir(&mut cerrojo(&compartido.vista), &mezcla, huella, si);
+                    if hecho {
+                        compartido.sin_guardar.store(true, Ordering::Relaxed);
+                        compartido.guardar_fichas(&o.carpeta);
+                        (compartido.oyente.cambio)();
+                    }
+                }
+                // Lo que toque el disco va a su hilo.
+                (Some(Orden::Envio(que)), _) => mezcla.traspaso.hacer(que),
                 (Some(Orden::Renombrar(huella, nombre)), _) => {
                     let mut vista = cerrojo(&compartido.vista);
                     let conocido = vista.conocidos.contains(&huella);
@@ -1171,6 +1231,8 @@ async fn correr(
                     }
                 }
                 (Some(Orden::Salir) | None, e) => {
+                    // El disco empieza ya a borrar lo que quedara a medias.
+                    mezcla.traspaso.cortar();
                     if let Some(e) = e {
                         // El celular apaga su micrófono al enterarse.
                         e.servidor.despedir();
@@ -1669,6 +1731,25 @@ mod pruebas {
         assert!(v.fichas[&otro].controla);
         v.aplicar(&Aviso::Conectado(otro, true));
         assert!(!v.fichas[&otro].controla);
+    }
+
+    #[test]
+    fn recibir_se_apaga_por_celular_y_la_primera_vez_se_anota_una_vez() {
+        let (uno, ajeno) = (Huella([1; 32]), Huella([3; 32]));
+        let mezcla = Mezcla::nueva(Duration::ZERO);
+        let mut v = Vista { conocidos: vec![uno], ..Vista::default() };
+        v.aplicar(&Aviso::Conectado(uno, true));
+        assert!(!v.fichas[&uno].no_recibe && !v.fichas[&uno].ya_recibio, "de fábrica se recibe");
+        assert!(recibir(&mut v, &mezcla, uno, false));
+        assert!(!recibir(&mut v, &mezcla, ajeno, false));
+        assert!(v.fichas[&uno].no_recibe && !v.fichas.contains_key(&ajeno));
+        // Emparejarse otra vez no lo enciende.
+        v.aplicar(&Aviso::Conectado(uno, true));
+        assert!(v.fichas[&uno].no_recibe);
+        assert!(recibir(&mut v, &mezcla, uno, true) && !v.fichas[&uno].no_recibe);
+        assert!(anotar_recibido(&mut v, uno) && !anotar_recibido(&mut v, uno));
+        assert!(!anotar_recibido(&mut v, ajeno));
+        assert!(v.fichas[&uno].ya_recibio);
     }
 
     #[test]

@@ -14,8 +14,8 @@ use audio::trama::Trama;
 use enlace::Error;
 use enlace::aparatos::Bateria;
 use enlace::estado::{
-    App, CAP_BATERIAS, CAP_CONTROL, CAP_MEJORAS, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo,
-    Mensaje, Mic, SILENCIO, es_posterior,
+    App, CAP_BATERIAS, CAP_CONTROL, CAP_ENVIAR, CAP_MEJORAS, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP, CAP_VOLUMEN, Clase,
+    Equipo, Mensaje, Mic, SILENCIO, es_posterior,
 };
 use enlace::identidad::Huella;
 use enlace::sesion::{Corte, Servidor, Sesion};
@@ -300,6 +300,9 @@ async fn conversar(
     // también si se corta a medias.
     let manejada = Turno::nuevo(mezcla.clone());
     avisar(Aviso::Conectado(par, sesion.por_codigo()));
+    // Ya se sabe si se recibe de él. Al soltarse con esta tarea, lo que fuera
+    // por esta conexión queda cortado.
+    let mut lleva_envios = pin!(mezcla.traspaso.envios.llevar(&sesion));
     // Al soltarse, también si esta tarea se corta, no queda nada abierto.
     let mut mando = Mando::nuevo(Salida::nueva(sesion.clone(), mezcla.clone(), capturar), mezcla.clone(), par);
     let novedades = mando.aviso.clone();
@@ -315,6 +318,7 @@ async fn conversar(
         | CAP_VOLUMEN
         | CAP_MEJORAS
         | CAP_BATERIAS
+        | if mezcla.traspaso.se_ve() { CAP_ENVIAR } else { 0 }
         | if capturar.is_some() { CAP_PARLANTE | CAP_POR_APP } else { 0 }
         | if cfg!(windows) { CAP_CONTROL } else { 0 };
     let soy = Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades, android: 0 }).codificar();
@@ -396,6 +400,7 @@ async fn conversar(
                     if su_equipo != Some(Some(equipo)) {
                         su_equipo = Some(Some(equipo));
                         manejada.equipo(Some(equipo));
+                        mezcla.traspaso.envios.equipo(equipo);
                         avisar(Aviso::Equipo(Some(equipo)));
                         // La primera sale sin esperar a la siguiente vuelta.
                         if lee_baterias(su_equipo) {
@@ -447,6 +452,7 @@ async fn conversar(
                 }
             }
             () = &mut llevar => {}
+            () = &mut lleva_envios => {}
             _ = propia.tick() => {
                 let _ = sesion.enviar(Mensaje::DeEstaPc(mezcla.de_esta_pc()).codificar().into());
                 if lee_baterias(su_equipo) {

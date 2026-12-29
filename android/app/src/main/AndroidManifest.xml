@@ -40,10 +40,12 @@
         android:icon="@mipmap/ic_launcher"
         android:label="RustWaves"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <!-- Desde Android 15, quien comparte algo que no puede leer no llega a abrirla. -->
         <activity
             android:name=".Pantalla"
             android:exported="true"
             android:launchMode="singleTask"
+            android:requireContentUriPermissionFromCaller="read"
             android:screenOrientation="portrait">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -52,6 +54,13 @@
             <!-- Mantener pulsado el botón rápido abre la app. -->
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
+            <!-- «Compartir», desde cualquier app. Nada sale sin tocar «Enviar» dentro. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
         <!-- Lo que abre el botón rápido para encender el micrófono. Nunca pública. -->
@@ -93,6 +102,16 @@
             android:name=".Obediencia"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <service
+            android:name=".Traspaso"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+        <!-- Presta a la cámara un solo archivo para dejar la foto. Nunca público. -->
+        <provider
+            android:name=".FotoPropia"
+            android:authorities="${applicationId}.foto"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <receiver
             android:name=".Instalacion"
             android:exported="false" />

@@ -1,10 +1,11 @@
 //! La mitad de Linux. Lo que aún no está se dice como «no»: sin fondo
 //! translúcido y sin «Copiar».
 
-use std::ffi::{CStr, OsString};
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::{DirBuilder, File, OpenOptions, Permissions};
 use std::io::{ErrorKind, Read};
 use std::net::{IpAddr, Ipv4Addr};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,6 +15,7 @@ use std::time::Duration;
 use cpal::traits::DeviceTrait;
 
 use crate::fichas::Fecha;
+use crate::plataforma::es_direccion;
 
 mod fuentes;
 pub use self::fuentes::*;
@@ -374,8 +376,22 @@ pub fn crear(ruta: &Path) -> std::io::Result<File> {
     OpenOptions::new().write(true).create_new(true).mode(0o600).open(ruta)
 }
 
-/// Da a `temporal` su nombre definitivo sin pisar lo que ya esté.
+/// Da a `temporal` su nombre definitivo sin pisar lo que ya esté. No empieza por
+/// un enlace duro: las memorias en FAT32 o exFAT no los tienen.
 pub fn colocar(temporal: &Path, ruta: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let en_c = |r: &Path| std::ffi::CString::new(r.as_os_str().as_bytes());
+    let (de, a) = (en_c(temporal)?, en_c(ruta)?);
+    // SAFETY: las dos cadenas viven durante la llamada.
+    let hecho = unsafe { libc::renameat2(libc::AT_FDCWD, de.as_ptr(), libc::AT_FDCWD, a.as_ptr(), libc::RENAME_NOREPLACE) };
+    if hecho == 0 {
+        return Ok(());
+    }
+    let fallo = std::io::Error::last_os_error();
+    // Un disco o un sistema que no lo conoce.
+    if !matches!(fallo.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS)) {
+        return Err(fallo);
+    }
     std::fs::hard_link(temporal, ruta)?;
     std::fs::remove_file(temporal)
 }
@@ -451,6 +467,136 @@ pub fn sistema() -> String {
 
 pub fn copiar(_texto: &str) -> bool {
     false
+}
+
+/// Abre una dirección ya comprobada con lo que la persona use para eso.
+pub fn abrir_enlace(direccion: &str) {
+    if es_direccion(direccion) {
+        abrir(direccion.into());
+    }
+}
+
+/// Abre esa carpeta en el gestor de archivos. Solo carpetas.
+pub fn mostrar(carpeta: &Path) {
+    if carpeta.is_absolute() && carpeta.is_dir() {
+        abrir(carpeta.into());
+    }
+}
+
+/// En un hilo corto, que recoge el proceso cuando acaba.
+fn abrir(que: OsString) {
+    let Some(abridor) = abridor() else { return };
+    let _ = std::thread::Builder::new().name("abrir".into()).spawn(move || Command::new(abridor).arg(que).status());
+}
+
+/// `xdg-open` por su ruta completa: el del sistema o, si está en otro sitio, el
+/// del `PATH`, pero nunca uno que esté junto a este programa.
+fn abridor() -> Option<PathBuf> {
+    let junto = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    let camino = std::env::var_os("PATH").unwrap_or_default();
+    Some(PathBuf::from("/usr/bin/xdg-open")).filter(|r| se_ejecuta(r)).or_else(|| del_camino("xdg-open", &camino, junto?))
+}
+
+fn del_camino(nombre: &str, camino: &OsStr, junto: PathBuf) -> Option<PathBuf> {
+    let de_aqui = |c: &Path| c == junto || std::fs::canonicalize(c).ok() == std::fs::canonicalize(&junto).ok();
+    std::env::split_paths(camino)
+        .filter(|c| c.is_absolute() && !de_aqui(c))
+        .map(|c| c.join(nombre))
+        .find(|r| se_ejecuta(r))
+}
+
+fn se_ejecuta(ruta: &Path) -> bool {
+    std::fs::metadata(ruta).is_ok_and(|d| d.is_file() && d.mode() & 0o111 != 0)
+}
+
+/// La carpeta de descargas de la persona, como la dice su escritorio.
+pub fn descargas() -> Option<PathBuf> {
+    let casa = PathBuf::from(std::env::var_os("HOME").filter(|c| !c.is_empty())?);
+    let config = base(std::env::var_os("XDG_CONFIG_HOME"), Some(casa.clone().into()), ".config")?;
+    let dichas = std::fs::read_to_string(config.join("user-dirs.dirs")).unwrap_or_default();
+    Some(descargas_en(&dichas, &casa).unwrap_or_else(|| casa.join("Downloads")))
+}
+
+/// La línea es `XDG_DOWNLOAD_DIR="$HOME/Descargas"`, o con una ruta completa.
+fn descargas_en(dichas: &str, casa: &Path) -> Option<PathBuf> {
+    let dicha = dichas.lines().find_map(|l| l.trim().strip_prefix("XDG_DOWNLOAD_DIR="))?.trim_matches('"');
+    match dicha.strip_prefix("$HOME/") {
+        Some(resto) => Some(casa.join(resto.trim_start_matches('/'))),
+        None => Some(PathBuf::from(dicha)).filter(|r| r.is_absolute()),
+    }
+}
+
+/// Lo que la persona puede escribir aún en el disco de esa carpeta, que ya existe.
+pub fn libre(carpeta: &Path) -> Option<u64> {
+    let ruta = CString::new(carpeta.as_os_str().as_bytes()).ok()?;
+    // SAFETY: `statvfs` son enteros, válidos a cero; la cadena termina en cero y
+    // las dos viven durante la llamada.
+    let disco = unsafe {
+        let mut disco: libc::statvfs = std::mem::zeroed();
+        (libc::statvfs(ruta.as_ptr(), &mut disco) == 0).then_some(disco)?
+    };
+    disco.f_bavail.checked_mul(disco.f_frsize)
+}
+
+/// Aquí no se pregunta: la pregunta espera su minuto en la ventana.
+pub fn bloqueada() -> bool {
+    false
+}
+
+/// Lo que un hilo de Windows necesita para hablar con el sistema; aquí, nada.
+pub struct Com;
+
+impl Com {
+    pub fn nuevo() -> Com {
+        Com
+    }
+}
+
+/// Linux no marca lo que viene de fuera ni lo pasa por un antivirus: no hay nada
+/// que pueda faltar.
+pub mod adjunto {
+    use std::path::Path;
+
+    use crate::plataforma::Entregado;
+
+    pub fn permitido(_ruta: &Path) -> bool {
+        true
+    }
+
+    pub fn marcar(_ruta: &Path) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    pub fn marcado(_ruta: &Path) -> bool {
+        true
+    }
+
+    pub fn entregar(_ruta: &Path) -> Entregado {
+        Entregado::Bien
+    }
+}
+
+/// Sin otra biblioteca no se llega a él ([`COPIA`]).
+#[allow(dead_code)] // `copiar_con` es solo de Windows: aquí `COPIA` es falso.
+pub mod portapapeles {
+    use crate::plataforma::Copiado;
+
+    pub fn leer() -> Copiado {
+        Copiado::Nada
+    }
+
+    pub fn copiar_con(_texto: &str, _privado: bool) -> bool {
+        false
+    }
+}
+
+/// No hay selector propio: se arrastra a la ventana.
+pub mod selector {
+    use std::path::PathBuf;
+
+    pub fn elegir(_duena: Option<isize>, listo: impl FnOnce(Vec<PathBuf>) + Send + 'static) {
+        listo(Vec::new());
+    }
 }
 
 /// En Linux cada escritorio lo dice a su manera: se anima.
@@ -641,6 +787,41 @@ mod pruebas {
         assert!(!ruta.exists());
         assert_eq!(orden_de_arranque(Path::new("/a$b%c")), r#"Exec="/a\\$b%%c""#);
         std::fs::remove_dir_all(&carpeta).unwrap();
+    }
+
+    #[test]
+    fn el_abridor_nunca_sale_de_la_carpeta_del_programa() {
+        let carpeta = temporal("abridor");
+        let [propia, sin_permiso, otra] = ["propia", "sin permiso", "otra"].map(|c| carpeta.join(c));
+        for (en, permisos) in [(&propia, 0o755), (&sin_permiso, 0o644), (&otra, 0o755)] {
+            std::fs::create_dir_all(en).unwrap();
+            std::fs::write(en.join("xdg-open"), "").unwrap();
+            poner_modo(&en.join("xdg-open"), permisos);
+        }
+        // Un enlace a la carpeta propia es la carpeta propia.
+        let enlace = carpeta.join("enlace");
+        std::os::unix::fs::symlink(&propia, &enlace).unwrap();
+        let camino = |de: &[&Path]| std::env::join_paths(de).unwrap();
+        let hallado = |de: &[&Path]| del_camino("xdg-open", &camino(de), propia.clone());
+        assert_eq!(hallado(&[&propia, &enlace, Path::new("."), &sin_permiso, &otra]), Some(otra.join("xdg-open")));
+        assert_eq!(hallado(&[&propia, &enlace, Path::new("")]), None);
+        std::fs::remove_dir_all(&carpeta).unwrap();
+    }
+
+    #[test]
+    fn descargas_es_la_que_dice_el_escritorio() {
+        let de = |dichas| descargas_en(dichas, Path::new("/casa"));
+        let varias = "# nota\nXDG_DESKTOP_DIR=\"$HOME/Escritorio\"\nXDG_DOWNLOAD_DIR=\"$HOME/Mis descargas\"\n";
+        assert_eq!(de(varias).unwrap(), Path::new("/casa/Mis descargas"));
+        assert_eq!(de("XDG_DOWNLOAD_DIR=\"/datos/baja\"").unwrap(), Path::new("/datos/baja"));
+        assert_eq!(de("XDG_DOWNLOAD_DIR=\"relativa\""), None);
+        assert_eq!(de("#XDG_DOWNLOAD_DIR=\"/a\""), None);
+    }
+
+    #[test]
+    fn se_sabe_el_sitio_libre() {
+        assert!(libre(Path::new("/tmp")).is_some_and(|b| b > 0));
+        assert_eq!(libre(Path::new("/no/existe")), None);
     }
 
     #[test]

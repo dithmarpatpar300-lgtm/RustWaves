@@ -14,9 +14,9 @@ use bytes::{Bytes, BytesMut};
 use enlace::Error;
 use enlace::aparatos::{Aparato, Bateria, MAX_BATERIAS, MAX_NOMBRE_PC, Suspension};
 use enlace::estado::{
-    App, CAP_BATERIAS, CAP_CONTROL, CAP_MEJORAS, CAP_MI_MUSICA, CAP_MUSICA_A_PC, CAP_PARLANTE, CAP_POR_APP,
-    CAP_VOLUMEN, Clase, Equipo, Escucha, LATIDO_HABLANDO, LATIDO_QUIETO, Mensaje, Mic, Modo, Pedido, SILENCIO,
-    es_posterior,
+    App, CAP_BATERIAS, CAP_CONTROL, CAP_ENVIAR, CAP_MEJORAS, CAP_MI_MUSICA, CAP_MUSICA_A_PC, CAP_PARLANTE,
+    CAP_POR_APP, CAP_VOLUMEN, Clase, Equipo, Escucha, LATIDO_HABLANDO, LATIDO_QUIETO, Mensaje, Mic, Modo, Pedido,
+    SILENCIO, es_posterior,
 };
 use enlace::identidad::{Huella, Identidad};
 use enlace::invitacion::Invitacion;
@@ -33,6 +33,7 @@ use crate::buscar::{Red, Vuelta};
 use crate::envio::{Cola, Subida, volumen_pedido};
 use crate::musica::Musica;
 use crate::obedece::Obediencia;
+use crate::traspaso::envios;
 
 /// Sin contestar este tiempo al abrir, se avisa que no se encuentra la PC.
 const PACIENCIA: Duration = Duration::from_secs(10);
@@ -810,6 +811,7 @@ async fn conversar(
                     Some(Mensaje::Equipo(equipo)) => {
                         cerrojo(enlace).equipo = Some(equipo);
                         mando.equipo(equipo);
+                        envios().equipo(equipo);
                     }
                     // Son los mismos en los dos sentidos: cada uno deja los que no le tocan.
                     Some(Mensaje::Control(control)) => {
@@ -888,7 +890,8 @@ async fn conversar(
             (celular, mejorar, microfono, oir, callar, elegir, envio, volumen, baterias)
         };
         // Si no salen, el siguiente latido los repite.
-        let capacidades = CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC | CAP_BATERIAS | CAP_MI_MUSICA;
+        let capacidades =
+            CAP_PARLANTE | CAP_POR_APP | CAP_MUSICA_A_PC | CAP_BATERIAS | CAP_MI_MUSICA | CAP_ENVIAR;
         let soy = Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades, android: ANDROID.load(Ordering::Relaxed) });
         // El volumen, tras el envío: sin él la PC no lo atiende.
         let pendientes = mejorar.into_iter().chain(microfono).chain(oir).chain(callar).chain(elegir).chain(envio).chain(volumen);
@@ -1038,6 +1041,8 @@ async fn mantener(
                 () = conversar(&sesion, &enlace, &cambio, &musica, &sentidos) => {}
                 () = sentidos.mando.llevar(&sesion) => {}
                 () = sentidos.obediencia.llevar(&sesion) => {}
+                // Es de todo el programa: lo que hubiera en marcha se corta al soltar esto.
+                () = envios().llevar(&sesion) => {}
             }
             sentidos.mando.cortar();
             sentidos.obediencia.cortar();

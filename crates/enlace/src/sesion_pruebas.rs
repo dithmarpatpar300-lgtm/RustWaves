@@ -205,3 +205,38 @@ async fn un_celular_con_el_certificado_copiado_no_entra() {
     assert!(timeout(Duration::from_secs(1), s.aceptar()).await.is_err());
     limpiar("copiado");
 }
+
+/// El archivo tiene su freno de verdad en la conexión, y se va con él.
+#[tokio::test(flavor = "multi_thread")]
+async fn el_archivo_abre_su_sitio_y_lo_devuelve() {
+    let s = servidor("frenado", Identidad::nueva().unwrap());
+    let i = s.invitar().unwrap();
+    let yo = Identidad::nueva().unwrap();
+    let celular = conectar(&yo, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+    let pc = timeout(PLAZO, s.aceptar()).await.unwrap().unwrap();
+    // Con la red callada la ventana es otra: se mira justo tras una respuesta.
+    let ventana = async || {
+        let (mut envio, mut recibo) = pc.conexion.open_bi().await.unwrap();
+        envio.write_all(b"a").await.unwrap();
+        envio.finish().unwrap();
+        let (mut de_vuelta, _) = celular.conexion.accept_bi().await.unwrap();
+        de_vuelta.finish().unwrap();
+        recibo.read_to_end(1).await.unwrap();
+        pc.conexion.congestion_state().window()
+    };
+    let sin = ventana().await;
+
+    pc.enviar(Bytes::from_static(&[2, 0])).unwrap();
+    assert!(!pc.hay_sonido(), "un aviso no es sonido");
+    let frenado = pc.con_archivo();
+    assert!(!frenado.ajustar());
+    assert!(ventana().await > sin);
+    pc.enviar(Bytes::from_static(&[3, 0])).unwrap();
+    assert!(frenado.ajustar());
+    // En el otro equipo cuenta al llegar.
+    while timeout(PLAZO, celular.recibir()).await.unwrap().unwrap()[0] != 3 {}
+    assert!(celular.hay_sonido());
+    drop(frenado);
+    assert_eq!(ventana().await, sin);
+    limpiar("frenado");
+}

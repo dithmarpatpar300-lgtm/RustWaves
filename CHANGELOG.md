@@ -4,7 +4,38 @@
 
 What changed in each version of [RustWaves](README.md), what was measured and what is still untested. Newest first.
 
-The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, 0.6.0 and 0.6.1 two days later, and 0.6.2, 0.6.3, 0.6.4 and 0.6.6 three. None of them had weeks of use before the next one. Times are UTC−5.
+The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, 0.6.0 and 0.6.1 two days later, 0.6.2, 0.6.3, 0.6.4 and 0.6.6 three, and 0.7.0 four. None of them had weeks of use before the next one. Times are UTC−5.
+
+## 0.7.0 · 2026-12-28
+
+Files, photos, links and text between the phone and the PC, both ways.
+
+**New**
+
+- **From the phone:** tap the disc next to your PC. **Files and links** has **Photos and videos**, **Files**, **Take a photo** and **What I copied**. Also with **Share** from another app. Nothing goes out until you confirm it.
+- **From the PC:** **Send to phone**, in the window and in the menu of the icon next to the clock; dragging onto the window, or Ctrl + V, also with a screenshot. With more than three files, a program or something you copied, it shows it to you first.
+- **No file is saved unless you accept it** on the device that receives it, within 60 s. It goes to **Downloads › RustWaves**: a repeated name gets a number and replaces nothing. RustWaves never opens it by itself.
+- **Programs and types RustWaves does not know** carry their own warning. Among other files they go apart and switched off: **Accept** saves the rest. Shortcuts, and files Windows can use without you opening them, do not go through.
+- **On Windows, what arrives is marked as coming from outside.** Programs, compressed files, documents with macros and unknown types are handed to Windows so your antivirus can look at them.
+- **A link or a text of up to 1000 characters** shows on the other device and is not saved: you open or copy it there. A longer one travels as a text file. What an app marked as a password arrives hidden and never becomes a file. An address with unusual letters shows without **Open**.
+- **The sound goes first:** if voice or music is passing, the file goes slower and says so. The phone keeps sending when you leave the app; if you swipe it away from recents, it stops.
+- **If it is cut off,** what already arrived stays and **Send the rest** sends what is missing.
+- **Receiving can be turned off:** on the PC, in **Phones**, for each phone; on the phone, in Settings › **From the PC**. After three refusals in a row, that device stops asking for 10 min.
+- Up to 100 files at a time, 2 GB each and 4 GB in total. The receiving device must be left with 1 GB free.
+
+**Fixed**
+
+- If you turned on **Control my music** without having given the notification permission, its silent notification did not show. Now the app asks for it right then; if you say no, it turns on anyway.
+- On Windows, RustWaves opened web pages by calling another program by name. Now it asks Windows directly.
+
+**Not yet**
+
+- **Folders:** send them as a `.zip`. It does not resume a file cut off halfway either, keeps no history and does not accept without asking.
+- One transfer at a time, counting both directions. With RustWaves closed on the phone, the PC cannot send it anything.
+- Update both: with an earlier version on either one, nothing can be sent.
+- **On Linux** you send by dragging onto the window: there is no button to pick, no Ctrl + V and no notifications. What arrives carries no mark and goes through no antivirus. A text can be saved, not copied; a password, only seen.
+- **Tried on one phone only.** With the finished app, on a Galaxy S26 Ultra and a Windows 11 PC, these worked: sharing photos, the photo taken on the spot, dragging a file and pasting a screenshot, a large video with sound and the screen off, accepting from the notification, and sending a program. Before building it, a trial program moved more than 1 GB each way with that phone near the router: none of the voice was lost, 0.19 % of the music was missing in one direction, and the sound was delayed by 41 ms at worst.
+- Untested: Android 10 to 16, a real Linux PC, Downloads on OneDrive or a USB drive, and far from the router.
 
 ## 0.6.6 · 2026-12-27
 

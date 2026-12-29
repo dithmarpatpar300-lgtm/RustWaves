@@ -122,6 +122,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     opciones.carpeta = pc::carpeta()?;
+    // Aquí no se puede ver ni contestar lo que mande el celular.
+    opciones.sin_enviar = true;
     let al_cable = opciones.salida.is_none();
     let consola = Consola::nueva(std::io::stdout());
     let suya = consola.clone();

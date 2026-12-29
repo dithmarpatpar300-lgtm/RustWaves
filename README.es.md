@@ -27,8 +27,9 @@ Gratis y de código abierto. Sin cuentas, sin anuncios y sin nube.</p>
   <a href="#descargar">Descargar</a> ·
   <a href="#usar">Usar</a> ·
   <a href="#el-sonido-de-tu-pc-en-el-celular">Parlante</a> ·
-  <a href="#el-sonido-de-tu-celular-en-la-pc">Enviar</a> ·
+  <a href="#el-sonido-de-tu-celular-en-la-pc">Enviar sonido</a> ·
   <a href="#controla-la-música-de-tu-pc">Controlar</a> ·
+  <a href="#envía-archivos-fotos-y-enlaces">Archivos</a> ·
   <a href="#si-se-pierde-la-conexión">Reconectar</a> ·
   <a href="#cómo-funciona">Cómo funciona</a> ·
   <a href="#seguridad-y-privacidad">Seguridad</a> ·
@@ -43,7 +44,7 @@ Gratis y de código abierto. Sin cuentas, sin anuncios y sin nube.</p>
   <a href="https://github.com/dithmarpatpar300-lgtm/RustWaves/releases/latest/download/rustwaves.apk"><img src="docs/imagenes/boton-android-es.svg" width="272" alt="Descargar para Android"></a>
 </p>
 
-Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC lo recibe como un micrófono más. También puedes escuchar en el celular lo que suena en tu PC, o en la PC lo que suena en tu celular. Y desde el celular manejas la música de la PC: pausar, cambiar de canción, moverte por ella y subir o bajar el volumen. También al revés: desde la PC pausas la música del celular, cambias de canción y mueves su volumen.
+Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC lo recibe como un micrófono más. También puedes escuchar en el celular lo que suena en tu PC, o en la PC lo que suena en tu celular. Y desde el celular manejas la música de la PC: pausar, cambiar de canción, moverte por ella y subir o bajar el volumen. También al revés: desde la PC pausas la música del celular, cambias de canción y mueves su volumen. Y entre los dos pasas archivos, fotos, enlaces y textos.
 
 <p align="center">
   <img src="docs/imagenes/voz.png" width="72%" alt="Ventana de RustWaves con la voz llegando">
@@ -70,9 +71,9 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 
 | Celular | Qué se probó | PC |
 | :--- | :--- | :--- |
-| Samsung Galaxy S26 Ultra | Todo: micrófono, parlante y enviar | Windows 11 LTSC |
+| Samsung Galaxy S26 Ultra | Todo: micrófono, parlante, enviar el sonido y pasar archivos | Windows 11 LTSC |
 | Honor X6 | Funciona | Windows 11 Pro |
-| Samsung Galaxy S25 FE | Todo: micrófono, parlante y enviar | Windows 11 LTSC |
+| Samsung Galaxy S25 FE | Micrófono, parlante y enviar el sonido | Windows 11 LTSC |
 
 ¿Lo probaste en otro? [Cuéntalo aquí](https://github.com/dithmarpatpar300-lgtm/RustWaves/issues), funcione o no.
 
@@ -87,14 +88,15 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 5. **Para escuchar el celular en la PC:** en el celular, elige **Enviar** sobre ese mismo botón y tócalo.
 6. **Para manejar la música de la PC:** en la PC, enciende **Puede controlar esta PC** en la pestaña **Celulares**; en el celular, toca el disco junto a tu PC.
 7. **Para manejar la música del celular:** en el celular, enciende **Manejar mi música** en Ajustes › **Desde la PC**; en la PC, usa los botones de **Parlante**.
+8. **Para enviar archivos, fotos o enlaces:** en el celular, toca el disco junto a tu PC o usa **Compartir** en otra app; en la PC, toca **Enviar al celular** o arrástralos a la ventana. Los archivos se aceptan en el otro equipo.
 
 > [!TIP]
-> Con los dos encendidos, usa audífonos en el celular para que no haya eco. ¿Sin wifi? [Conéctalos por cable](#sin-wifi-por-cable-usb).
+> Con el micrófono y el parlante encendidos, usa audífonos en el celular para que no haya eco. ¿Sin wifi? [Conéctalos por cable](#sin-wifi-por-cable-usb).
 
 <p align="center">
   <picture>
     <source media="(max-width: 640px)" srcset="docs/imagenes/flujo-es-movil.svg">
-    <img src="docs/imagenes/flujo-es.svg" width="720" alt="De instalar a usar: misma red Wi-Fi, emparejar con el QR una vez y, ya conectados, encender el micrófono, el parlante o el envío del sonido del celular; qué elige cada uno y qué lo apaga">
+    <img src="docs/imagenes/flujo-es.svg" width="720" alt="De instalar a usar: misma red Wi-Fi, emparejar con el QR una vez y, ya conectados, encender el micrófono, el parlante o el envío del sonido del celular, qué elige cada uno y qué lo apaga; y enviar archivos, fotos y enlaces en los dos sentidos">
   </picture>
 </p>
 
@@ -140,6 +142,24 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 - **La música la empiezas tú en el celular.** YT Music sin Premium se calla al dejar de verse: ahí solo se mueve el volumen.
 - Los dos deben tener la 0.6.5 o una posterior; para ver qué suena, la 0.6.6.
 
+## Envía archivos, fotos y enlaces
+
+<p align="center">
+  <img src="docs/imagenes/archivos.png" width="72%" alt="Ventana de RustWaves con la pregunta antes de guardar lo que envía el celular">
+  <img src="docs/imagenes/archivos-movil.png" width="21%" alt="La misma pregunta en el celular, cuando envía la PC">
+</p>
+
+- **Desde el celular:** toca el disco junto a tu PC y, en **Archivos y enlaces**, elige fotos, archivos, una foto que tomes en el momento o **Lo copiado**. También desde otra app, con **Compartir** › RustWaves.
+- **Desde la PC:** toca **Enviar al celular**, arrastra a la ventana o pulsa Ctrl + V, también con una captura. En Windows, además, desde el menú del icono junto al reloj.
+- **Quien recibe decide:** ningún archivo se guarda sin **Aceptar**, y hay 60 s para hacerlo. Queda en **Descargas › RustWaves**, sin reemplazar a otro, y RustWaves nunca lo abre solo.
+- **Los programas** también pasan, con una advertencia aparte. Lo mismo un tipo de archivo que RustWaves no conoce. Los accesos directos no pasan.
+- **Un enlace o un texto corto** no pregunta: se ve en el otro equipo, y tú decides si lo abres o lo copias. No se guarda.
+- **El sonido va primero:** si a la vez pasa voz o música, el archivo va más lento.
+- Hasta 100 archivos por envío, de 2 GB cada uno y 4 GB en total. Los dos deben tener la 0.7.0.
+
+> [!NOTE]
+> No es lo mismo que **Enviar**, sobre el botón del parlante: ese manda [el sonido del celular](#el-sonido-de-tu-celular-en-la-pc).
+
 ## Si se pierde la conexión
 
 <p align="center">
@@ -172,7 +192,8 @@ La isla nunca puede encender el micrófono. Los dos programas se hablan dentro d
 > [!WARNING]
 > Probado solo dentro de Windows (WSL, Ubuntu 22.04), donde un celular real se emparejó y su voz llegó al micrófono. Nadie lo ha probado todavía en una PC con Linux de verdad.
 
-- **Solo el micrófono:** la voz del celular llega a tus apps. El parlante y el control de la música de la PC, por ahora, son solo de Windows. El sonido del celular en la PC y los botones para su música no se han probado en Linux.
+- **Lo probado es el micrófono:** la voz del celular llega a tus apps. El parlante y el control de la música de la PC, por ahora, son solo de Windows. El sonido del celular en la PC, los botones para su música y el envío de archivos no se han probado en Linux.
+- **Para enviar archivos** se arrastran a la ventana: no hay botón para elegirlos, Ctrl + V ni avisos. Lo que llega no lleva marca ni pasa por un antivirus, y un texto se guarda en vez de copiarse.
 - Sin VB-CABLE: RustWaves crea un micrófono llamado **RustWaves** mientras está abierto. Pide PipeWire o PulseAudio.
 - Instala el `.deb` con `sudo apt install ./RustWaves-linux-x64.deb`, o extrae el `.tar.gz` y sigue su `LEEME.txt`.
 - Si tienes cortafuegos, abre el puerto UDP 47800 solo a tu red local.
@@ -187,6 +208,7 @@ La isla nunca puede encender el micrófono. Los dos programas se hablan dentro d
 | 📲 **Enviar** | El sonido del celular en la PC, todo o solo las apps que elijas |
 | 🎵 **Controlar la PC** | Pausa, canción, posición y volumen de la música de la PC, desde el celular (Windows) |
 | ⏯️ **Controlar el celular** | Pausa, canción y volumen de la música del celular, desde la PC. En Windows, también con las teclas de música |
+| 📁 **Archivos y enlaces** | Archivos, fotos, programas, enlaces y textos, del celular a la PC y al revés. Los archivos se guardan solo si los aceptas |
 | 🔌 **Por cable** | Sin wifi, por USB, con una página que te guía |
 | 〰️ **Ondas en vivo** | Graves, medios y agudos dibujados con lo que de verdad suena, en las dos pantallas |
 | 🎧 **Elegir micrófono** | El del celular, uno con cable o, desde Android 12, el de tus audífonos Bluetooth |
@@ -207,7 +229,7 @@ La isla nunca puede encender el micrófono. Los dos programas se hablan dentro d
 
 ## Cómo funciona
 
-La voz, el sonido de la PC, el del celular y el control de la música viajan por la misma conexión cifrada.
+La voz, el sonido de la PC, el del celular, el control de la música y los archivos viajan por la misma conexión cifrada.
 
 **Tu voz, del celular a la PC**
 
@@ -254,6 +276,15 @@ La voz, el sonido de la PC, el del celular y el control de la música viajan por
   </picture>
 </p>
 
+**Un archivo, en los dos sentidos**
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/imagenes/archivos-es-movil.svg">
+    <img src="docs/imagenes/archivos-es.svg" width="720" alt="El camino de un archivo: quien envía lo elige y lo confirma, y van solo el nombre y el tamaño; quien recibe tiene 60 segundos para aceptarlo; entonces viaja cifrado y se guarda en Descargas › RustWaves, en Windows con la marca de que vino de fuera, y no se abre solo">
+  </picture>
+</p>
+
 **Encontrar tu PC tras un corte**
 
 <p align="center">
@@ -274,12 +305,14 @@ La voz, el sonido de la PC, el del celular y el control de la música viajan por
 
 ## Seguridad y privacidad
 
-- **El sonido, el control y todo lo que se cuentan los dos equipos va cifrado** (TLS 1.3), y solo entran equipos emparejados.
+- **El sonido, el control, los archivos y todo lo que se cuentan los dos equipos va cifrado** (TLS 1.3), y solo entran equipos emparejados.
 - **El micrófono solo se enciende con un toque en el celular.** La PC no puede encenderlo.
 - **El sonido de la PC solo va a tu celular emparejado** y empieza apagado; solo sigue por su cuenta tras un corte de menos de 30 s, si ya lo oías.
-- **El sonido del celular solo se envía cuando tocas Enviar,** y solo a tu PC emparejada. La PC no puede encenderlo ni elegir qué se manda; solo pararlo.
+- **El sonido del celular solo se envía cuando tocas el botón del parlante con Enviar elegido,** y solo a tu PC emparejada. La PC no puede encenderlo ni elegir qué se manda; solo pararlo.
 - **El celular solo controla la música de la PC si tú lo permites en la PC.** El permiso vale para música y volumen, nada más. Sin permiso, la PC no manda ni los títulos.
 - **La PC solo controla la música del celular si tú lo permites en el celular.** Vale para pausa, cambio de canción y volumen, y solo para esa PC. El celular cuenta si algo suena, su volumen, el nombre de la app y, con Spotify, la canción; las ondas son seis cifras, no el sonido. No sale de tu red.
+- **Ningún archivo se guarda si no lo aceptas en el equipo que lo recibe.** Después de tres rechazos seguidos, ese equipo no pregunta más durante 10 min. Si no quieres recibir, apágalo en la PC, en **Celulares**, y en el celular, en Ajustes › **Desde la PC**.
+- **En Windows, lo que llega queda marcado como venido de fuera,** como lo que bajas de internet; en un disco que no admite esa marca, un programa no se guarda. Los programas, los comprimidos, los documentos con macros y los tipos desconocidos se le entregan a Windows para que tu antivirus los mire. Nada de eso promete que un archivo sea inofensivo: guarda solo lo que esperas.
 - **Para encontrar tu PC, el celular pregunta por su nombre en el wifi en el que esté,** también fuera de casa. Esa pregunta no va cifrada: quien esté en ese wifi puede ver el nombre de tu PC. Solo entra la PC emparejada: se comprueba su huella.
 - **Los dos se cuentan lo justo, cifrado:** la PC, su nombre, sus direcciones en tu red, cuánto lleva encendida y cuándo durmió; y cada uno, su batería. El celular cuenta también el nombre y la batería de los aparatos que tiene conectados, nunca su dirección: solo si tocas **Ver batería** y, desde Android 12, das el permiso. No sale de tu red.
 - **No se graba audio** y la PC no escucha fuera de la red local.
@@ -303,7 +336,7 @@ Deja RustWaves abierto en el celular y toca el parlante. Si la PC suena por **CA
 
 <details><summary><b>¿Funciona por internet?</b></summary>
 
-No. El celular y la PC deben estar en el mismo router o unidos por cable USB, y ningún sonido sale de tu red.
+No. El celular y la PC deben estar en el mismo router o unidos por cable USB, y ni el sonido ni los archivos salen de tu red.
 
 </details>
 
@@ -338,6 +371,12 @@ En el celular, enciende **Manejar mi música** en Ajustes › **Desde la PC**. L
 
 </details>
 
+<details><summary><b>No puedo enviar un archivo</b></summary>
+
+Los dos deben tener la 0.7.0 y estar conectados: abre RustWaves en el celular. En el equipo que recibe hay 60 s para aceptar; con la PC bloqueada, contesta que no hay nadie. Si dice que no recibe, enciéndelo en **Celulares** (PC) o en Ajustes › **Desde la PC** (celular). Solo va un envío a la vez. Si se corta, lo que ya llegó se queda, y **Enviar el resto** manda lo que falta. Una carpeta se envía como `.zip`.
+
+</details>
+
 <details><summary><b>¿Qué necesito?</b></summary>
 
 - PC con Windows 11 (Linux x64 es experimental).
@@ -350,7 +389,7 @@ En el celular, enciende **Manejar mi música** en Ajustes › **Desde la PC**. L
 
 <details><summary><b>¿Cuánto pesa y cuánto consume?</b></summary>
 
-El programa de Windows pesa unos 12 MB. Lecturas sueltas en una sola PC:
+El programa de Windows pesa unos 13 MB. Lecturas sueltas en una sola PC:
 
 | Situación en la PC | Memoria | Procesador |
 | :--- | :--- | :--- |
@@ -403,6 +442,7 @@ cargo build --release --locked -p pc
 - Si la PC cambia de dirección en una red que no deja buscarla por su nombre, hay que leer el código otra vez. El celular recuerda las cuatro últimas.
 - No controla la música de una PC con Linux.
 - No muestra la carátula de lo que suena en el celular, ni deja moverse por la canción. El título, solo con Spotify.
+- No envía carpetas, no sigue un archivo cortado a la mitad, no guarda un historial de envíos y no acepta archivos sin preguntar.
 - En Linux no hay parlante, y no está probado en una PC real.
 - Probado solo en Windows 11 y en [estos celulares](#celulares-probados).
 

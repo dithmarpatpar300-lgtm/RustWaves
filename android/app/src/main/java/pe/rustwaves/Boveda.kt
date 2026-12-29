@@ -48,6 +48,16 @@ class Boveda(context: Context) {
         get() = datos.getBoolean("musica", false)
         set(valor) = datos.edit().putBoolean("musica", valor).apply()
 
+    /** «Recibir de tu PC». Se cambia con [Enlace.recibir], que también se lo dice a Rust. Como [musica], es de esta PC. */
+    var recibir: Boolean
+        get() = datos.getBoolean("recibir", true)
+        set(valor) = datos.edit().putBoolean("recibir", valor).apply()
+
+    /** Ya se guardó algo de esta PC: la primera vez se dice. */
+    var yaRecibio: Boolean
+        get() = datos.getBoolean("yaRecibio", false)
+        set(valor) = datos.edit().putBoolean("yaRecibio", valor).apply()
+
     /** Olvida la PC y la identidad: la próxima vez hay que leer el código. */
     fun borrar() {
         datos.edit().clear().apply()

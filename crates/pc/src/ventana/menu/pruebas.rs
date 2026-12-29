@@ -105,6 +105,7 @@ fn solo_salen_las_filas_que_sirven_ahora() {
         escritas(&oye, Modo::Silenciado, None, Idioma::Es),
         [
             fila("Abrir RustWaves"),
+            fila("Enviar al celular"),
             llave("Silenciar el micrófono", true),
             llave("Oír la PC en el celular", true),
             fila("Ajustes"),
@@ -118,6 +119,7 @@ fn solo_salen_las_filas_que_sirven_ahora() {
         [
             fila(&format!("Update to {nueva}")),
             fila("Open RustWaves"),
+            fila("Send to phone"),
             llave("Mute the microphone", false),
             fila("Stop the phone's music"),
             fila("Settings"),
@@ -187,7 +189,7 @@ fn el_bloque_dice_que_suena_y_los_botones_no_se_mueven() {
     let v = Vista { cancion: Some(cancion_de("", "", 0)), ..con_musica(SONANDO) };
     let mut menu = Tocado::con(&v, Modo::Vivo);
     assert!(menu.cuadro(Vec::new()).iter().any(|(t, _)| t == "Spotify"));
-    assert_eq!(menu.dentro.lleva().alto(), 342.0);
+    assert_eq!(menu.dentro.lleva().alto(), 378.0);
 }
 
 /// El menú tocado sin abrir su ventana.
@@ -292,7 +294,7 @@ fn los_botones_de_la_musica_piden_lo_suyo_sin_cerrar_el_menu() {
         let mut menu = Tocado::con(&Vista { manejada, ..conectado() }, Modo::Vivo);
         let escrito = menu.cuadro(Vec::new());
         assert!(!escrito.iter().any(|(t, _)| t == "Música"), "{manejada:?}");
-        assert_eq!(menu.dentro.lleva().alto(), 286.0);
+        assert_eq!(menu.dentro.lleva().alto(), 322.0);
     }
 }
 
@@ -311,7 +313,7 @@ fn a_la_musica_se_llega_con_el_tabulador_y_nunca_se_hacen_dos_cosas() {
     menu.tecla(Key::ArrowDown);
     menu.tecla(Key::ArrowDown);
     menu.tecla(Key::Enter);
-    assert_eq!(menu.dentro.tocadas, [Elegido::Fila(Que::Callar)]);
+    assert_eq!(menu.dentro.tocadas, [Elegido::Fila(Que::Enviar)]);
 
     // Con el botón elegido, el ratón pasa sobre una fila: Intro es del botón.
     let mut menu = Tocado::con(&con_musica(SONANDO), Modo::Vivo);
@@ -335,10 +337,12 @@ fn se_anda_con_las_flechas_y_se_salta_lo_apagado() {
     assert_eq!(menu.dentro.marcada, Some(0));
     // «Silenciar» está apagada: se pasa a «Oír la PC».
     menu.tecla(Key::ArrowDown);
-    assert_eq!(menu.dentro.marcada, Some(2));
-    menu.tecla(Key::ArrowUp);
-    menu.tecla(Key::ArrowUp);
-    assert_eq!(menu.dentro.marcada, Some(4), "da la vuelta");
+    menu.tecla(Key::ArrowDown);
+    assert_eq!(menu.dentro.marcada, Some(3));
+    for _ in 0..3 {
+        menu.tecla(Key::ArrowUp);
+    }
+    assert_eq!(menu.dentro.marcada, Some(5), "da la vuelta");
     menu.tecla(Key::Enter);
     assert_eq!(menu.dentro.tocadas, [Elegido::Fila(Que::Cerrar)]);
 
