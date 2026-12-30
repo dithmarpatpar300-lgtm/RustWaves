@@ -17,12 +17,11 @@ use crate::{CABLE_SALIDA, plataforma};
 
 /// El comienzo de la huella basta para reconocer un celular.
 pub(super) fn huella_corta(v: &Vista) -> Option<String> {
-    let huella = v.huella.or_else(|| v.conocidos.first().copied())?;
-    Some(huella.to_string().chars().take(9).collect())
+    Some(v.ultimo()?.to_string().chars().take(9).collect())
 }
 
 pub(super) fn nombre<'a>(v: &'a Vista, t: &Textos) -> &'a str {
-    match v.huella.or_else(|| v.conocidos.first().copied()) {
+    match v.ultimo() {
         None => t.sin_celular,
         Some(h) => v.nombre_de(&h),
     }

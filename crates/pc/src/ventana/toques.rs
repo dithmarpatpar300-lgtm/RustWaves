@@ -24,12 +24,13 @@ use novedad::{Archivo, Aviso, Novedad, Version};
 
 mod enviar;
 mod recibir;
+mod teclas;
 
 use super::pasos::{Cual, Tema};
 use super::textos::Idioma;
 use super::*;
 use crate::actualizar::{Busqueda, Cambio, Copia};
-use crate::atajo::Cartel;
+use crate::atajo::{self, Cartel};
 use crate::fichas::Ficha;
 use crate::Aparato;
 use crate::conecta::{Categoria, Cortafuegos, Ocupante, PRIVADO, PUBLICO, Red, Regla, Revision, Sistema, UDP};
@@ -1872,9 +1873,8 @@ fn todas_las_cifras_miden_lo_mismo() {
     }
 }
 
-/// Cualquier letra que se elija cabe donde estaba la de fábrica.
-#[test]
-fn con_cualquier_letra_nada_se_monta_ni_se_sale() {
+/// Las letras que más ocupan, con su nombre.
+fn letras_que_ocupan() -> Vec<(&'static str, Letras)> {
     let de_fabrica = Letras::default();
     let mut casos = vec![("serifa", de_fabrica.con_estilo(letras::Estilo::Serifa))];
     let mas = |l: Letras, p| l.paso(p, 2).expect("de fábrica se puede subir dos");
@@ -1886,6 +1886,13 @@ fn con_cualquier_letra_nada_se_monta_ni_se_sale() {
         casos.push((ancha, letras::Parte::TODAS.into_iter().fold(de_fabrica, otra)));
     }
     assert!(casos.len() > 3, "no hay ninguna ancha con que probar");
+    casos
+}
+
+/// Cualquier letra que se elija cabe donde estaba la de fábrica.
+#[test]
+fn con_cualquier_letra_nada_se_monta_ni_se_sale() {
+    let casos = letras_que_ocupan();
     let mut fallos = Vec::new();
     for idioma in [Idioma::Es, Idioma::En] {
         for (nombre, letras) in &casos {
@@ -2787,13 +2794,19 @@ struct RelojFalso {
     avisos: Rc<RefCell<Vec<String>>>,
     despedido: Rc<Cell<bool>>,
     /// El atajo: lo que se le pidió a Windows y si las da, lo que se pulsa y lo
-    /// que escribe, y los cartelitos y tonos.
+    /// que escribe, y los cartelitos y tonos. Las de enviar van aparte.
     pedidas: Rc<RefCell<Vec<Option<Teclas>>>>,
+    pedidas_enviar: Rc<RefCell<Vec<Option<Teclas>>>>,
     ocupadas: Rc<Cell<bool>>,
     pulsada: Rc<Cell<Option<Teclas>>>,
     escribe: Rc<Cell<Option<char>>>,
     carteles: Rc<RefCell<Vec<(Cartel, String)>>>,
     tonos: Rc<RefCell<Vec<Cartel>>>,
+    /// La llamada: las teclas que siguen abajo, cuántas veces tomó el frente y si hay
+    /// algo copiado.
+    apretadas: Rc<RefCell<Vec<u16>>>,
+    al_frente: Rc<Cell<u32>>,
+    copiado: Rc<Cell<bool>>,
     /// Si hay isla, si está escondida y lo que se le contó.
     isla: Rc<Cell<bool>>,
     isla_escondida: Rc<Cell<bool>>,
@@ -2829,9 +2842,22 @@ impl Reloj for RelojFalso {
         self.despedido.set(true);
     }
 
-    fn atajo(&self, teclas: Option<Teclas>) -> bool {
-        self.pedidas.borrow_mut().push(teclas);
+    fn atajo(&self, cual: atajo::Cual, teclas: Option<Teclas>) -> bool {
+        let pedidas = [&self.pedidas, &self.pedidas_enviar][cual.lugar()];
+        pedidas.borrow_mut().push(teclas);
         teclas.is_none() || !self.ocupadas.get()
+    }
+
+    fn apretadas(&self, teclas: &[u16]) -> bool {
+        self.apretadas.borrow().iter().any(|t| teclas.contains(t))
+    }
+
+    fn al_frente(&self) {
+        self.al_frente.set(self.al_frente.get() + 1);
+    }
+
+    fn hay_copiado(&self) -> bool {
+        self.copiado.get()
     }
 
     fn pulsada(&self) -> Option<Teclas> {
@@ -2992,7 +3018,7 @@ fn las_teclas_del_atajo_se_piden_se_cambian_y_dicen_por_que_no_valen() {
     assert!(reloj.pedidas.borrow().is_empty(), "viene apagado");
     let ultima = |r: &RelojFalso| *r.pedidas.borrow().last().expect("no se pidió nada");
     let dice = |m: &mut Mesa, que: &str| m.escrito().iter().any(|(texto, _)| texto == que);
-    let (llave, cambiar) = ((726.0, 308.0), (660.0, 308.0));
+    let (llave, cambiar) = ((726.0, 286.0), (660.0, 286.0));
 
     mesa.tocar(llave.0, llave.1);
     assert_eq!(ultima(&reloj), Some(Teclas::DE_FABRICA));

@@ -13,7 +13,8 @@
 //! `porcablelisto`, «Conectar por cable». Los estados `celulares`,
 //! `preguntar`, `noguardo` y `ninguno` abren la lista de celulares; `portada`,
 //! `comosuena`, `ruido`, `fino`, `efectos`, `conexion`, `ventana`, `atajo`, `letras`, `partes` y `otrafuente`,
-//! los ajustes (`letrasserifa`, `letrasgrande`, `letrastuya`, `letrasguardada`, `partescambiada` y `partesguardada`, con otra letra)
+//! los ajustes (`letrasserifa`, `letrasgrande`, `letrastuya`, `letrasguardada`, `partescambiada` y `partesguardada`, con otra letra;
+//! `atajopuestas`, con las dos combinaciones, y `atajotuyas`, si las de enviar son las del silencio)
 //! (`portadanueva`, con una versión nueva). La batería del celular: `bateria`,
 //! `cargando`, `bateriabaja` y `bateriaynombre` (con un nombre largo), y en la
 //! lista `celularesbateria`, `celularescargando`, `celularesbaja` y
@@ -63,13 +64,18 @@
 //! `pienadie`, `pierechazo`, `pienoalavista`, `pieocupado`, `pienorecibe`,
 //! `pieenpausa`, `piesinespacio`, `piesinleer`, `piecorte`, `piecancelaron` y
 //! `pieotro`. Al recibir: `piellegando`, `piellegaantivirus`, `piellegabien`,
-//! `piellegarepetido`, `piellegaotro`, `piellegaprograma`, `piellegaquitado`,
-//! `piellegasinmarca`, `piellegasindejar`, `piellegalleno` y `piellegaquiso`. Lo
-//! que ni sale: `nosaleconexion`, `nosaleviejo`, `nosaleocupado`, `noescarpeta`,
-//! `noesacceso`, `noesenlace`, `noestipo`, `noesleido`, `noesgrande`, `noespeso`,
-//! `noescien`, `noesclave`, `noesnada` y `noesocupado`. Con un envío a medias,
+//! `piellegarepetido`, `piellegaotro`, `piellegaalgunos`, `piellegacopiado`,
+//! `piellegasincopiar`, `piellegaprograma`, `piellegaquitado`, `piellegasinmarca`,
+//! `piellegasindejar`, `piellegalleno` y `piellegaquiso`. Lo que ni sale:
+//! `nosaleconexion`, `nosaleviejo`, `nosaleocupado`, `noescarpeta`, `noesacceso`,
+//! `noesenlace`, `noestipo`, `noesleido`, `noesgrande`, `noespeso`, `noescien`,
+//! `noesclave`, `noesnada` y `noesocupado`. Con un envío a medias,
 //! cerrar (`piecerrar`) o actualizar (`esperaenvio`). Con `tuya` detrás, con una
 //! letra más ancha.
+//!
+//! Sin conexión: lo cogido encima (`enviasueltasin`), la caja (`enviacajasin`) y lo que
+//! espera al celular (`pieespera`, `pieesperaotro` con otro conectado, `pievencio`,
+//! `pieyaespera` y, al cerrar, `piecerrarespera`).
 
 use std::f32::consts::TAU;
 use std::net::IpAddr;
@@ -91,7 +97,7 @@ use enlace::identidad::Identidad;
 use enlace::sesion::Corte;
 use enlace::voz::{CAPTURA, Captura, LEJOS, LIMPIAR, Voz};
 use pc::conecta::{Categoria, Cortafuegos, PRIVADO, Red, Regla, Sistema, UDP};
-use pc::envio::{Captura as Imagen, EnMarcha, Fuera, Lista, PorQue};
+use pc::envio::{Captura as Imagen, EnEspera, EnMarcha, Fuera, Lista, PorQue};
 use pc::fichas::{self, Fecha, Ficha};
 use pc::manejada::{Cancion, Mandos, Manejada, Toque};
 use pc::motor::{Conexion, FalloCodigo, Llegada, Orden, VIGENCIA_QR, Vista};
@@ -483,7 +489,7 @@ fn en_el_pie(estado: &str, v: &mut Vista) {
         _ if fase == Fase::Fin(Final::Listo) => resultados.fill(Some(Resultado::Guardado)),
         _ => {}
     }
-    if estado == "piealgunos" {
+    if ["piealgunos", "piellegaalgunos"].contains(&estado) {
         resultados[2] = Some(Resultado::Fallo);
     }
     let por_repetir = match estado {
@@ -516,14 +522,39 @@ fn en_el_pie(estado: &str, v: &mut Vista) {
     };
     let nombres = otro.map(|n| (0, n.to_string())).into_iter().collect();
     v.envio.envio = Some(EnMarcha { envio, para_contestar: None, nombres, antes: (0, 0), por_repetir });
+    v.envio.copiado = match estado {
+        "piellegacopiado" => Some(true),
+        "piellegasincopiar" => Some(false),
+        _ => None,
+    };
+}
+
+/// Lo que se suelta o se elige sin conexión, y lo que espera a su celular.
+fn sin_conexion(estado: &str, v: &mut Vista) {
+    let Some(par) = v.huella else { return };
+    (v.conexion, v.mic) = (Conexion::Esperando, Mic::Apagado);
+    v.envio.no_se_puede = Some(NoSale::SinConexion);
+    if estado.starts_with("envia") {
+        return;
+    }
+    v.envio.espera = Some(EnEspera { par, vencido: estado == "pievencio", conectado: false });
+    match estado {
+        "pieesperaotro" => {
+            v.conexion = Conexion::Conectado;
+            v.huella = v.conocidos.iter().copied().find(|h| *h != par);
+        }
+        "pieyaespera" => v.envio.no_salio = Some(NoSale::Ocupado),
+        _ => {}
+    }
 }
 
 /// Dónde toca la mano: el botón del pie, «Ver la lista» o el «Ver» de la clave.
 fn toca_en(estado: &str) -> Option<egui::Pos2> {
     match estado {
-        "enviacaja" | "enviacaja130" | "enviacajatuya" => Some(egui::pos2(548.0, 470.0)),
+        "enviacaja" | "enviacaja130" | "enviacajatuya" | "enviacajasin" => Some(egui::pos2(548.0, 470.0)),
         "enviamuchoslista" => Some(egui::pos2(90.0, 288.0)),
         "enviaclaveabierta" => Some(egui::pos2(385.0, 248.0)),
+        "atajotuyas" => Some(egui::pos2(726.0, 354.0)),
         _ => None,
     }
 }
@@ -584,6 +615,11 @@ fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
         "nosaleocupado" => Some(NoSale::Ocupado),
         _ => None,
     };
+    match suyo {
+        "enviasueltasin" | "enviacajasin" | "pieespera" | "pieesperaotro" | "pievencio" | "pieyaespera"
+        | "piecerrarespera" => return sin_conexion(suyo, v),
+        _ => {}
+    }
     if suyo.starts_with("noes") || suyo.starts_with("envia") && !["enviacaja", "enviasuelta"].contains(&suyo) {
         v.envio.lista = Some(por_confirmar(suyo.trim_end_matches("lista").trim_end_matches("abierta")));
         return;
@@ -857,7 +893,9 @@ fn main() -> Result<(), eframe::Error> {
 
     const TUYA: &str = "parte=titulos,Verdana,0,700,\nparte=subtitulos,Verdana,0,,\nparte=texto,Verdana,0,,\n\
         parte=notas,Verdana,0,,cursiva\nparte=codigos,Courier New,0,,\n";
-    let letras = match estado.as_str() {
+    let ajustes = match estado.as_str() {
+        "atajopuestas" => "atajo=1\nteclas=3+77\nenvia=1\nteclas_enviar=3+67\n",
+        "atajotuyas" => "atajo=1\nteclas=3+77\nenvia=0\nteclas_enviar=3+77\n",
         "partescambiada" => "estilo=serifa\nparte=titulos,,1,,cursiva\nparte=notas,Arial,1,700,cursiva\n",
         "letrasgrande" => "tamano=130\n",
         "letrastuya" | "musicatuya" => TUYA,
@@ -873,7 +911,7 @@ fn main() -> Result<(), eframe::Error> {
     #[cfg(windows)]
     let carpeta = medida.as_ref().map_or(carpeta, |m| m.carpeta.join("datos"));
     let _ = std::fs::create_dir_all(&carpeta);
-    let _ = std::fs::write(carpeta.join("ajustes.txt"), format!("idioma={idioma}\n{letras}"));
+    let _ = std::fs::write(carpeta.join("ajustes.txt"), format!("idioma={idioma}\n{ajustes}"));
 
     let salidas = if idioma == "en" { SALIDAS_EN } else { SALIDAS };
     let huella = Identidad::nueva().expect("identidad").huella();
@@ -915,7 +953,7 @@ fn main() -> Result<(), eframe::Error> {
         "efectos" => Some(Hoja::Efectos),
         "conexion" => Some(Hoja::Conexion),
         "ventana" => Some(Hoja::Ventana),
-        "atajo" => Some(Hoja::Atajo),
+        "atajo" | "atajopuestas" | "atajotuyas" => Some(Hoja::Atajo),
         "letras" | "letrasgrande" | "letrasserifa" | "letrastuya" | "letrasguardada" => Some(Hoja::Letras),
         "partes" | "partescambiada" | "partesguardada" => Some(Hoja::Partes),
         "otrafuente" => Some(Hoja::OtraFuente),
@@ -998,14 +1036,14 @@ fn main() -> Result<(), eframe::Error> {
             if estado_inicial.starts_with("menu") {
                 ventana = ventana.con_el_menu(pc::bandeja::lugar((1000, 800)));
             }
-            if toca_en(&estado_inicial).is_some() || estado_inicial.starts_with("enviasuelta") {
-                return Ok(Box::new(ConMano { ventana, estado: estado_inicial, desde: Instant::now(), tocado: 0 }));
-            }
             let ventana = match (hoja, lista) {
                 (Some(hoja), _) => ventana.en_ajustes(hoja),
                 (None, Some(preguntando)) => ventana.en_celulares(preguntando),
                 (None, None) => ventana,
             };
+            if toca_en(&estado_inicial).is_some() || estado_inicial.starts_with("enviasuelta") {
+                return Ok(Box::new(ConMano { ventana, estado: estado_inicial, desde: Instant::now(), tocado: 0 }));
+            }
             #[cfg(windows)]
             if let Some(pedido) = medida {
                 return Ok(Box::new(medir::Medida::nueva(ventana, pedido, cc.egui_ctx.clone())));
@@ -1033,7 +1071,7 @@ mod medir {
     use std::time::{Duration, Instant};
 
     use eframe::egui::{self, Event};
-    use pc::atajo::{Cartel, Teclas};
+    use pc::atajo::{Cartel, Cual, Teclas};
     use pc::cerrojo;
     use pc::ventana::{Estado, Evento, ParaIsla, Reloj, Ventana};
     use windows::Win32::Foundation::{FILETIME, HWND, LPARAM, LRESULT, WPARAM};
@@ -1307,8 +1345,15 @@ mod medir {
         fn avisar_ya(&self, _: &str, _: &str) {}
         fn retirar_aviso(&self) {}
         fn despedirse(&self) {}
-        fn atajo(&self, _: Option<Teclas>) -> bool {
+        fn atajo(&self, _: Cual, _: Option<Teclas>) -> bool {
             true
+        }
+        fn apretadas(&self, _: &[u16]) -> bool {
+            false
+        }
+        fn al_frente(&self) {}
+        fn hay_copiado(&self) -> bool {
+            false
         }
         fn pulsada(&self) -> Option<Teclas> {
             None

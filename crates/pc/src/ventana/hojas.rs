@@ -12,6 +12,7 @@ use super::piezas::{self, Icono, SUAVE, TEXTO, VOZ, letra, negrita, texto, velo}
 use super::sitios::{Hoja, Pagina};
 use super::textos::Textos;
 use super::{Momento, Ventana};
+use crate::atajo::Cual;
 use crate::motor::{Conexion, Orden, Vista};
 
 /// Dónde empieza lo de debajo del rótulo, y lo que miden las tarjetas.
@@ -274,11 +275,11 @@ impl Ventana {
         }
 
         m.rotulo_de_pc(308.0, "RustWaves");
-        let teclas = if self.ajustes.atajo && !self.atajo_ocupado {
-            self.ajustes.teclas.nombres().join(" + ")
-        } else {
-            h.apagado.into()
-        };
+        let encendidas = Cual::TODAS.into_iter().find_map(|cual| {
+            let (si, teclas) = self.ajustes.de(cual);
+            teclas.filter(|_| si && !self.atajo_ocupado[cual.lugar()])
+        });
+        let teclas = encendidas.map_or(h.apagado.into(), |t| t.nombres().join(" + "));
         let mut suyas = vec![
             (Hoja::Ventana, Icono::Idioma, h.lengua.to_string()),
             (Hoja::Letras, Icono::Letras, m.letras_ahora(self.ajustes.letras)),

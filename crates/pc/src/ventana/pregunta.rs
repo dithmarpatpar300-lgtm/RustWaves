@@ -468,17 +468,19 @@ impl Pregunta {
         }
     }
 
-    /// «Hay un envío a medias»: `Some(true)`, cerrar igual; `Some(false)`, seguir.
-    pub(super) fn cerrando(&mut self, ui: &mut Ui, sitio: Rect, idioma: Idioma) -> Option<bool> {
+    /// «Hay un envío a medias», o con `espera`, esperando: `Some(true)`, cerrar igual;
+    /// `Some(false)`, seguir.
+    pub(super) fn cerrando(&mut self, ui: &mut Ui, sitio: Rect, espera: bool, idioma: Idioma) -> Option<bool> {
         let t = pregunta_textos::de(idioma);
+        let (titulo, nota) = if espera { (t.espera, t.se_olvida) } else { (t.a_medias, t.se_corta) };
         if self.guarda.llega(ui, 0) {
             self.guarda.esperar(ui, ESPERA);
         }
         let quieta = self.guarda.quieta(ui);
         let caja = Caja {
             id: "envio-a-medias",
-            titulo: t.a_medias,
-            partes: vec![Parte::Nota(t.se_corta)],
+            titulo,
+            partes: vec![Parte::Nota(nota)],
             gris: Some(t.cerrar_igual),
             claro: Some(t.seguir),
             quieta,

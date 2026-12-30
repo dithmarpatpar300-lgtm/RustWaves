@@ -4,7 +4,28 @@
 
 Qué cambió en cada versión de [RustWaves](README.es.md), qué se midió y qué sigue sin probar. La más nueva va primero.
 
-Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, la 0.6.0 y la 0.6.1 dos días después, la 0.6.2, la 0.6.3, la 0.6.4 y la 0.6.6 tres, la 0.7.0 cuatro y la 0.7.1 cinco. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, la 0.6.0 y la 0.6.1 dos días después, la 0.6.2, la 0.6.3, la 0.6.4 y la 0.6.6 tres, la 0.7.0 cuatro, y la 0.7.1 y la 0.8.0 cinco. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+
+## 0.8.0 · 2026-12-29
+
+Enviar cuesta menos pasos.
+
+**Nuevo**
+
+- **Copiar lo que llega (Windows).** Cuando la PC guarda lo que envió el celular, **Copiar** lo deja listo para pegarlo en otro programa. Sale con fotos, videos, música, PDF y documentos. No sale con programas, comprimidos, documentos que puedan traer macros (también .doc, .xls y .ppt) ni tipos que RustWaves no conoce; con uno de esos en el envío, no sale para ninguno.
+- **Leer un código (celular).** En **Archivos y enlaces**: lee un código QR o de barras y, tras confirmarlo, lo manda a la PC. De un wifi solo va la clave, tapada; los códigos de verificación en dos pasos también van tapados. El QR con que se empareja una PC no se envía ni empareja desde ahí.
+- **Teclas para enviar lo copiado (Windows).** Las eliges en Ajustes › **Atajo de teclado**; vienen sin poner. Desde cualquier programa abren la confirmación de siempre: nada sale hasta que la aceptas. Si la ventana estaba escondida o minimizada, después vuelve a estarlo.
+- **El envío espera al celular.** Lo que arrastras o eliges con el celular sin conectar espera 10 minutos y sale cuando abres RustWaves en él. Solo va a ese celular, espera uno a la vez y no se guarda en el disco: al cerrar RustWaves se olvida, y antes te lo pregunta.
+
+**Cambia**
+
+- Ctrl + C, Ctrl + V y Ctrl + X ya no se pueden elegir como atajo para silenciarte: dejarían de copiar y pegar en toda la PC.
+
+**Todavía no**
+
+- En Linux no están **Copiar** ni las teclas.
+- Lo copiado con Ctrl + V o con las teclas no espera al celular: pide que esté conectado.
+- Se probó en una PC con Windows 11 y un Galaxy S26 Ultra, y en un emulador de Android. Cómo pega cada programa lo que deja **Copiar** depende de ese programa.
 
 ## 0.7.1 · 2026-12-29
 

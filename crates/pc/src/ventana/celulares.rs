@@ -103,12 +103,9 @@ const FICHAS: f32 = 66.0;
 
 impl Ventana {
     /// El celular del que se habla: el que se tocó en la lista; si no, el
-    /// conectado o el primero.
+    /// conectado o el último que lo estuvo.
     pub(super) fn elegido(&self, v: &Vista) -> Option<Huella> {
-        self.elegido
-            .filter(|h| v.conocidos.contains(h))
-            .or_else(|| v.huella.filter(|h| v.conocidos.contains(h)))
-            .or_else(|| v.conocidos.first().copied())
+        [self.elegido, v.ultimo()].into_iter().flatten().find(|h| v.conocidos.contains(h))
     }
 
     pub(super) fn celulares(&mut self, ui: &mut Ui, cuerpo: Rect, t: &Textos, v: &Vista, momento: Momento) {

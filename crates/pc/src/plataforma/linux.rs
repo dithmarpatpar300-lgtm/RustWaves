@@ -579,6 +579,8 @@ pub mod adjunto {
 /// Sin otra biblioteca no se llega a él ([`COPIA`]).
 #[allow(dead_code)] // `copiar_con` es solo de Windows: aquí `COPIA` es falso.
 pub mod portapapeles {
+    use std::path::PathBuf;
+
     use crate::plataforma::Copiado;
 
     pub fn leer() -> Copiado {
@@ -586,6 +588,10 @@ pub mod portapapeles {
     }
 
     pub fn copiar_con(_texto: &str, _privado: bool) -> bool {
+        false
+    }
+
+    pub fn copiar_archivos(_rutas: &[PathBuf]) -> bool {
         false
     }
 }

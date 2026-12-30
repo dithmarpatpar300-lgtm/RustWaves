@@ -1,5 +1,5 @@
-//! «Atajo de teclado»: la página y lo que hace el atajo al pulsarlo. Solo en
-//! Windows.
+//! «Atajo de teclado»: la página, con sus dos combinaciones, y lo que hace la
+//! del silencio al pulsarla. Solo en Windows.
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Stroke, StrokeKind, pos2, vec2};
 
@@ -8,11 +8,11 @@ use super::hojas::{ANCHO, ARRIBA, MITAD, Mesa};
 use super::piezas::{self, MEDIA, SUAVE, TEXTO, ancho_de, codigo, letra, negrita, texto, velo};
 use super::sitios::{Hoja, Pagina};
 use super::{CUADRO, Momento, Ventana};
-use crate::atajo::{self, Cartel, Rechazo, Teclas};
+use crate::atajo::{self, Cartel, Cual, Rechazo, Teclas};
 use crate::motor::{Conexion, Orden};
 
-/// Se están cambiando las teclas. Mientras, el atajo queda suelto para que no
-/// salte.
+/// Se están cambiando las teclas. Mientras, los dos atajos quedan sueltos para
+/// que no salten.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Eligiendo {
     /// `libre`: ya no queda abajo la tecla con la que se tocó «Cambiar».
@@ -38,39 +38,44 @@ impl Ventana {
         // Al teclado solo se le pregunta mientras se eligen.
         let pulsada = self.eligiendo.and_then(|_| reloj.pulsada());
         match self.eligiendo {
-            Some(Eligiendo::Esperando { libre: false }) if pulsada.is_none() => {
-                self.eligiendo = Some(Eligiendo::Esperando { libre: true });
+            Some((cual, Eligiendo::Esperando { libre: false })) if pulsada.is_none() => {
+                self.eligiendo = Some((cual, Eligiendo::Esperando { libre: true }));
             }
-            Some(Eligiendo::Esperando { libre: true }) => {
+            Some((cual, Eligiendo::Esperando { libre: true })) => {
                 if let Some(teclas) = pulsada {
-                    match teclas.revisar(reloj.escribe(teclas)) {
+                    match self.revisar_teclas(cual, teclas) {
                         Ok(()) => {
-                            self.eligiendo = Some(Eligiendo::Soltando);
-                            self.atajo_ocupado = false;
-                            self.guardar(Ajustes { teclas, ..self.ajustes });
+                            self.eligiendo = Some((cual, Eligiendo::Soltando));
+                            self.atajo_ocupado[cual.lugar()] = false;
+                            // Las de enviar se encienden solas al elegirlas.
+                            let si = cual == Cual::Enviar || self.ajustes.atajo;
+                            self.guardar(self.ajustes.con(cual, si, teclas));
                         }
-                        Err(por) => self.eligiendo = Some(Eligiendo::No(teclas, por)),
+                        Err(por) => self.eligiendo = Some((cual, Eligiendo::No(teclas, por))),
                     }
                 }
             }
-            Some(Eligiendo::Soltando) if pulsada.is_none() => self.eligiendo = None,
+            Some((_, Eligiendo::Soltando)) if pulsada.is_none() => self.eligiendo = None,
             _ => {}
         }
-        if matches!(self.eligiendo, Some(Eligiendo::Esperando { .. } | Eligiendo::Soltando)) {
+        if matches!(self.eligiendo, Some((_, Eligiendo::Esperando { .. } | Eligiendo::Soltando))) {
             ctx.request_repaint_after(CUADRO);
         }
         self.pedir_teclas();
     }
 
-    /// Pide o suelta las teclas, si lo que toca cambió.
+    /// Pide o suelta las teclas de cada uno, si lo que toca cambió.
     fn pedir_teclas(&mut self) {
-        let puesto = self.ajustes.atajo && !self.atajo_ocupado && self.eligiendo.is_none() && self.saliendo.is_none();
-        let toca = puesto.then_some(self.ajustes.teclas);
-        let Some(reloj) = self.reloj.as_ref().filter(|_| toca != self.atajo_puesto) else { return };
-        if reloj.atajo(toca) {
-            self.atajo_puesto = toca;
-        } else {
-            (self.atajo_puesto, self.atajo_ocupado) = (None, true);
+        let suelto = self.eligiendo.is_some() || self.saliendo.is_some();
+        for cual in Cual::TODAS {
+            let (n, (encendido, teclas)) = (cual.lugar(), self.ajustes.de(cual));
+            let toca = teclas.filter(|_| encendido && !self.atajo_ocupado[n] && !suelto);
+            let Some(reloj) = self.reloj.as_ref().filter(|_| toca != self.atajo_puesto[n]) else { continue };
+            if reloj.atajo(cual, toca) {
+                self.atajo_puesto[n] = toca;
+            } else {
+                (self.atajo_puesto[n], self.atajo_ocupado[n]) = (None, true);
+            }
         }
     }
 
@@ -96,6 +101,7 @@ impl Ventana {
                 Cartel::Silencio => 0,
                 Cartel::Oyen => 1,
                 Cartel::Encender => 2,
+                Cartel::Envio { .. } => return,
             };
             reloj.cartel(cartel, textos[cual]);
         }
@@ -105,73 +111,120 @@ impl Ventana {
     }
 
     pub(super) fn hoja_atajo(&mut self, m: &Mesa) {
-        let (h, a) = (m.t.hojas, self.ajustes);
+        let h = m.t.hojas;
         let en = m.cuerpo.min + vec2(4.0, 179.0);
-        texto(m.ui, en, Align2::LEFT_CENTER, h.callarte, negrita(13.0), TEXTO);
+        texto(m.ui, en, Align2::LEFT_CENTER, h.sin_buscar, negrita(13.0), TEXTO);
 
-        let caja = m.tarjeta(0.0, ARRIBA, ANCHO, 112.0);
-        let medio = caja.center().y;
-        let puesto = a.atajo && !self.atajo_ocupado && !matches!(self.eligiendo, Some(Eligiendo::No(..)));
-        let (dice, color, teclas) = match self.eligiendo {
-            Some(Eligiendo::Esperando { .. }) => (h.elige_teclas.to_string(), SUAVE, None),
-            Some(Eligiendo::No(t, Rechazo::Sola)) => (h.sola.to_string(), MEDIA, Some(t)),
-            Some(Eligiendo::No(t, Rechazo::Escribe(c))) => (h.escribe.replace("{}", &c.to_string()), MEDIA, Some(t)),
-            _ if a.atajo && self.atajo_ocupado => (h.choca.to_string(), MEDIA, Some(a.teclas)),
-            _ => (h.silenciar.1.to_string(), SUAVE, Some(a.teclas)),
-        };
-        texto(m.ui, pos2(caja.min.x + 16.0, medio - 9.0), Align2::LEFT_CENTER, h.silenciar.0, letra(13.5), TEXTO);
-        texto(m.ui, pos2(caja.min.x + 16.0, medio + 10.0), Align2::LEFT_CENTER, &dice, letra(12.0), color);
-        if m.interruptor("atajo", caja, 56.0, puesto) {
-            self.encender_atajo(!puesto);
-        }
+        let caja = m.tarjeta(0.0, ARRIBA, ANCHO, 136.0);
+        self.fila_atajo(m, caja, 34.0, Cual::Silencio);
+        piezas::raya(m.ui, caja.min.x + 16.0..=caja.max.x - 16.0, caja.min.y + 68.0);
+        self.fila_atajo(m, caja, 102.0, Cual::Enviar);
 
-        let espera = matches!(self.eligiendo, Some(Eligiendo::Esperando { .. }));
-        let dicho = if espera { h.cancelar } else { h.cambiar };
-        let ancho = ancho_de(m.ui, dicho, letra(13.0)) + 32.0;
-        // Antes del interruptor, con 16 entre cada cosa.
-        let der = caja.max.x - 16.0 - 36.0 - 16.0;
-        let boton = Rect::from_min_size(pos2(der - ancho, medio - 16.0), vec2(ancho, 32.0));
-        if piezas::boton_chico(m.ui, "cambiar", boton, dicho, false, None, 8) {
-            self.eligiendo = (!espera).then_some(Eligiendo::Esperando { libre: false });
-        }
-        let der = boton.min.x - 16.0;
-        match teclas {
-            Some(t) => dibujar_teclas(m, t, pos2(der, medio)),
-            None => {
-                texto(m.ui, pos2(der, medio), Align2::RIGHT_CENTER, h.esperando, letra(12.5), SUAVE);
-            }
-        }
-
-        let y = ARRIBA + 120.0;
-        let caja = m.tarjeta(0.0, y, MITAD, 116.0);
-        m.nombre(caja, 48.0, h.en_pantalla.0);
-        m.nota(caja, 16.0, 68.0, 290.0, h.en_pantalla.1);
-        if m.interruptor("en-pantalla", caja, 58.0, a.cartel) {
+        let (a, y) = (self.ajustes, ARRIBA + 144.0);
+        let caja = m.tarjeta(0.0, y, MITAD, 92.0);
+        m.nombre(caja, 37.0, h.en_pantalla.0);
+        m.nota(caja, 16.0, 56.0, 290.0, h.en_pantalla.1);
+        if m.interruptor("en-pantalla", caja, 46.0, a.cartel) {
             self.guardar(Ajustes { cartel: !a.cartel, ..a });
         }
-        let caja = m.tarjeta(MITAD + 8.0, y, MITAD, 116.0);
-        m.nombre(caja, 48.0, h.con_tono.0);
-        m.nota(caja, 16.0, 68.0, 290.0, h.con_tono.1);
-        if m.interruptor("con-tono", caja, 58.0, a.tono) {
+        let caja = m.tarjeta(MITAD + 8.0, y, MITAD, 92.0);
+        m.nombre(caja, 37.0, h.con_tono.0);
+        m.nota(caja, 16.0, 56.0, 290.0, h.con_tono.1);
+        if m.interruptor("con-tono", caja, 46.0, a.tono) {
             self.guardar(Ajustes { tono: !a.tono, ..a });
         }
     }
 
-    /// El interruptor. Con unas teclas que escriben no se enciende.
-    fn encender_atajo(&mut self, si: bool) {
-        (self.eligiendo, self.atajo_ocupado) = (None, false);
-        let teclas = self.ajustes.teclas;
-        let escribe = self.reloj.as_ref().and_then(|r| r.escribe(teclas));
-        match teclas.revisar(escribe) {
-            Err(por) if si => self.eligiendo = Some(Eligiendo::No(teclas, por)),
-            _ => self.guardar(Ajustes { atajo: si, ..self.ajustes }),
+    /// La fila de una combinación. `medio`: su centro, desde lo alto de `caja`.
+    fn fila_atajo(&mut self, m: &Mesa, caja: Rect, medio: f32, cual: Cual) {
+        let h = m.t.hojas;
+        let ((nombre, nota), llave, cambiar) = match cual {
+            Cual::Silencio => (h.silenciar, "atajo", "cambiar"),
+            Cual::Enviar => (h.enviar, "atajo-enviar", "cambiar-enviar"),
+        };
+        let (encendido, guardadas) = self.ajustes.de(cual);
+        let ocupado = encendido && self.atajo_ocupado[cual.lugar()];
+        let eligiendo = self.eligiendo.filter(|e| e.0 == cual).map(|e| e.1);
+        let puesto = encendido && !ocupado && !matches!(eligiendo, Some(Eligiendo::No(..)));
+        let (dice, color, teclas) = match eligiendo {
+            Some(Eligiendo::Esperando { .. }) => (h.elige_teclas.to_string(), SUAVE, None),
+            Some(Eligiendo::No(t, por)) => {
+                let dice = match por {
+                    Rechazo::Sola => h.sola.to_string(),
+                    Rechazo::Escribe(c) => h.escribe.replace("{}", &c.to_string()),
+                    Rechazo::DeTodos => h.choca.to_string(),
+                    Rechazo::Repetida if cual == Cual::Enviar => h.ya_silencian.to_string(),
+                    Rechazo::Repetida => h.ya_envian.to_string(),
+                };
+                (dice, MEDIA, Some(t))
+            }
+            _ if ocupado => (h.choca.to_string(), MEDIA, guardadas),
+            _ => (nota.to_string(), SUAVE, guardadas),
+        };
+        let y = caja.min.y + medio;
+        texto(m.ui, pos2(caja.min.x + 16.0, y - 9.0), Align2::LEFT_CENTER, nombre, letra(13.5), TEXTO);
+        if m.interruptor(llave, caja, medio, puesto) {
+            self.encender_atajo(cual, !puesto);
+        }
+
+        let espera = matches!(eligiendo, Some(Eligiendo::Esperando { .. }));
+        let (dicho, sin) = match teclas {
+            _ if espera => (h.cancelar, h.esperando),
+            None => (h.elegir, h.sin_teclas),
+            Some(_) => (h.cambiar, ""),
+        };
+        let ancho = ancho_de(m.ui, dicho, letra(13.0)) + 32.0;
+        // Antes del interruptor, con 16 entre cada cosa.
+        let der = caja.max.x - 16.0 - 36.0 - 16.0;
+        let boton = Rect::from_min_size(pos2(der - ancho, y - 16.0), vec2(ancho, 32.0));
+        if piezas::boton_chico(m.ui, cambiar, boton, dicho, false, None, 8) {
+            self.eligiendo = (!espera).then_some((cual, Eligiendo::Esperando { libre: false }));
+        }
+        let der = boton.min.x - 16.0;
+        let izq = match teclas {
+            Some(t) => dibujar_teclas(m, t, pos2(der, y)),
+            None => texto(m.ui, pos2(der, y), Align2::RIGHT_CENTER, sin, letra(12.5), SUAVE).min.x,
+        };
+        // Con una letra grande, el aviso se corta antes de llegar a las teclas.
+        let x = caja.min.x + 16.0;
+        let escrito = piezas::recortado(m.ui, &dice, letra(12.0), color, izq - 8.0 - x);
+        m.ui.painter().galley(pos2(x, y + 10.0 - escrito.size().y / 2.0), escrito, color);
+    }
+
+    /// Si esas teclas valen para `cual`. Las de copiar, cortar y pegar se miran
+    /// aquí y no en `Teclas`: unas guardadas de antes no se pierden al abrir.
+    fn revisar_teclas(&self, cual: Cual, teclas: Teclas) -> Result<(), Rechazo> {
+        teclas.revisar(self.reloj.as_ref().and_then(|r| r.escribe(teclas)))?;
+        let solo_ctrl = teclas.ctrl && !(teclas.alt || teclas.shift || teclas.win);
+        if solo_ctrl && b"CVX".map(u16::from).contains(&teclas.tecla) {
+            return Err(Rechazo::DeTodos);
+        }
+        if self.ajustes.de(cual.otra()) == (true, Some(teclas)) {
+            return Err(Rechazo::Repetida);
+        }
+        Ok(())
+    }
+
+    /// El interruptor. Con unas teclas que no valen no se enciende, y sin
+    /// ninguna se empieza por elegirlas.
+    fn encender_atajo(&mut self, cual: Cual, si: bool) {
+        self.eligiendo = None;
+        self.atajo_ocupado[cual.lugar()] = false;
+        let Some(teclas) = self.ajustes.de(cual).1 else {
+            self.eligiendo = Some((cual, Eligiendo::Esperando { libre: false }));
+            return;
+        };
+        match self.revisar_teclas(cual, teclas) {
+            Err(por) if si => self.eligiendo = Some((cual, Eligiendo::No(teclas, por))),
+            _ => self.guardar(self.ajustes.con(cual, si, teclas)),
         }
         self.pedir_teclas();
     }
 }
 
-/// Las teclas dibujadas, con «+» entre ellas, acabando en `fin`.
-fn dibujar_teclas(m: &Mesa, teclas: Teclas, fin: egui::Pos2) {
+/// Las teclas dibujadas, con «+» entre ellas, acabando en `fin`. Devuelve dónde
+/// empiezan.
+fn dibujar_teclas(m: &Mesa, teclas: Teclas, fin: egui::Pos2) -> f32 {
     let fuente = codigo(12.0);
     let mut x = fin.x;
     for (i, nombre) in teclas.nombres().iter().rev().enumerate() {
@@ -189,4 +242,5 @@ fn dibujar_teclas(m: &Mesa, teclas: Teclas, fin: egui::Pos2) {
         texto(m.ui, caja.center(), Align2::CENTER_CENTER, nombre, fuente.clone(), TEXTO);
         x -= ancho;
     }
+    x
 }

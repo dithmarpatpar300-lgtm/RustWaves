@@ -26,6 +26,8 @@ pub(super) const DENTRO: f32 = ANCHO - 2.0 * AIRE;
 pub(super) const APARTE: f32 = DENTRO - 24.0 - 28.0 - 46.0;
 /// Lo que se deja ver siempre del final de un nombre: ahí está su tipo.
 const FINAL: usize = 20;
+/// Lo mismo en un solo renglón: «… (99).docx».
+const FINAL_CORTO: usize = 12;
 /// Lo que se ve de una lista larga; el resto se desplaza.
 const LISTA: f32 = 184.0;
 /// Lo menos que queda de ella si la caja no cabe: una fila, con letra muy grande.
@@ -34,6 +36,8 @@ const FILA: f32 = 32.0;
 const RENGLON: f32 = 20.0;
 /// Lo que tarda en aparecer.
 const APARECE: f32 = 0.2;
+/// Cuánto se ve lo que no se puede tocar.
+const APAGADA: f32 = 0.45;
 const OJO: Color32 = Color32::from_rgb(0xff, 0x6b, 0x6b);
 const NOTA: Color32 = Color32::from_rgb(0xb0, 0xb0, 0xb0);
 const ESCRITO: Color32 = Color32::from_rgb(0xe6, 0xe6, 0xe6);
@@ -71,8 +75,9 @@ pub(super) enum Parte<'a> {
     Ver(&'a str),
     /// Lo peligroso entre otras cosas, con su interruptor.
     Aparte { que: &'a str, nota: &'a str, puesto: bool },
-    /// Opciones grandes, una debajo de otra.
-    Escoge(&'a [(Icono, &'a str)]),
+    /// Opciones grandes, una debajo de otra. `false`: apagada, ni se toca ni toma el
+    /// teclado.
+    Escoge(&'a [(Icono, &'a str, bool)]),
     /// Una captura; `None` mientras se prepara.
     Imagen(Option<&'a TextureHandle>),
 }
@@ -163,7 +168,9 @@ impl Caja<'_> {
         if toma && let Some(cual) = self.foco {
             ui.memory_mut(|m| m.request_focus(Id::unique(format!("caja-{cual}"))));
         }
-        ui.data_mut(|d| d.insert_temp(guardado, (suyo, desde, pase, toma || sigue && con_foco)));
+        // Si vuelve a quedarse quieta lo pierden, y después lo toman otra vez.
+        let con_foco = toma || sigue && con_foco && !self.quieta;
+        ui.data_mut(|d| d.insert_temp(guardado, (suyo, desde, pase, con_foco)));
         let u = ((ahora - desde) as f32 / APARECE).clamp(0.0, 1.0);
         if u < 1.0 {
             ui.ctx().request_repaint();
@@ -316,7 +323,7 @@ impl Caja<'_> {
         };
         let mut pintor = ui.painter().clone();
         if self.apagada {
-            pintor.multiply_opacity(0.45);
+            pintor.multiply_opacity(APAGADA);
         }
         pintor.rect_filled(rect, CornerRadius::same(20), fondo);
         let fuente = if claro { fuerte(13.5) } else { normal(13.5) };
@@ -371,9 +378,12 @@ impl Caja<'_> {
             }
             Parte::Escoge(cuales) => {
                 let mut tocado = None;
-                for (i, (icono, que)) in cuales.iter().enumerate() {
+                for (i, (icono, que, vale)) in cuales.iter().enumerate() {
                     let fila = Rect::from_min_size(zona.min + vec2(0.0, 56.0 * i as f32), vec2(DENTRO, 48.0));
-                    let (toco, encima) = self.zona(ui, &format!("escoge{i}"), fila, 8);
+                    let mut dentro = ui.new_child(UiBuilder::new().max_rect(fila));
+                    dentro.multiply_opacity(if *vale { 1.0 } else { APAGADA });
+                    let ui = &dentro;
+                    let (toco, encima) = if *vale { self.zona(ui, &format!("escoge{i}"), fila, 8) } else { (false, false) };
                     let tono = if encima { 0x3a } else { 0x30 };
                     ui.painter().rect_filled(fila, CornerRadius::same(8), Color32::from_rgb(tono, tono, tono));
                     piezas::icono(ui, *icono, pos2(fila.min.x + 25.0, fila.center().y), 18.0, TEXTO);
@@ -504,6 +514,22 @@ pub(super) fn en_dos(ui: &Ui, que: &str, fuente: &eframe::egui::FontId, ancho: f
         if cabe(&corto(medio)) { si = medio } else { no = medio }
     }
     corto(si)
+}
+
+/// Lo que quepa en un renglón, sin lo de en medio: su final siempre se ve.
+pub(super) fn en_uno(ui: &Ui, que: &str, fuente: &eframe::egui::FontId, ancho: f32) -> String {
+    let mide = |que: &str| piezas::ancho_de(ui, que, fuente.clone());
+    if mide(que) <= ancho {
+        return que.into();
+    }
+    let corte = que.chars().count().saturating_sub(FINAL_CORTO);
+    let mut tras: String = que.chars().skip(corte).collect();
+    // Con una letra muy ancha, ni ese final cabe entero.
+    while mide(&format!("…{tras}")) > ancho && !tras.is_empty() {
+        tras.remove(0);
+    }
+    let principio: String = que.chars().take(corte).collect();
+    piezas::acortado(ui, &format!("{principio}…"), fuente, ancho - mide(&tras)) + &tras
 }
 
 fn alto_en(ui: &Ui, que: &str, fuente: eframe::egui::FontId, alto: f32, ancho: f32) -> f32 {

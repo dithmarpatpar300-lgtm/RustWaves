@@ -386,6 +386,7 @@ async fn conversar(
                     if su_equipo.is_none() && desde.elapsed() >= SIN_EQUIPO {
                         su_equipo = Some(None);
                         manejada.equipo(None);
+                        mezcla.traspaso.equipo(None);
                         avisar(Aviso::Equipo(None));
                     }
                 } else if let Some(Mensaje::Mejorar(p)) = Mensaje::leer(&datos) {
@@ -400,7 +401,7 @@ async fn conversar(
                     if su_equipo != Some(Some(equipo)) {
                         su_equipo = Some(Some(equipo));
                         manejada.equipo(Some(equipo));
-                        mezcla.traspaso.envios.equipo(equipo);
+                        mezcla.traspaso.equipo(Some(equipo));
                         avisar(Aviso::Equipo(Some(equipo)));
                         // La primera sale sin esperar a la siguiente vuelta.
                         if lee_baterias(su_equipo) {

@@ -54,8 +54,9 @@ pub fn apodo(texto: &str) -> String {
     limpio
 }
 
-/// Día y hora del reloj de la PC.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Día y hora del reloj de la PC. Se compara de año a minuto: el orden de los campos
+/// cuenta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Fecha {
     pub anio: u16,
     pub mes: u8,

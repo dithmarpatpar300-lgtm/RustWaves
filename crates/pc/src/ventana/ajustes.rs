@@ -5,7 +5,7 @@ use std::path::Path;
 use super::letras::Letras;
 use super::senal::Reaccion;
 use super::textos::Idioma;
-use crate::atajo::Teclas;
+use crate::atajo::{Cual, Teclas};
 
 const ARCHIVO: &str = "ajustes.txt";
 
@@ -23,6 +23,9 @@ pub struct Ajustes {
     pub teclas: Teclas,
     pub cartel: bool,
     pub tono: bool,
+    /// El de enviar lo copiado, que viene sin teclas.
+    pub envia: bool,
+    pub teclas_enviar: Option<Teclas>,
     pub letras: Letras,
 }
 
@@ -39,7 +42,24 @@ impl Ajustes {
             teclas: Teclas::DE_FABRICA,
             cartel: true,
             tono: false,
+            envia: false,
+            teclas_enviar: None,
             letras: Letras::default(),
+        }
+    }
+
+    /// Las teclas de un atajo, y si está encendido.
+    pub(super) fn de(self, cual: Cual) -> (bool, Option<Teclas>) {
+        match cual {
+            Cual::Silencio => (self.atajo, Some(self.teclas)),
+            Cual::Enviar => (self.envia, self.teclas_enviar),
+        }
+    }
+
+    pub(super) fn con(self, cual: Cual, si: bool, teclas: Teclas) -> Ajustes {
+        match cual {
+            Cual::Silencio => Ajustes { atajo: si, teclas, ..self },
+            Cual::Enviar => Ajustes { envia: si, teclas_enviar: Some(teclas), ..self },
         }
     }
 
@@ -58,14 +78,19 @@ impl Ajustes {
                 "atajo=1" => a.atajo = true,
                 "cartel=0" => a.cartel = false,
                 "tono=1" => a.tono = true,
+                "envia=1" => a.envia = true,
                 otra => {
                     if let Some(teclas) = otra.strip_prefix("teclas=").and_then(Teclas::de_texto) {
                         a.teclas = teclas;
+                    }
+                    if let Some(teclas) = otra.strip_prefix("teclas_enviar=") {
+                        a.teclas_enviar = Teclas::de_texto(teclas);
                     }
                     a.letras.leer(otra);
                 }
             }
         }
+        a.envia &= a.teclas_enviar.is_some();
         a
     }
 
@@ -87,8 +112,11 @@ impl Ajustes {
         let (atajo, cartel, tono) = (u8::from(self.atajo), u8::from(self.cartel), u8::from(self.tono));
         let teclas = self.teclas.a_texto();
         let atajo = format!("atajo={atajo}\nteclas={teclas}\ncartel={cartel}\ntono={tono}\n");
+        let envia = self.teclas_enviar.map_or(String::new(), |t| {
+            format!("envia={}\nteclas_enviar={}\n", u8::from(self.envia), t.a_texto())
+        });
         let letras = self.letras.a_texto();
-        format!("{idioma}luz={luz}\nreaccion={reaccion}\nbordes={bordes}\n{avisado}{atajo}{letras}")
+        format!("{idioma}luz={luz}\nreaccion={reaccion}\nbordes={bordes}\n{avisado}{atajo}{envia}{letras}")
     }
 
     pub fn cargar(carpeta: &Path) -> Ajustes {
@@ -119,12 +147,27 @@ mod pruebas {
                 teclas: Teclas { shift: true, tecla: 0x2E, ..Teclas::DE_FABRICA },
                 cartel: false,
                 tono: true,
+                envia: true,
+                teclas_enviar: Some(Teclas { tecla: u16::from(b'C'), ..Teclas::DE_FABRICA }),
                 letras: Letras::default().con_tamano(1),
             };
-            assert_eq!(Ajustes::de_texto(&a.a_texto(sistema), sistema), a);
+            for a in [a, Ajustes { envia: false, ..a }, Ajustes { envia: false, teclas_enviar: None, ..a }] {
+                assert_eq!(Ajustes::de_texto(&a.a_texto(sistema), sistema), a);
+            }
             let fabrica = Ajustes::de_fabrica(sistema);
             assert_eq!(Ajustes::de_texto("idioma=xx\n???\n", sistema), fabrica);
             assert_eq!(Ajustes::de_texto(&fabrica.a_texto(sistema), sistema), fabrica);
+        }
+    }
+
+    #[test]
+    fn un_archivo_de_antes_conserva_sus_teclas() {
+        let a = Ajustes::de_texto("atajo=1\nteclas=5+46\n", Idioma::Es);
+        let suyas = Teclas { ctrl: true, alt: false, shift: true, win: false, tecla: 46 };
+        assert_eq!((a.de(Cual::Silencio), a.de(Cual::Enviar)), ((true, Some(suyas)), (false, None)));
+        // Encendido sin teclas, o con unas que no valen, no hay nada que pedir.
+        for raro in ["envia=1\n", "envia=1\nteclas_enviar=0+67\n"] {
+            assert_eq!(Ajustes::de_texto(raro, Idioma::Es).de(Cual::Enviar), (false, None), "{raro}");
         }
     }
 

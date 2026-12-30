@@ -4,7 +4,28 @@
 
 What changed in each version of [RustWaves](README.md), what was measured and what is still untested. Newest first.
 
-The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, 0.6.0 and 0.6.1 two days later, 0.6.2, 0.6.3, 0.6.4 and 0.6.6 three, 0.7.0 four and 0.7.1 five. None of them had weeks of use before the next one. Times are UTC−5.
+The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, 0.6.0 and 0.6.1 two days later, 0.6.2, 0.6.3, 0.6.4 and 0.6.6 three, 0.7.0 four, and 0.7.1 and 0.8.0 five. None of them had weeks of use before the next one. Times are UTC−5.
+
+## 0.8.0 · 2026-12-29
+
+Sending takes fewer steps.
+
+**New**
+
+- **Copy what arrives (Windows).** When the PC saves what the phone sent, **Copy** leaves it ready to paste into another program. It shows with photos, videos, music, PDFs and documents. It does not show with programs, compressed files, documents that may carry macros (.doc, .xls and .ppt too) or types RustWaves does not know; with one of those in the transfer, it does not show for any.
+- **Scan a code (phone).** Under **Files and links**: scan a QR code or a barcode and, once you confirm it, it goes to the PC. From a Wi-Fi code only the password goes, hidden; two-step verification codes are hidden too. The QR code that pairs a PC is neither sent nor paired from there.
+- **Keys to send what you copied (Windows).** You choose them in Settings › **Keyboard shortcut**; none are set at first. From any program they open the usual confirmation: nothing goes out until you accept it. If the window was hidden or minimized, it goes back to that afterwards.
+- **The transfer waits for the phone.** What you drag or pick while the phone is not connected waits for 10 minutes and goes out when you open RustWaves on it. It only goes to that phone, one waits at a time, and it is not saved to disk: closing RustWaves forgets it, and it asks you first.
+
+**Changed**
+
+- Ctrl + C, Ctrl + V and Ctrl + X can no longer be chosen as the shortcut that mutes you: copying and pasting would stop working on the whole PC.
+
+**Not yet**
+
+- On Linux there is no **Copy** and there are no keys.
+- What you copied, with Ctrl + V or with the keys, does not wait for the phone: it needs to be connected.
+- It was tried on one Windows 11 PC with a Galaxy S26 Ultra, and in an Android emulator. How each program pastes what **Copy** leaves depends on that program.
 
 ## 0.7.1 · 2026-12-29
 

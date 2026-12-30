@@ -150,12 +150,15 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 </p>
 
 - **Desde el celular:** toca el disco junto a tu PC y, en **Archivos y enlaces**, elige fotos, archivos, una foto que tomes en el momento o **Lo copiado**. También desde otra app, con **Compartir** › RustWaves.
+- **Leer un código:** en esa misma lista, lee un código QR o de barras con el celular y manda lo que dice a la PC. De un wifi va solo la clave, tapada. Leer un código nunca abre nada ni empareja.
 - **Desde la PC:** toca **Enviar al celular**, arrastra a la ventana o pulsa Ctrl + V, también con una captura. En Windows, además, desde el menú del icono junto al reloj.
-- **Quien recibe decide:** ningún archivo se guarda sin **Aceptar**, y hay 60 s para hacerlo. Queda en **Descargas › RustWaves**, sin reemplazar a otro, y RustWaves nunca lo abre solo.
+- **Con tus teclas, en Windows:** elige unas en Ajustes › **Atajo de teclado** y envía lo copiado desde cualquier programa. Siempre te enseña qué va a salir antes de enviarlo.
+- **¿El celular no está conectado?** Lo que arrastres o elijas lo espera 10 minutos y sale cuando abras RustWaves en él. Espera un envío a la vez y, si cierras RustWaves en la PC, se olvida.
+- **Quien recibe decide:** ningún archivo se guarda sin **Aceptar**, y hay 60 s para hacerlo. Queda en **Descargas › RustWaves**, sin reemplazar a otro, y RustWaves nunca lo abre solo. En Windows, **Copiar** deja listas para pegar las fotos, los videos, la música, los PDF y los documentos.
 - **Los programas** también pasan, con una advertencia aparte. Lo mismo un tipo de archivo que RustWaves no conoce. Los accesos directos no pasan.
 - **Un enlace o un texto corto** no pregunta: se ve en el otro equipo, y tú decides si lo abres o lo copias. No se guarda.
 - **El sonido va primero:** si a la vez pasa voz o música, el archivo va más lento.
-- Hasta 100 archivos por envío, de 2 GB cada uno y 4 GB en total. Los dos deben tener la 0.7.0 o una posterior.
+- Hasta 100 archivos por envío, de 2 GB cada uno y 4 GB en total. Los dos deben tener la 0.7.0 o una posterior; lo nuevo de la 0.8.0 solo pide actualizar el lado donde se usa.
 
 > [!NOTE]
 > No es lo mismo que **Enviar**, sobre el botón del parlante: ese manda [el sonido del celular](#el-sonido-de-tu-celular-en-la-pc).
@@ -217,7 +220,7 @@ La isla nunca puede encender el micrófono. Los dos programas se hablan dentro d
 | 🔋 **Baterías** | La del celular, sus audífonos y su reloj se ven en la PC. En Windows avisa si al celular o a los audífonos les queda poca mientras los usas. La de una laptop se ve en el celular |
 | 🌙 **Pantalla apagada** | Sigue enviando, con un aviso fijo para silenciar |
 | 🕒 **Junto al reloj** | En Windows, la X lo esconde y el sonido sigue; su icono tiene un menú |
-| ⌨️ **Atajo** | Ctrl + Alt + M te silencia desde cualquier programa de Windows. Viene apagado: se enciende, o se cambian las teclas, en Ajustes › **Atajo de teclado** |
+| ⌨️ **Atajo** | Ctrl + Alt + M te silencia desde cualquier programa de Windows. Viene apagado: se enciende, o se cambian las teclas, en Ajustes › **Atajo de teclado**. Ahí mismo eliges otras para enviar lo copiado al celular |
 | ⚡ **Botón rápido** | Enciende el micrófono desde la barra de Android, sin buscar la app |
 | 🩺 **¿No conecta?** | Revisa la red, el firewall y el cable virtual, arregla lo que puede y copia un informe para pedir ayuda |
 | 📞 **Llamadas** | Sigues oyendo la PC; tu micrófono hacia ella se apaga y queda bloqueado. Cuando acabe, tócalo para volver |
@@ -373,7 +376,7 @@ En el celular, enciende **Manejar mi música** en Ajustes › **Desde la PC**. L
 
 <details><summary><b>No puedo enviar un archivo</b></summary>
 
-Los dos deben tener la 0.7.0 o una posterior y estar conectados: abre RustWaves en el celular. En el equipo que recibe hay 60 s para aceptar; con la PC bloqueada, contesta que no hay nadie. Si dice que no recibe, enciéndelo en **Celulares** (PC) o en Ajustes › **Desde la PC** (celular). Solo va un envío a la vez. Si se corta, lo que ya llegó se queda, y **Enviar el resto** manda lo que falta. Una carpeta se envía como `.zip`.
+Los dos deben tener la 0.7.0 o una posterior. Desde la PC, lo que arrastras o eliges espera 10 minutos a que abras RustWaves en el celular; lo copiado, y lo que envías desde el celular, pide que estén conectados. En el equipo que recibe hay 60 s para aceptar; con la PC bloqueada, contesta que no hay nadie. Si dice que no recibe, enciéndelo en **Celulares** (PC) o en Ajustes › **Desde la PC** (celular). Solo va un envío a la vez. Si se corta, lo que ya llegó se queda, y **Enviar el resto** manda lo que falta. Una carpeta se envía como `.zip`.
 
 </details>
 
@@ -381,7 +384,7 @@ Los dos deben tener la 0.7.0 o una posterior y estar conectados: abre RustWaves 
 
 - PC con Windows 11 (Linux x64 es experimental).
 - Celular con Android 10 o superior, de 64 bits (Android 12 para audífonos Bluetooth).
-- Servicios de Google Play, para leer el código QR.
+- Servicios de Google Play, para leer códigos: el QR de emparejar y los que envíes.
 - Los dos en el mismo router o unidos por cable USB, con el puerto UDP 47800.
 - [VB-CABLE](https://vb-audio.com/Cable/), en Windows.
 

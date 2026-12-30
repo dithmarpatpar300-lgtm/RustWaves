@@ -2,7 +2,7 @@
 //! con las marcas de lo que no debe guardarse.
 
 use std::ffi::OsString;
-use std::os::windows::ffi::OsStringExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
@@ -18,8 +18,8 @@ use windows::Win32::System::DataExchange::{
     RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
-use windows::Win32::System::Ole::{CF_BITMAP, CF_HDROP, CF_UNICODETEXT, CLIPBOARD_FORMAT};
-use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+use windows::Win32::System::Ole::{CF_BITMAP, CF_HDROP, CF_UNICODETEXT, CLIPBOARD_FORMAT, DROPEFFECT_COPY};
+use windows::Win32::UI::Shell::{CFSTR_PREFERREDDROPEFFECT, DragQueryFileW, HDROP};
 use windows::core::{PCWSTR, w};
 
 use crate::plataforma::Copiado;
@@ -29,6 +29,8 @@ const SIN_VIGILAR: PCWSTR = w!("ExcludeClipboardContentFromMonitorProcessing");
 /// Un número: con 0, ni al historial de Windows ni a la nube.
 const HISTORIAL: PCWSTR = w!("CanIncludeInClipboardHistory");
 const NUBE: PCWSTR = w!("CanUploadToCloudClipboard");
+/// El 0 de esas marcas.
+const NO: [u8; 4] = [0; 4];
 
 /// Una captura mayor no se lee: ya serían 256 MB de puntos.
 const MAX_PUNTOS: usize = 64 * 1024 * 1024;
@@ -174,6 +176,11 @@ fn hay(formato: u32) -> bool {
     unsafe { IsClipboardFormatAvailable(formato) }.is_ok()
 }
 
+/// Si hay algo de lo que sabe [`leer`]. Ni lo abre ni mira qué es.
+pub fn hay_algo() -> bool {
+    [CF_HDROP, CF_UNICODETEXT, CF_BITMAP].into_iter().any(|f| hay(numero(f)))
+}
+
 /// Hasta el primer cero, o entero si no lo lleva.
 fn texto_de(bytes: &[u8]) -> String {
     let letras = bytes.as_chunks().0.iter().map(|l| u16::from_le_bytes(*l)).take_while(|l| *l != 0);
@@ -222,14 +229,40 @@ pub fn leer() -> Copiado {
 /// lo guarde, y si no se pudieron poner no se copia. `false` si no se pudo.
 pub fn copiar_con(texto: &str, privado: bool) -> bool {
     let letras: Vec<u8> = texto.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    let marcas: &[PCWSTR] = if privado { &[SIN_VIGILAR, HISTORIAL, NUBE] } else { &[] };
+    let mut partes: Vec<(u32, &[u8])> = marcas.iter().map(|m| (registrado(*m), &NO[..])).collect();
+    partes.push((numero(CF_UNICODETEXT), &letras));
+    dejar(&partes)
+}
+
+/// Deja esos archivos copiados, como Ctrl + C en su carpeta, sin que suban a la nube.
+/// `false` si no hay ninguno o no se pudo.
+pub fn copiar_archivos(rutas: &[PathBuf]) -> bool {
+    let copia = DROPEFFECT_COPY.0.to_le_bytes();
+    !rutas.is_empty()
+        && dejar(&[
+            (registrado(NUBE), &NO),
+            (numero(CF_HDROP), &soltados(rutas)),
+            (registrado(CFSTR_PREFERREDDROPEFFECT), &copia),
+        ])
+}
+
+/// Los bytes de `CF_HDROP`: la cabecera (`DROPFILES`), cada ruta con su cero y uno más.
+fn soltados(rutas: &[PathBuf]) -> Vec<u8> {
+    // Dónde empiezan, sin punto ni zona (tres ceros), y que van en UTF-16.
+    let cabecera = [20u32, 0, 0, 0, 1].into_iter().flat_map(u32::to_le_bytes);
+    let letras = rutas.iter().flat_map(|r| r.as_os_str().encode_wide().chain([0])).chain([0]);
+    cabecera.chain(letras.flat_map(u16::to_le_bytes)).collect()
+}
+
+/// Vacía el portapapeles y pone todo eso; si algo no se pudo, lo deja vacío.
+fn dejar(partes: &[(u32, &[u8])]) -> bool {
     let Some(abierto) = Abierto::nuevo() else { return false };
     // SAFETY: está abierto por este hilo.
     if unsafe { EmptyClipboard() }.is_err() {
         return false;
     }
-    let marcas = [SIN_VIGILAR, HISTORIAL, NUBE];
-    let puesto = (!privado || marcas.iter().all(|m| abierto.poner(registrado(*m), &0u32.to_le_bytes())))
-        && abierto.poner(numero(CF_UNICODETEXT), &letras);
+    let puesto = partes.iter().all(|(formato, bytes)| abierto.poner(*formato, bytes));
     if !puesto {
         // SAFETY: sigue abierto por este hilo. Que no queden marcas sueltas.
         let _ = unsafe { EmptyClipboard() };
@@ -278,6 +311,40 @@ mod pruebas {
         assert_eq!((vuelta.width, vuelta.height, vuelta.rgba), (2, 1, puntos));
     }
 
+    #[test]
+    fn la_lista_de_archivos_va_como_la_pide_windows() {
+        let rutas = [r"C:\Descargas\Año nuevo.jpg", r"C:\Descargas\b.pdf"].map(PathBuf::from);
+        let bytes = soltados(&rutas);
+        let (cabecera, resto) = bytes.split_at_checked(20).expect("falta la cabecera");
+        assert_eq!(size_of::<windows::Win32::UI::Shell::DROPFILES>(), 20);
+        let numeros: Vec<u32> = cabecera.as_chunks().0.iter().map(|n| u32::from_le_bytes(*n)).collect();
+        assert_eq!(numeros, [20, 0, 0, 0, 1], "dónde empiezan, sin punto, y en UTF-16");
+        let letras: Vec<u16> = resto.as_chunks().0.iter().map(|l| u16::from_le_bytes(*l)).collect();
+        assert_eq!(String::from_utf16_lossy(&letras), "C:\\Descargas\\Año nuevo.jpg\0C:\\Descargas\\b.pdf\0\0");
+    }
+
+    /// Pisa el portapapeles de quien la corre: solo a mano (`--ignored`).
+    #[test]
+    #[ignore = "pisa el portapapeles"]
+    fn copiar_archivos_vuelve_igual_y_sin_nube() {
+        let rutas = [r"C:\Descargas\Año nuevo.jpg", r"C:\Descargas\b.pdf"].map(PathBuf::from);
+        assert!(copiar_archivos(&rutas), "no se pudo copiar");
+        let vuelven = |donde| match leer() {
+            Copiado::Archivos(leidas) => assert_eq!(leidas, rutas, "{donde}"),
+            _ => panic!("no volvieron: {donde}"),
+        };
+        vuelven("tras copiar");
+        {
+            let abierto = Abierto::nuevo().expect("no se pudo abrir");
+            assert_eq!(abierto.bytes(registrado(NUBE), dice_que_no), Some(true));
+            let efecto = abierto.bytes(registrado(CFSTR_PREFERREDDROPEFFECT), |b| b[..4].to_vec());
+            assert_eq!(efecto.as_deref(), Some(&[1, 0, 0, 0][..]), "copiar, no mover");
+            assert!(!hay(registrado(HISTORIAL)) && !hay(registrado(SIN_VIGILAR)));
+        }
+        assert!(!copiar_archivos(&[]));
+        vuelven("sin nada que copiar, sigue lo que había");
+    }
+
     /// Pisa el portapapeles de quien la corre: solo a mano (`--ignored`).
     #[test]
     #[ignore = "pisa el portapapeles"]
@@ -292,5 +359,18 @@ mod pruebas {
         assert_eq!(vuelta(false), ("CABLE Output · ñ".into(), false));
         assert_eq!(vuelta(true), ("CABLE Output · ñ".into(), true));
         assert!(copiar_con("", false));
+    }
+
+    /// Pisa el portapapeles de quien la corre: solo a mano (`--ignored`).
+    #[test]
+    #[ignore = "pisa el portapapeles"]
+    fn hay_algo_sin_leerlo() {
+        assert!(copiar_con("CABLE Output", false), "no se pudo copiar");
+        assert!(hay_algo());
+        let abierto = Abierto::nuevo().expect("sin portapapeles");
+        // SAFETY: está abierto por este hilo.
+        unsafe { EmptyClipboard() }.expect("no se vació");
+        drop(abierto);
+        assert!(!hay_algo());
     }
 }

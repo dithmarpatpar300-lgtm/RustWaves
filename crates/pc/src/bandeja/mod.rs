@@ -39,8 +39,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, PCWSTR, w};
 
 pub use self::marco::{Marco, con_titulo, tapar};
-use crate::atajo::{Cartel, Teclas};
+use crate::atajo::{Cartel, Cual, Teclas};
 use crate::cerrojo;
+use crate::plataforma::portapapeles;
 use crate::ventana::{Estado, Evento, Lugar, ParaIsla, Reloj};
 
 const CLASE: PCWSTR = w!("RustWavesBandeja");
@@ -49,7 +50,8 @@ const DEL_ICONO: u32 = WM_APP + 1;
 const CAMBIO: u32 = WM_APP + 2;
 const AVISO: u32 = WM_APP + 3;
 const QUITAR: u32 = WM_APP + 4;
-/// El atajo: registrar sus teclas, enseñar su cartelito y hacer sonar su tono.
+/// Los atajos: registrar las teclas de uno, enseñar su cartelito y hacer sonar su
+/// tono. En `w` van los modificadores y, 16 bits más arriba, cuál es.
 const ATAJO: u32 = WM_APP + 5;
 const CARTEL: u32 = WM_APP + 6;
 const TONO: u32 = WM_APP + 7;
@@ -205,14 +207,14 @@ impl Comun {
     }
 }
 
-/// Suelta las teclas que hubiera y, si `tecla` no es cero, pide esas a
-/// Windows. No se vigila el teclado: avisa él, y solo de ellas.
-fn registrar(ventana: HWND, mods: usize, tecla: isize) -> bool {
+/// Suelta las teclas que hubiera con ese número y, si `tecla` no es cero, pide
+/// esas a Windows. No se vigila el teclado: avisa él, y solo de ellas.
+fn registrar(ventana: HWND, numero: i32, mods: usize, tecla: isize) -> bool {
     // SAFETY: es la ventana de este hilo y no hay punteros.
     unsafe {
-        let _ = UnregisterHotKey(Some(ventana), 1);
+        let _ = UnregisterHotKey(Some(ventana), numero);
         let mods = HOT_KEY_MODIFIERS(mods as u32) | MOD_NOREPEAT;
-        tecla == 0 || RegisterHotKey(Some(ventana), 1, mods, tecla as u32).is_ok()
+        tecla == 0 || RegisterHotKey(Some(ventana), numero, mods, tecla as u32).is_ok()
     }
 }
 
@@ -270,7 +272,8 @@ unsafe extern "system" fn atender(ventana: HWND, mensaje: u32, w: WPARAM, l: LPA
         CAMBIO => comun.poner(ventana),
         AVISO => comun.avisar(ventana),
         WM_TIMER if w.0 == DEL_REINTENTO => comun.poner(ventana),
-        ATAJO => return LRESULT(isize::from(registrar(ventana, w.0, l.0))),
+        ATAJO => return LRESULT(isize::from(registrar(ventana, (w.0 >> 16) as i32, w.0 & 0xFFFF, l.0))),
+        WM_HOTKEY if w.0 == Cual::Enviar as usize => comun.pedir(Evento::LoCopiado),
         WM_HOTKEY => comun.pedir(Evento::Atajo),
         CARTEL => {
             let (cual, texto) = cerrojo(&comun.cartel).clone();
@@ -433,12 +436,13 @@ impl Reloj for Bandeja {
         self.comun.cerrando.store(true, Ordering::Relaxed);
     }
 
-    fn atajo(&self, teclas: Option<Teclas>) -> bool {
+    fn atajo(&self, cual: Cual, teclas: Option<Teclas>) -> bool {
         let (mods, tecla) = teclas.map_or((0, 0), |t| {
             let puestas = [(t.ctrl, MOD_CONTROL), (t.alt, MOD_ALT), (t.shift, MOD_SHIFT), (t.win, MOD_WIN)];
             let mods = puestas.iter().filter(|p| p.0).fold(0, |todas, p| todas | p.1.0);
             (mods as usize, t.tecla as isize)
         });
+        let mods = mods | (cual as usize) << 16;
         // Se espera la respuesta: hay que decir si las teclas están libres.
         // SAFETY: la ventana vive lo que `self` y su hilo solo atiende mensajes.
         let dicho = unsafe {
@@ -453,6 +457,19 @@ impl Reloj for Bandeja {
 
     fn escribe(&self, teclas: Teclas) -> Option<char> {
         teclado::escribe(teclas)
+    }
+
+    fn apretadas(&self, teclas: &[u16]) -> bool {
+        teclado::apretadas(teclas)
+    }
+
+    fn al_frente(&self) {
+        // SAFETY: solo se nombra la ventana oculta, que vive lo que `self`.
+        let _ = unsafe { SetForegroundWindow(HWND(self.ventana as *mut _)) };
+    }
+
+    fn hay_copiado(&self) -> bool {
+        portapapeles::hay_algo()
     }
 
     fn cartel(&self, cartel: Cartel, texto: &str) {
@@ -758,14 +775,34 @@ mod pruebas {
         let (otra, _, _) = de_mentira("atajo-otra", Arc::new(AtomicBool::new(true)));
         // Unas que no usa nadie: se toman un instante de verdad.
         let teclas = Teclas { ctrl: true, alt: true, shift: true, win: false, tecla: 0x87 };
-        assert!(b.atajo(Some(teclas)));
-        assert!(!otra.atajo(Some(teclas)), "ya las tiene la primera");
+        assert!(b.atajo(Cual::Silencio, Some(teclas)));
+        assert!(!otra.atajo(Cual::Silencio, Some(teclas)), "ya las tiene la primera");
         mandar(&b, WM_HOTKEY, 1, 0);
         assert_eq!(b.evento(), Some(Evento::Atajo));
         // Al soltarlas quedan libres.
-        assert!(b.atajo(None));
-        assert!(otra.atajo(Some(teclas)));
-        assert!(otra.atajo(None));
+        assert!(b.atajo(Cual::Silencio, None));
+        assert!(otra.atajo(Cual::Silencio, Some(teclas)));
+        assert!(otra.atajo(Cual::Silencio, None));
+    }
+
+    #[test]
+    fn las_dos_combinaciones_van_cada_una_con_su_numero() {
+        let (b, _dichos, _) = de_mentira("dos", Arc::new(AtomicBool::new(true)));
+        let (otra, _, _) = de_mentira("dos-otra", Arc::new(AtomicBool::new(true)));
+        // Unas que no usa nadie, y que no son las de la otra prueba.
+        let con = |tecla| Teclas { ctrl: true, alt: true, shift: true, win: false, tecla };
+        let (f22, f23) = (con(0x85), con(0x86));
+        let libre = |teclas| otra.atajo(Cual::Silencio, Some(teclas)) && otra.atajo(Cual::Silencio, None);
+        assert!(b.atajo(Cual::Silencio, Some(f22)) && b.atajo(Cual::Enviar, Some(f23)));
+        assert!(!libre(f22) && !libre(f23), "están las dos puestas");
+        assert!(b.atajo(Cual::Silencio, None));
+        assert!(libre(f22) && !libre(f23), "soltar una deja la otra");
+        assert!(b.atajo(Cual::Enviar, None));
+        assert!(libre(f23));
+        for (numero, evento) in [(1, Evento::Atajo), (2, Evento::LoCopiado)] {
+            mandar(&b, WM_HOTKEY, numero, 0);
+            assert_eq!(b.evento(), Some(evento));
+        }
     }
 
     #[test]

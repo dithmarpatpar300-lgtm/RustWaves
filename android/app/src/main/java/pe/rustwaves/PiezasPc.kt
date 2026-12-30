@@ -46,17 +46,19 @@ fun View.comoBoton() {
 
 /** De dónde sale lo que se envía a la PC desde la app. */
 enum class Entrada(val dibujo: Int) {
-    FOTOS(R.drawable.ic_foto), ARCHIVOS(R.drawable.ic_archivo), CAMARA(R.drawable.ic_camara), COPIADO(R.drawable.ic_copiar);
+    FOTOS(R.drawable.ic_foto), ARCHIVOS(R.drawable.ic_archivo), CAMARA(R.drawable.ic_camara), COPIADO(R.drawable.ic_copiar),
+    CODIGO(R.drawable.ic_codigo);
 
     fun dicho() = when (this) {
         FOTOS -> tx("Fotos y videos", "Photos and videos")
         ARCHIVOS -> tx("Archivos", "Files")
         CAMARA -> tx("Tomar una foto", "Take a photo")
         COPIADO -> tx("Lo copiado", "What I copied")
+        CODIGO -> tx("Leer un código", "Scan a code")
     }
 }
 
-/** Los botones de «Archivos y enlaces», de a dos por fila; con la letra muy grande, uno debajo de otro. */
+/** Los botones de «Archivos y enlaces», de a dos por fila y el último a todo lo ancho; con la letra muy grande, uno debajo de otro. */
 fun Context.entradas(alTocar: (Entrada) -> Unit): View = columna().apply {
     for ((n, juntas) in Entrada.entries.chunked(if (letraGrande) 1 else 2).withIndex()) {
         val fila = LinearLayout(context)
@@ -70,7 +72,7 @@ fun Context.entradas(alTocar: (Entrada) -> Unit): View = columna().apply {
 
 private fun Context.entrada(cual: Entrada, accion: () -> Unit) = LinearLayout(this).apply {
     gravity = Gravity.CENTER_VERTICAL
-    minimumHeight = dp(72)
+    minimumHeight = dp(56)
     setPadding(dp(16), dp(8), dp(12), dp(8))
     background = fondo(0xFF000000.toInt(), 20f, RAYA)
     foreground = alTocar(20f)

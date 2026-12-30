@@ -425,7 +425,7 @@ fn cerrar_a_medias_se_confirma() {
         mesa.reloj += pasa;
         let hoja = Rect::from_min_size(pos2(0.0, 0.0), vec2(768.0, 496.0));
         let entrada = RawInput { screen_rect: Some(hoja), time: Some(mesa.reloj), events, ..RawInput::default() };
-        let mut salida = mesa.ctx.run_ui(entrada, |ui| dicho.extend(mesa.pregunta.cerrando(ui, sitio, Idioma::Es)));
+        let mut salida = mesa.ctx.run_ui(entrada, |ui| dicho.extend(mesa.pregunta.cerrando(ui, sitio, false, Idioma::Es)));
         salida.textures_delta.clear();
         std::mem::take(&mut dicho)
     };

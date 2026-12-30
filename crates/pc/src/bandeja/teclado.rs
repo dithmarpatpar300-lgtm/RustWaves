@@ -1,9 +1,10 @@
-//! Lo que se le pregunta al teclado al elegir las teclas del atajo. No se
-//! vigila: solo se mira lo que llegó a la propia ventana, mientras se eligen.
+//! Lo que se le pregunta al teclado. No se vigila: al elegir las teclas de un
+//! atajo solo se mira lo que llegó a la propia ventana, y después, si unas ya se
+//! soltaron.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, GetKeyboardLayout, MAPVK_VK_TO_VSC, MapVirtualKeyExW, ToUnicodeEx, VK_CONTROL, VK_ESCAPE,
-    VK_LCONTROL, VK_LWIN, VK_MENU, VK_RMENU, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, GetKeyState, GetKeyboardLayout, MAPVK_VK_TO_VSC, MapVirtualKeyExW, ToUnicodeEx, VK_CONTROL,
+    VK_ESCAPE, VK_LCONTROL, VK_LWIN, VK_MENU, VK_RMENU, VK_RWIN, VK_SHIFT,
 };
 
 use crate::atajo::Teclas;
@@ -21,6 +22,12 @@ pub(super) fn pulsada() -> Option<Teclas> {
     let tecla = (0x08..=0xFE).find(|&t| !no_cuenta(t) && abajo(t))?;
     let (ctrl, alt, shift) = (abajo(VK_CONTROL.0), abajo(VK_MENU.0), abajo(VK_SHIFT.0));
     Some(Teclas { ctrl, alt, shift, win: abajo(VK_LWIN.0) || abajo(VK_RWIN.0), tecla })
+}
+
+/// Si alguna de esas teclas sigue abajo, esté donde esté el teclado.
+pub(super) fn apretadas(teclas: &[u16]) -> bool {
+    // SAFETY: una consulta sin punteros; el bit alto dice que está abajo.
+    teclas.iter().any(|&t| unsafe { GetAsyncKeyState(i32::from(t)) } < 0)
 }
 
 /// El carácter que escribe el teclado actual con esa combinación, si es de las

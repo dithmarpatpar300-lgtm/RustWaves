@@ -384,7 +384,7 @@ class Traspaso : Service() {
         private const val TOPE_DESPIERTO = 180_000L
 
         /** Como `MAX_LETRAS` en Rust. */
-        private const val MAS_LETRAS = 1000
+        const val MAS_LETRAS = 1000
 
         private var saliente: Saliente? = null
 

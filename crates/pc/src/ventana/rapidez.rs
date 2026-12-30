@@ -30,7 +30,7 @@ use super::*;
 use crate::Aparato;
 use crate::actualizar::Copia;
 use crate::conecta::{Categoria, Cortafuegos, PRIVADO, PUBLICO, Red, Regla, Revision, Sistema, UDP};
-use crate::envio::{EnMarcha, Lista};
+use crate::envio::{EnEspera, EnMarcha, Lista};
 use crate::fichas::Ficha;
 use crate::manejada::{Cancion, Mandos, Manejada};
 use crate::motor::Llegada;
@@ -718,6 +718,11 @@ fn enviar_y_recibir(c: &mut Casos) {
     ] {
         c.mas(p, nombre, cambia, con_envio(sale, fase, fotos(3)), |_| {});
     }
+    let espera = |v: &mut Vista| {
+        (v.mic, v.conexion) = (Mic::Apagado, Conexion::Esperando);
+        v.envio.espera = Some(EnEspera { par: PAR, vencido: false, conectado: false });
+    };
+    c.mas(p, "esperando al celular", RATON, espera, |_| {});
     c.mas(p, "cerrar a medias", RATON, con_envio(true, Fase::Pasando(0), fotos(3)), |_| {}).luego =
         Box::new(|m| assert!(m.ventana.pregunta_al_cerrar()));
 }

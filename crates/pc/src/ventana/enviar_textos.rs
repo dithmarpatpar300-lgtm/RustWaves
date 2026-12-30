@@ -39,14 +39,19 @@ pub(super) struct TextosEnviar {
     pub de: &'static str,
     pub antivirus: &'static str,
 
+    pub copiar: &'static str,
     pub mostrar: &'static str,
     pub otra_vez: &'static str,
     pub el_resto: &'static str,
 
     pub llego: &'static str,
     pub guardado: &'static str,
-    /// Delante del nombre con el que quedó.
+    /// Junto a dos acciones, que con el otro no caben.
+    pub guardado_corto: &'static str,
+    /// Encima del nombre con el que quedó.
     pub guardado_como: &'static str,
+    pub ya_copiado: &'static str,
+    pub sin_copiar: &'static str,
     pub programa: &'static str,
     pub lo_quito: &'static str,
     pub sin_proteger: &'static str,
@@ -72,6 +77,15 @@ pub(super) struct TextosEnviar {
     pub sin_conexion: &'static str,
     pub no_sabe: &'static str,
     pub espera: &'static str,
+
+    /// Sin conexión: al arrastrar, y en la caja «Enviar a…».
+    pub luego: &'static str,
+    pub luego_caja: &'static str,
+    pub abre: &'static str,
+    /// Delante del nombre del celular, si hay otro conectado.
+    pub esperando_a: &'static str,
+    pub no_se_conecto: &'static str,
+    pub ya_espera: &'static str,
 }
 
 const ES: TextosEnviar = TextosEnviar {
@@ -108,12 +122,16 @@ const ES: TextosEnviar = TextosEnviar {
     recibiendo: "Recibiendo",
     de: "de",
     antivirus: "Tu antivirus lo está revisando…",
+    copiar: "Copiar",
     mostrar: "Mostrar",
     otra_vez: "Otra vez",
     el_resto: "Enviar el resto",
     llego: "Llegó a tu celular",
     guardado: "Guardado en Descargas",
+    guardado_corto: "Guardado",
     guardado_como: "Guardado como",
+    ya_copiado: "Copiado. Pégalo con Ctrl + V",
+    sin_copiar: "No se pudo copiar",
     programa: "Programa guardado",
     lo_quito: "Tu antivirus lo quitó",
     sin_proteger: "No se pudo proteger. Se borró",
@@ -136,6 +154,12 @@ const ES: TextosEnviar = TextosEnviar {
     sin_conexion: "Tu celular no está conectado",
     no_sabe: "Actualiza RustWaves en tu celular",
     espera: "Espera a que termine este envío",
+    luego: "No está conectado: le llegará cuando abras RustWaves en él.",
+    luego_caja: "No está conectado: los archivos le llegarán cuando abras RustWaves en él.",
+    abre: "Abre RustWaves en tu celular",
+    esperando_a: "Esperando a",
+    no_se_conecto: "Tu celular no se conectó",
+    ya_espera: "Ya hay un envío esperando",
 };
 
 const EN: TextosEnviar = TextosEnviar {
@@ -172,12 +196,16 @@ const EN: TextosEnviar = TextosEnviar {
     recibiendo: "Receiving",
     de: "of",
     antivirus: "Your antivirus is checking it…",
+    copiar: "Copy",
     mostrar: "Show",
     otra_vez: "Try again",
     el_resto: "Send the rest",
     llego: "It reached your phone",
     guardado: "Saved to Downloads",
+    guardado_corto: "Saved",
     guardado_como: "Saved as",
+    ya_copiado: "Copied. Paste it with Ctrl + V",
+    sin_copiar: "Couldn't copy it",
     programa: "Program saved",
     lo_quito: "Your antivirus removed it",
     sin_proteger: "Couldn't protect it. Deleted",
@@ -200,6 +228,12 @@ const EN: TextosEnviar = TextosEnviar {
     sin_conexion: "Your phone isn't connected",
     no_sabe: "Update RustWaves on your phone",
     espera: "Wait for this transfer to finish",
+    luego: "It isn't connected: it will arrive when you open RustWaves on it.",
+    luego_caja: "It isn't connected: files will arrive when you open RustWaves on it.",
+    abre: "Open RustWaves on your phone",
+    esperando_a: "Waiting for",
+    no_se_conecto: "Your phone didn't connect",
+    ya_espera: "A transfer is already waiting",
 };
 
 pub(super) fn de(idioma: Idioma) -> &'static TextosEnviar {

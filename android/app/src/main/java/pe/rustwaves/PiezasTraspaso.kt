@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
 import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 
 // Las piezas de la hoja de enviar y recibir.
 
@@ -146,6 +147,17 @@ fun Context.cajaDeTexto(dicho: String, tapado: Boolean): View {
     // Ocupa los 48 que se tocan sin agrandar la caja.
     caja.addView(ver, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { setMargins(0, -dp(12), -dp(16), -dp(12)) })
     return caja
+}
+
+/** El número de un código de barras, grande para compararlo con el impreso. */
+fun Context.cajaDeNumero(dicho: String): View = texto(22f, grueso = true, parte = Parte.TEXTO).deFuera(dicho).apply {
+    fontFeatureSettings = "tnum"
+    // Medio punto entre cifras y renglones de 28, por cada 22 de letra.
+    letterSpacing = 0.5f / 22
+    lineHeight = (textSize * 28 / 22).roundToInt()
+    val aire = dp(16)
+    setPadding(aire, aire, aire, aire)
+    background = fondo(0xFF0D0D0D.toInt(), 16f)
 }
 
 /** Siempre los mismos puntos: no dicen cuánto mide la clave. */

@@ -82,9 +82,12 @@ enum Pulsado {
 /// Lo que se cortaría al actualizar, dicho para preguntarlo: dibujo, título y
 /// explicación. El envío va primero, porque no vuelve solo.
 fn lo_que_se_corta(v: &Vista, idioma: Idioma, t: &TextosActualizar) -> Option<(Icono, &'static str, &'static str)> {
+    let suyos = pregunta_textos::de(idioma);
     if v.envio.a_medias() {
-        let suyos = pregunta_textos::de(idioma);
         return Some((Icono::Subir, suyos.a_medias, suyos.se_corta));
+    }
+    if v.envio.esperando() {
+        return Some((Icono::Subir, suyos.espera, suyos.se_olvida));
     }
     let suena = match v.mic {
         Mic::Apagado => (Icono::Altavoz, t.corta, t.corta_parlante),

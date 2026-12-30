@@ -72,6 +72,10 @@ private fun elTurno() {
     espero("lo compartido con uno en marcha no espera: se dice", !espera(fotos, recibe, llevando = true))
     espero("la foto recién tomada no se pierde", espera(PorEnviar.Foto, recibe, llevando = true))
     espero("ni lo que ya se había mirado", espera(miradas, recibe, llevando = true))
+    espero("ni lo leído de un código", espera(PorEnviar.Texto("9786123045678", leido = Leido(ClaseCodigo.Barras)), recibe, llevando = true))
+    espero("ni lo que se dice de él", espera(PorEnviar.Dicho(AvisoTraspaso.Codigo.SinTexto), recibe, llevando = true))
+    espero("un texto compartido, como los archivos", !espera(PorEnviar.Texto("Hola"), recibe, llevando = true))
+    espero("sin nada en marcha, lo leído sale ya", !espera(PorEnviar.Texto("Hola", leido = Leido(ClaseCodigo.Qr)), null))
 }
 
 fun main() {

@@ -54,6 +54,9 @@ pub(super) struct TextosPregunta {
 
     pub a_medias: &'static str,
     pub se_corta: &'static str,
+    /// Lo mismo, con uno que espera a su celular.
+    pub espera: &'static str,
+    pub se_olvida: &'static str,
     pub cerrar_igual: &'static str,
     pub seguir: &'static str,
 
@@ -105,6 +108,8 @@ const ES: TextosPregunta = TextosPregunta {
     sin_guardar: "No se pudo guardar. Prueba otra vez.",
     a_medias: "Hay un envío a medias",
     se_corta: "Si cierras RustWaves, se corta.",
+    espera: "Hay un envío esperando",
+    se_olvida: "Si cierras RustWaves, se olvida.",
     cerrar_igual: "Cerrar igual",
     seguir: "Seguir",
     recibir: ("Recibir archivos y enlaces", "Los archivos siempre preguntan."),
@@ -151,6 +156,8 @@ const EN: TextosPregunta = TextosPregunta {
     sin_guardar: "Couldn't save it. Try again.",
     a_medias: "A transfer is in progress",
     se_corta: "If you quit RustWaves, it stops.",
+    espera: "A transfer is waiting",
+    se_olvida: "If you quit RustWaves, it's forgotten.",
     cerrar_igual: "Quit anyway",
     seguir: "Keep going",
     recibir: ("Receive files and links", "Files always ask first."),

@@ -19,7 +19,7 @@ use super::piezas::{self, BUENA, ENLACE, Icono, MEDIA, TEXTO, VOZ, con_alfa, fue
 use super::sitios::{Pagina, Parte};
 use super::textos::Textos;
 use super::{Momento, Ventana, llegada};
-use crate::atajo::{Cartel, Teclas};
+use crate::atajo::{Cartel, Cual, Teclas};
 use crate::manejada::{self, Cancion, Mandos, Toque};
 use crate::motor::{Conexion, Orden, Vista};
 use crate::{cerrojo, plataforma};
@@ -51,8 +51,10 @@ pub enum Evento {
     Menu(Lugar),
     /// Terminar el programa del todo.
     Cerrar,
-    /// Se pulsó el atajo.
+    /// Se pulsó el atajo para silenciarse.
     Atajo,
+    /// Las teclas de enviar lo copiado.
+    LoCopiado,
     /// Lo pidió la isla de Radixdot.
     Isla(Pide),
 }
@@ -74,14 +76,20 @@ pub trait Reloj {
     fn retirar_aviso(&self);
     /// El programa se está cerrando: ya no se le puede pedir que se muestre.
     fn despedirse(&self);
-    /// Avisar al pulsar esas teclas; sin ellas, se sueltan. `false` si las
-    /// tiene otro programa.
-    fn atajo(&self, teclas: Option<Teclas>) -> bool;
+    /// Avisar al pulsar esas teclas para `cual`; sin ellas, se sueltan las
+    /// suyas. `false` si las tiene otro programa.
+    fn atajo(&self, cual: Cual, teclas: Option<Teclas>) -> bool;
     /// Lo que se está pulsando en la ventana, al elegir las teclas.
     fn pulsada(&self) -> Option<Teclas>;
     /// El carácter que el teclado escribe con ellas.
     fn escribe(&self, teclas: Teclas) -> Option<char>;
-    /// El cartelito del atajo, y su tono.
+    /// Si alguna de esas teclas sigue abajo.
+    fn apretadas(&self, teclas: &[u16]) -> bool;
+    /// Toma el permiso de ponerse al frente, antes de enseñar la ventana.
+    fn al_frente(&self);
+    /// Si hay algo copiado, sin leerlo.
+    fn hay_copiado(&self) -> bool;
+    /// El cartelito de un atajo, y su tono.
     fn cartel(&self, cartel: Cartel, texto: &str);
     fn tono(&self, cartel: Cartel);
     /// Si la isla de Radixdot está conectada.
@@ -693,6 +701,8 @@ impl Ventana {
         let foto = self.menu_ahora(&vista, t);
         let baila = self.menu.is_some() && self.menu_con_ondas(&vista);
         self.fuente.mezcla().mirar_ondas(manejada::Lugar::Menu, baila);
+        // Un final se dice una vez: o el cartelito, o el aviso.
+        let en_cartel = vista.envio.envio.as_ref().is_some_and(|e| self.lo_dice_el_cartel(e));
         if let Some(reloj) = &mut self.reloj {
             reloj.contar(foto.0.estado, foto.0.linea);
             match self.avisado_bateria.toca(&vista, t, Instant::now()) {
@@ -706,7 +716,7 @@ impl Ventana {
             }
             let delante = !self.escondida
                 && ctx.input(|i| i.viewport().minimized != Some(true) && i.viewport().focused != Some(false));
-            self.pregunta.avisar(&**reloj, &vista, self.ajustes.idioma, delante);
+            self.pregunta.avisar(&**reloj, &vista, self.ajustes.idioma, delante || en_cartel);
         }
         let Some(menu) = &mut self.menu else { return };
         // Un interruptor recién movido espera a que el motor lo confirme; si no

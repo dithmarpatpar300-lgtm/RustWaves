@@ -203,6 +203,49 @@ object TextosTraspaso {
         )
     }
 
+    // --- Un texto, antes de enviarlo. ---
+
+    /** `copiado`: viene de «Lo copiado»; con `leido`, de un código; si no, de «Compartir». */
+    fun tituloDeTexto(privado: Boolean, copiado: Boolean, leido: Leido?) = when {
+        leido?.wifi == "" -> tx("Clave de un wifi", "Wi-Fi password")
+        leido?.wifi != null -> tx("Clave del wifi «${leido.wifi}»", "Password for “${leido.wifi}”")
+        privado -> tx("Parece una clave", "This looks like a password")
+        copiado -> tx("Enviar lo copiado", "Send what I copied")
+        else -> tx("Enviar a tu PC", "Send to your PC")
+    }
+
+    fun notaDeTexto(que: ContenidoTraspaso, privado: Boolean, leido: Leido?) = when {
+        leido?.wifi != null ->
+            tx("Solo se envía la clave. En tu PC también llegará tapada.", "Only the password is sent. It will arrive hidden on your PC too.")
+        privado -> tx("En tu PC también llegará tapada.", "It will arrive hidden on your PC too.")
+        que is ContenidoTraspaso.Enlace && que.raro -> notaDeEnlace(raro = true)
+        else -> rotulo(que, leido).orEmpty()
+    }
+
+    /** La de un wifi ya se sabe que es una clave: no hay de qué dudar. */
+    fun siDeTexto(privado: Boolean, leido: Leido?) =
+        if (privado && leido?.wifi == null) tx("Enviar igual", "Send anyway") else tx("Enviar", "Send")
+
+    /** De qué código salió un texto. Un enlace y una clave ya dicen lo que son. */
+    fun rotulo(que: ContenidoTraspaso, leido: Leido?) = leido?.clase?.dicho().takeIf { que is ContenidoTraspaso.Texto && !que.privado }
+
+    /** El título y la nota de lo leído que no se envía. */
+    fun delCodigo(que: AvisoTraspaso.Codigo) = when (que) {
+        AvisoTraspaso.Codigo.DeEmparejar -> Pair(
+            tx("Este código es para emparejar", "This code is for pairing"),
+            nadaSalio() + tx(" Para unir otra PC, usa «Emparejar otra PC» en Ajustes.", " To pair another PC, use “Pair another PC” in Settings."),
+        )
+        AvisoTraspaso.Codigo.SinTexto -> Pair(tx("Este código no trae texto", "This code has no text"), nadaSalio())
+        AvisoTraspaso.Codigo.SinClave -> Pair(tx("Este código no trae la clave", "This code has no password"), nadaSalio())
+        AvisoTraspaso.Codigo.SinLector -> Pair(
+            tx("No se pudo abrir el lector", "Couldn't open the scanner"),
+            tx(
+                "Lo pone Google, y este celular no lo tiene listo. Prueba con internet.",
+                "It comes from Google, and this phone doesn't have it ready. Connect to the internet and try again.",
+            ),
+        )
+    }
+
     // --- Por qué no salió. ---
 
     fun noCabe(porQue: Tope) = when (porQue) {

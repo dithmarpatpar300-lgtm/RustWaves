@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use eframe::egui::{
     Align2, Area, Color32, ColorImage, Context, CornerRadius, Event, Id, Key, Order, OutputCommand, Pos2, Rect, Shape,
-    Stroke, TextureHandle, TextureOptions, Ui, pos2, vec2,
+    Stroke, TextureHandle, TextureOptions, Ui, UiBuilder, pos2, vec2,
 };
 use enlace::archivos::{Archivo, Oferta, Respuesta, Resultado};
 use enlace::direccion::{Dicho, leer_texto};
@@ -20,16 +20,17 @@ use enlace::envios::{Fase, Final, NoSale};
 use enlace::sesion::Corte;
 use enlace::tipo::{Donde, Tipo, tipo};
 
-use super::caja::{AQUI, Caja, Fila, Parte, Toque, peso, resumen};
+use super::caja::{AQUI, Caja, Fila, Parte, Toque, en_uno, peso, resumen};
 use super::enviar_textos::{self, llegaron, no_se_leyo, por_que};
 use super::piezas::{self, BAJA, BUENA, ENLACE, Icono, MEDIA, SUAVE, TEXTO, VOZ, cifra, con_alfa, letra, negrita};
 use super::pregunta::{ESPERA, Guarda, TAPADA, escape, fila_de_enlace};
 use super::sitios::Pila;
 use super::textos::Idioma;
-use super::{Tarjeta, Ventana};
-use crate::envio::{EnMarcha, Fuera, Lista, Pide, PorQue, cosas};
-use crate::motor::{Orden, Vista};
-use crate::plataforma::Copiado;
+use super::{Sitio, Tarjeta, Ventana};
+use crate::atajo::{Cartel, Dibujo};
+use crate::envio::{EnEspera, EnMarcha, Fuera, Lista, Pide, PorQue, cosas};
+use crate::motor::{Conexion, Orden, Vista};
+use crate::plataforma::{Copiado, animaciones};
 
 /// Con más, se enseña cuántos hay de cada tipo.
 const A_LA_VISTA: usize = 3;
@@ -38,6 +39,9 @@ const A_LA_VISTA: usize = 3;
 const AVISO: f64 = 5.0;
 const ACABO: f64 = 6.0;
 const CON_ENLACE: f64 = 20.0;
+const ENTRE_ACCIONES: f32 = 16.0;
+/// Lo que tarda «Guardado» en volverse «Copiado», en segundos.
+const CAMBIA: f32 = 0.2;
 /// Cada cuánto se mira por dónde va.
 const AVANCE: Duration = Duration::from_millis(250);
 /// Hasta donde se achica una captura para enseñarla: el doble de su hueco.
@@ -51,6 +55,8 @@ pub(super) struct Enviar {
     abierta: bool,
     /// Lo que se está confirmando, para saber cuándo es otra cosa.
     cual: Option<Arc<Oferta>>,
+    /// Lo último que se pidió fue lo copiado: eso es lo que se confirma.
+    lo_copiado: bool,
     guarda: Guarda,
     /// «Ver la lista», y la clave a la vista.
     entera: bool,
@@ -86,23 +92,31 @@ struct Arrastre {
 
 /// De qué habla el pie.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Quien {
+pub(super) enum Quien {
     Aviso,
     /// La lista, o repetir, no salió.
     NoSalio,
     /// No había nada que mandar.
     Fuera,
     Envio(u32),
+    /// Se pidió copiar lo de ese envío: si se pudo.
+    Copia(u32, bool),
+    /// Algo espera a que su celular se conecte, o ya no.
+    Espera,
+    Vencio,
 }
 
 /// El renglón que ocupa el pie en lugar de los botones.
-struct Renglon {
+pub(super) struct Renglon {
     quien: Quien,
     dibujo: Option<(Icono, Color32)>,
     que: String,
+    /// El segundo renglón: un nombre, del que siempre se ve el final.
+    abajo: Option<String>,
     /// Lo que lleva, de 0 a 1.
     parte: Option<f32>,
-    enlace: Option<(&'static str, Pide)>,
+    /// De izquierda a derecha.
+    acciones: Vec<(&'static str, Pide)>,
     /// La ×.
     cancelar: Option<Pide>,
     /// Lo que dura a la vista; `None`, hasta que cambie.
@@ -111,20 +125,36 @@ struct Renglon {
 
 impl Renglon {
     fn nuevo(quien: Quien, dibujo: Icono, color: Color32, que: impl Into<String>) -> Renglon {
-        let dura = Some(if matches!(quien, Quien::Envio(_)) { ACABO } else { AVISO });
-        Renglon { quien, dibujo: Some((dibujo, color)), que: que.into(), parte: None, enlace: None, cancelar: None, dura }
+        let dura = Some(if matches!(quien, Quien::Envio(_) | Quien::Copia(..)) { ACABO } else { AVISO });
+        let (dibujo, que) = (Some((dibujo, color)), que.into());
+        Renglon { quien, dibujo, que, abajo: None, parte: None, acciones: Vec::new(), cancelar: None, dura }
     }
 
-    fn con(mut self, enlace: Option<(&'static str, Pide)>) -> Renglon {
-        if enlace.is_some() {
-            (self.enlace, self.dura) = (enlace, Some(CON_ENLACE));
+    /// Con alguna acción, dura más.
+    fn con(mut self, acciones: impl IntoIterator<Item = (&'static str, Pide)>) -> Renglon {
+        self.acciones.extend(acciones);
+        if !self.acciones.is_empty() {
+            self.dura = Some(CON_ENLACE);
         }
         self
     }
 }
 
+/// El cartelito que dice lo mismo que ese renglón. Sin dibujo propio, el de alerta.
+pub(super) fn cartel_de(r: &Renglon) -> (Cartel, &str) {
+    let (icono, color) = r.dibujo.unwrap_or((Icono::Alerta, BAJA));
+    let dibujo = match icono {
+        Icono::Bien => Dibujo::Bien,
+        Icono::Celular => Dibujo::Celular,
+        Icono::Copiar => Dibujo::Copiar,
+        Icono::Subir => Dibujo::Subir,
+        _ => Dibujo::Alerta,
+    };
+    (Cartel::Envio { dibujo, mal: color == BAJA }, &r.que)
+}
+
 /// El pie de un envío; `None`, siguen los botones.
-fn de_envio(e: &EnMarcha, de: &str, idioma: Idioma) -> Option<Renglon> {
+pub(super) fn de_envio(e: &EnMarcha, de: &str, idioma: Idioma) -> Option<Renglon> {
     let t = enviar_textos::de(idioma);
     let v = &e.envio;
     let quien = Quien::Envio(v.n);
@@ -133,8 +163,9 @@ fn de_envio(e: &EnMarcha, de: &str, idioma: Idioma) -> Option<Renglon> {
         quien,
         dibujo: None,
         que,
+        abajo: None,
         parte: Some(parte),
-        enlace: None,
+        acciones: Vec::new(),
         cancelar: Some(Pide::Cancelar(v.n)),
         dura: None,
     };
@@ -169,6 +200,12 @@ pub(crate) fn lo_que_paso(e: &EnMarcha, fin: Final, de: &str, idioma: Idioma) ->
     como_acabo(e, fin, de, idioma, false).map(|r| r.que)
 }
 
+/// Pasaron los 10 minutos: en el pie y en el aviso junto al reloj.
+pub(crate) fn como_vencio(e: EnEspera, idioma: Idioma) -> &'static str {
+    let t = enviar_textos::de(idioma);
+    if e.conectado { t.no_a_la_vista } else { t.no_se_conecto }
+}
+
 /// Los de la oferta; ninguno si es un enlace o un texto.
 fn archivos(oferta: &Oferta) -> &[Archivo] {
     if let Oferta::Archivos(archivos) = oferta { archivos } else { &[] }
@@ -182,17 +219,22 @@ fn lo_mira_el_antivirus(nombre: &str) -> bool {
 
 /// Cómo acabó, con su causa de verdad; `nombra`, también de qué archivo. `None`: ya
 /// lo sabe quien lo hizo.
-fn como_acabo(e: &EnMarcha, fin: Final, de: &str, idioma: Idioma, nombra: bool) -> Option<Renglon> {
+pub(super) fn como_acabo(e: &EnMarcha, fin: Final, de: &str, idioma: Idioma, nombra: bool) -> Option<Renglon> {
     let t = enviar_textos::de(idioma);
     let v = &e.envio;
     let quien = Quien::Envio(v.n);
     let (ya, todos) = e.llegaron();
     let mal = |dibujo, que: &str| Renglon::nuevo(quien, dibujo, BAJA, que);
-    let mostrar = || (!v.sale).then_some((t.mostrar, Pide::VerDescargas));
+    // Fuera de la ventana no hay acciones, y el texto es el entero.
+    let copia = nombra && e.se_copia();
+    let mostrar = || {
+        let copiar = copia.then_some((t.copiar, Pide::Copiar(v.n)));
+        copiar.into_iter().chain((!v.sale).then_some((t.mostrar, Pide::VerDescargas)))
+    };
     let repetir = |que| (v.sale && e.por_repetir > 0).then_some((que, Pide::Repetir));
     let algunos = || llegaron(ya, todos, idioma);
-    // Lo que falta, o lo que sí se guardó.
-    let sigue = || repetir(t.el_resto).or_else(mostrar);
+    // Lo que falta por salir, o lo que sí se guardó aquí.
+    let sigue = || repetir(t.el_resto).into_iter().chain(mostrar());
     Some(match fin {
         Final::Cancelado { por_mi: true } => return None,
         Final::Contesto(Respuesta::NadieContesto) if !v.sale => {
@@ -216,13 +258,14 @@ fn como_acabo(e: &EnMarcha, fin: Final, de: &str, idioma: Idioma, nombra: bool) 
             Renglon::nuevo(quien, Icono::Bien, BUENA, t.llego)
         }
         Final::Listo if ya == todos && ya > 0 => {
-            let que = match (v.sale, archivos(&v.oferta), e.nombres.values().next()) {
-                (true, ..) => t.llego.into(),
-                (_, [uno], _) if tipo(&uno.nombre, AQUI) == Tipo::Programa => t.programa.into(),
-                (_, [_], Some(otro)) if nombra => format!("{} {otro}", t.guardado_como),
-                _ => t.guardado.into(),
+            let (que, abajo) = match (v.sale, archivos(&v.oferta), e.nombres.values().next()) {
+                (true, ..) => (t.llego, None),
+                (_, [uno], _) if tipo(&uno.nombre, AQUI) == Tipo::Programa => (t.programa, None),
+                (_, [_], Some(otro)) if nombra => (t.guardado_como, Some(otro.clone())),
+                _ if copia => (t.guardado_corto, None),
+                _ => (t.guardado, None),
             };
-            Renglon::nuevo(quien, Icono::Bien, BUENA, que).con(mostrar())
+            Renglon { abajo, ..Renglon::nuevo(quien, Icono::Bien, BUENA, que) }.con(mostrar())
         }
         Final::Listo if ya > 0 => Renglon::nuevo(quien, Icono::Bien, BUENA, algunos()).con(sigue()),
         Final::Listo => ninguno(e, idioma, nombra).con(repetir(t.otra_vez)),
@@ -258,10 +301,34 @@ fn ninguno(e: &EnMarcha, idioma: Idioma, nombra: bool) -> Renglon {
     Renglon::nuevo(Quien::Envio(v.n), dibujo, BAJA, que)
 }
 
-/// Por qué no salió, dicho en el pie.
-fn de_no_sale(quien: Quien, por: NoSale, idioma: Idioma) -> Renglon {
+/// Lo que pasó al pedir que se copie.
+fn de_copia(n: u32, bien: bool, idioma: Idioma) -> Renglon {
+    let t = enviar_textos::de(idioma);
+    let quien = Quien::Copia(n, bien);
+    if bien {
+        return Renglon::nuevo(quien, Icono::Bien, BUENA, t.ya_copiado);
+    }
+    Renglon::nuevo(quien, Icono::Alerta, BAJA, t.sin_copiar).con([(t.otra_vez, Pide::Copiar(n))])
+}
+
+/// Lo que espera a su celular, «de». `otro`: hay otro conectado, y entonces se dice a
+/// quién.
+fn de_espera(e: EnEspera, de: &str, otro: bool, idioma: Idioma) -> Renglon {
+    let t = enviar_textos::de(idioma);
+    if e.vencido {
+        let que = como_vencio(e, idioma);
+        return Renglon::nuevo(Quien::Vencio, Icono::Hora, BAJA, que).con([(t.otra_vez, Pide::OtraEspera)]);
+    }
+    let que = if otro { format!("{} {de}", t.esperando_a) } else { t.abre.into() };
+    let cancelar = Some(Pide::OlvidarEspera);
+    Renglon { cancelar, dura: None, ..Renglon::nuevo(Quien::Espera, Icono::Celular, SUAVE, que) }
+}
+
+/// Por qué no salió, dicho en el pie. `v` dice si lo ocupado es un envío que espera.
+pub(super) fn de_no_sale(quien: Quien, por: NoSale, v: &crate::envio::Vista, idioma: Idioma) -> Renglon {
     let t = enviar_textos::de(idioma);
     let (dibujo, que) = match por {
+        NoSale::Ocupado if v.esperando() && !v.a_medias() => (Icono::Hora, t.ya_espera),
         NoSale::SinConexion => (Icono::Celular, t.sin_conexion),
         NoSale::NoSabe => (Icono::Subir, t.no_sabe),
         NoSale::Ocupado => (Icono::Subir, t.espera),
@@ -270,8 +337,22 @@ fn de_no_sale(quien: Quien, por: NoSale, idioma: Idioma) -> Renglon {
     Renglon::nuevo(quien, dibujo, BAJA, que)
 }
 
+/// La lista, o lo que se quiso repetir, no salió.
+pub(super) fn de_no_salio(v: &Vista, idioma: Idioma) -> Option<Renglon> {
+    let por = v.envio.no_salio?;
+    let mut suyo = de_no_sale(Quien::NoSalio, por, &v.envio, idioma);
+    if let Some(lista) = &v.envio.lista {
+        // Quitarlo se llevaría la lista que se está enseñando.
+        suyo.dura = None;
+        if por == NoSale::SinConexion && lista.para.is_some_and(|p| v.huella.is_some_and(|h| h != p)) {
+            suyo.que = enviar_textos::de(idioma).otro_celular.into();
+        }
+    }
+    Some(suyo)
+}
+
 /// Nada de lo que dio la persona puede salir.
-fn de_fuera(fuera: &[Fuera], idioma: Idioma) -> Option<Renglon> {
+pub(super) fn de_fuera(fuera: &[Fuera], idioma: Idioma) -> Option<Renglon> {
     let Fuera { nombre, por } = fuera.first()?;
     let dibujo = match por {
         PorQue::Carpeta => Icono::Programa,
@@ -391,7 +472,7 @@ impl Arrastre {
 impl Ventana {
     /// Abre la caja «Enviar a Pixel 8», o dice por qué no se puede.
     pub(super) fn abrir_enviar(&mut self) {
-        if self.puede_enviar() {
+        if self.puede_enviar(true) {
             self.enviar.abierta = true;
         }
         self.a_la_escena();
@@ -403,33 +484,50 @@ impl Ventana {
         self.eligiendo = None;
     }
 
-    fn puede_enviar(&mut self) -> bool {
-        let no = self.fuente.vista().envio.no_se_puede;
+    /// Si no, dice por qué. `archivos`: también sin conexión, si hay a quién esperar.
+    fn puede_enviar(&mut self, archivos: bool) -> bool {
+        let v = self.fuente.vista();
+        let no = v.envio.no_se_puede.filter(|_| !(archivos && se_quedaria(&v)));
         (self.enviar.aviso, self.enviar.desde) = (no, None);
         no.is_none()
     }
 
-    fn pide(&self, que: Pide) {
+    pub(super) fn pide(&self, que: Pide) {
         self.fuente.ordenar(Orden::Envio(que));
     }
 
     /// Lo que tapa la ventana: con eso delante no se arrastra ni se pega, y
     /// Escape es suyo.
     pub(super) fn con_algo_encima(&self, v: &Vista) -> bool {
-        self.enviar.cerrando || self.enviar.abierta || self.pregunta.abierta(v) || confirma(v).is_some()
+        self.enviar.abierta || self.con_una_pregunta(v)
+    }
+
+    /// Lo mismo, sin la caja «Enviar a…»: esa lo pide ella misma.
+    fn con_una_pregunta(&self, v: &Vista) -> bool {
+        self.enviar.cerrando || self.pregunta.abierta(v) || confirma(v).is_some()
+    }
+
+    /// Lo mismo, sin la caja de lo copiado: pudo copiar otra cosa desde entonces.
+    pub(super) fn pregunta_otra_cosa(&self, v: &Vista) -> bool {
+        self.enviar.cerrando || self.pregunta.abierta(v) || confirma(v).is_some() && !self.enviar.lo_copiado
+    }
+
+    /// La caja que haya vuelve a esperar, y a que se suelte lo que está apretado.
+    pub(super) fn aquietar(&mut self) {
+        (self.sin_soltar, self.enviar.guarda) = (true, Guarda::default());
     }
 
     /// Si ahora se puede soltar o pegar algo.
     fn admite(&self, v: &Vista) -> bool {
-        // La caja «Enviar a…» lo pide ella misma.
-        let otra = self.enviar.cerrando || self.pregunta.abierta(v) || confirma(v).is_some();
         let ocupada = self.emparejando || self.eligiendo_salida || self.eligiendo.is_some() || self.saliendo.is_some();
-        !otra && !ocupada
+        !self.con_una_pregunta(v) && !ocupada
     }
 
-    fn mandar(&mut self, que: Pide) {
-        self.enviar.abierta = false;
-        if self.puede_enviar() {
+    /// Lo pide la persona en la ventana: ya no se esconde sola.
+    pub(super) fn mandar(&mut self, que: Pide) {
+        self.llamada = None;
+        (self.enviar.abierta, self.enviar.lo_copiado) = (false, matches!(que, Pide::LoCopiado));
+        if self.puede_enviar(!matches!(que, Pide::LoCopiado)) {
             self.pide(que);
         }
         self.a_la_escena();
@@ -451,7 +549,7 @@ impl Ventana {
         } else if pegar {
             self.mandar(Pide::LoCopiado);
         }
-        if encima.is_empty() || v.envio.no_se_puede.is_some() {
+        if encima.is_empty() || v.envio.no_se_puede.is_some() && !se_quedaria(v) {
             self.enviar.arrastre = None;
         } else if self.enviar.arrastre.as_ref().is_none_or(|a| a.rutas != encima) {
             self.enviar.arrastre = Some(Arrastre::nuevo(encima, ctx));
@@ -483,9 +581,10 @@ impl Ventana {
 
     // ---- El cierre ----
 
-    /// Si hay que preguntar antes de cerrar porque se cortaría un envío.
+    /// Si hay que preguntar antes de cerrar porque se cortaría un envío, o se olvidaría.
     pub(super) fn pregunta_al_cerrar(&mut self) -> bool {
-        if !self.fuente.vista().envio.a_medias() {
+        let v = self.fuente.vista().envio;
+        if !v.a_medias() && !v.esperando() {
             return false;
         }
         (self.enviar.cerrando, self.enviar.abierta) = (true, false);
@@ -502,36 +601,43 @@ impl Ventana {
     fn renglon(&self, v: &Vista) -> Option<Renglon> {
         let idioma = self.ajustes.idioma;
         if let Some(por) = self.enviar.aviso {
-            return Some(de_no_sale(Quien::Aviso, por, idioma));
+            return Some(de_no_sale(Quien::Aviso, por, &v.envio, idioma));
         }
-        if let Some(por) = v.envio.no_salio {
-            let mut suyo = de_no_sale(Quien::NoSalio, por, idioma);
-            if let Some(lista) = &v.envio.lista {
-                // Quitarlo se llevaría la lista que se está enseñando.
-                suyo.dura = None;
-                if por == NoSale::SinConexion && lista.para.is_some_and(|p| v.huella.is_some_and(|h| h != p)) {
-                    suyo.que = enviar_textos::de(idioma).otro_celular.into();
-                }
-            }
+        if let Some(suyo) = de_no_salio(v, idioma) {
             return Some(suyo);
         }
         if let Some(Lista { oferta: None, fuera, .. }) = &v.envio.lista {
             return de_fuera(fuera, idioma);
         }
-        let e = v.envio.envio.as_ref()?;
-        de_envio(e, v.nombre_de(&e.envio.par), idioma)
+        if let Some(e) = &v.envio.envio {
+            let suyo = match v.envio.copiado {
+                Some(bien) => Some(de_copia(e.envio.n, bien, idioma)),
+                None => de_envio(e, v.nombre_de(&e.envio.par), idioma),
+            };
+            if suyo.is_some() {
+                return suyo;
+            }
+        }
+        // En «Celulares» los botones se quedan: ahí se empareja mientras algo espera.
+        let e = v.envio.espera.filter(|e| e.vencido || self.sitio != Sitio::Celulares)?;
+        let otro = v.conexion == Conexion::Conectado && v.huella != Some(e.par);
+        Some(de_espera(e, v.nombre_de(&e.par), otro, idioma))
     }
 
     /// Lo último de la columna derecha: los dos botones o, en su lugar, cómo va lo
     /// que se envía.
     pub(super) fn pie(&mut self, ui: &mut Ui, zona: Rect, v: &Vista) {
         let t = enviar_textos::de(self.ajustes.idioma);
-        let Some(renglon) = self.renglon(v) else {
+        let renglon = self.renglon(v);
+        // De uno que acabó ya no hay nada que decir: se olvida, también si debajo sale lo
+        // que espera.
+        if renglon.as_ref().is_none_or(|r| matches!(r.quien, Quien::Espera | Quien::Vencio))
+            && let Some(e) = v.envio.envio.as_ref().filter(|e| matches!(e.envio.fase, Fase::Fin(_)))
+        {
+            self.pide(Pide::Visto(e.envio.n));
+        }
+        let Some(renglon) = renglon else {
             self.enviar.desde = None;
-            // Ya no hay nada que decir de ese: se olvida.
-            if let Some(e) = v.envio.envio.as_ref().filter(|e| matches!(e.envio.fase, Fase::Fin(_))) {
-                self.pide(Pide::Visto(e.envio.n));
-            }
             let (uno, otro) = zona.split_left_right_at_x(zona.min.x + 152.0);
             if piezas::boton_chico(ui, "enviar", uno, t.enviar, false, Some(Icono::Subir), 6) {
                 self.abrir_enviar();
@@ -546,16 +652,34 @@ impl Ventana {
         if self.se_fue(ui, &renglon) {
             return;
         }
-        let (quien, avanza) = (renglon.quien, renglon.parte.is_some());
-        if let Some(que) = pintar(ui, zona, renglon) {
-            let mostrar = matches!(que, Pide::VerDescargas);
-            self.pide(que);
-            if let (true, Quien::Envio(n)) = (mostrar, quien) {
-                self.pide(Pide::Visto(n));
-            }
+        let (quien, avanza, cuantas) = (renglon.quien, renglon.parte.is_some(), renglon.acciones.len());
+        piezas::tarjeta(ui, zona);
+        // Lo de dentro cambia poco a poco; la tarjeta no se mueve.
+        let es_copia = matches!(quien, Quien::Copia(..));
+        let dura = if animaciones() { CAMBIA } else { 0.0 };
+        let cuanto = ui.ctx().animate_bool_with_time(Id::unique("pie-copiado"), es_copia, dura);
+        let mut dentro = ui.new_child(UiBuilder::new().max_rect(zona));
+        dentro.multiply_opacity(if es_copia { cuanto } else { 1.0 });
+        if let Some(que) = pintar(&dentro, zona, renglon) {
+            self.tocado_en_el_pie(quien, que, cuantas);
         }
         if avanza && ui.input(|i| i.viewport().minimized != Some(true)) {
             ui.ctx().request_repaint_after(AVANCE);
+        }
+    }
+
+    /// El único sitio donde se atiende un toque del pie. `cuantas`: las acciones que
+    /// llevaba.
+    fn tocado_en_el_pie(&mut self, quien: Quien, que: Pide, cuantas: usize) {
+        // Lo que siga ahí se lee desde ahora, y la ventana ya no se esconde sola.
+        (self.enviar.desde, self.llamada) = (None, None);
+        // Solo esto cambia lo que se confirma.
+        self.enviar.lo_copiado &= !matches!(que, Pide::Repetir);
+        let mostrar = matches!(que, Pide::VerDescargas);
+        self.pide(que);
+        // Junto a otra acción, deja la otra a la vista.
+        if let (true, 1, Quien::Envio(n)) = (mostrar, cuantas, quien) {
+            self.pide(Pide::Visto(n));
         }
     }
 
@@ -580,8 +704,15 @@ impl Ventana {
         self.enviar.desde = None;
         match r.quien {
             Quien::Aviso => self.enviar.aviso = None,
-            Quien::NoSalio | Quien::Fuera => self.pide(Pide::Descartar),
-            Quien::Envio(n) => self.pide(Pide::Visto(n)),
+            Quien::NoSalio => self.pide(Pide::Descartar),
+            Quien::Fuera => {
+                // La llamada que lo trajo acaba aquí: la ventana se queda.
+                self.llamada = None;
+                self.pide(Pide::Descartar);
+            }
+            Quien::Envio(n) | Quien::Copia(n, _) => self.pide(Pide::Visto(n)),
+            // `Espera` no lleva tiempo: solo se quita el que venció.
+            Quien::Espera | Quien::Vencio => self.pide(Pide::OlvidarEspera),
         }
         ui.ctx().request_repaint();
         true
@@ -593,10 +724,11 @@ impl Ventana {
     /// entera.
     pub(super) fn encima(&mut self, ui: &mut Ui, sitio: Rect, cuerpo: Rect, v: &Vista) {
         let idioma = self.ajustes.idioma;
-        // Acabó mientras se preguntaba: ya no se corta nada.
-        self.enviar.cerrando &= v.envio.a_medias();
+        // Acabó o venció mientras se preguntaba: ya no se corta ni se olvida nada.
+        let a_medias = v.envio.a_medias();
+        self.enviar.cerrando &= a_medias || v.envio.esperando();
         if self.enviar.cerrando {
-            if let Some(igual) = self.pregunta.cerrando(ui, sitio, idioma) {
+            if let Some(igual) = self.pregunta.cerrando(ui, sitio, !a_medias, idioma) {
                 (self.enviar.cerrando, self.enviar.cerrar_igual) = (false, igual);
                 ui.ctx().request_repaint();
             }
@@ -618,7 +750,8 @@ impl Ventana {
         self.enviar.previa = Previa::Nada;
         if let Some(arrastre) = &self.enviar.arrastre {
             let t = enviar_textos::de(idioma);
-            soltar(ui, cuerpo, &format!("{} {}", t.suelta, suyo(v)), &arrastre.dice(idioma));
+            let luego = lo_esperaria(v).then_some(t.luego);
+            soltar(ui, cuerpo, &format!("{} {}", t.suelta, suyo(v)), &arrastre.dice(idioma), luego);
         }
     }
 
@@ -626,12 +759,19 @@ impl Ventana {
     fn elegir_que(&mut self, ui: &Ui, sitio: Rect, v: &Vista) {
         let t = enviar_textos::de(self.ajustes.idioma);
         // En Linux no hay con qué elegir ni de dónde copiar: se arrastra.
-        let cuales = [(Icono::Archivo, t.archivos), (Icono::Copiar, t.copiado)];
+        let luego = lo_esperaria(v);
+        let cuales = [(Icono::Archivo, t.archivos, true), (Icono::Copiar, t.copiado, !luego)];
         let mut partes = Vec::new();
         if cfg!(windows) {
             partes.push(Parte::Escoge(&cuales));
         }
-        partes.push(Parte::Nota(t.tambien));
+        // Sin botones, cómo se envía hay que decirlo siempre.
+        if !luego || !cfg!(windows) {
+            partes.push(Parte::Nota(t.tambien));
+        }
+        if luego {
+            partes.push(Parte::Nota(t.luego_caja));
+        }
         let titulo = format!("{} {}", t.a, suyo(v));
         let foco = Some(if cfg!(windows) { "escoge0" } else { "cerrar" });
         let caja = Caja { id: "enviar", titulo: &titulo, cerrar: true, partes, foco, ..Caja::default() };
@@ -653,8 +793,10 @@ impl Ventana {
         // También al volver a verse, tras una pregunta: el toque era para ella.
         if self.enviar.guarda.llega(ui, 0) || otra {
             self.enviar.guarda.esperar(ui, ESPERA);
+            // Un Intro que ya estaba abajo al salir tampoco la contesta.
+            self.sin_soltar |= self.con_su_caja();
         }
-        let quieta = self.enviar.guarda.quieta(ui);
+        let quieta = self.enviar.guarda.quieta(ui) || self.sin_soltar;
         if otra {
             let previa = lista.captura.as_ref().map(|c| Previa::Viene(achicar(c.0.clone(), ui.ctx().clone())));
             self.enviar.previa = previa.unwrap_or_default();
@@ -740,12 +882,12 @@ impl Ventana {
         let (gris, claro) = (Some(t.cancelar), Some(si));
         let caja = Caja { id: &id, titulo: &titulo, partes, gris, claro, quieta, foco, ..Caja::default() };
         match caja.dibujar(ui, sitio) {
-            Some(Toque::Claro) => self.pide(Pide::Ofrecer),
-            Some(Toque::Gris) => self.pide(Pide::Descartar),
+            Some(Toque::Claro) => self.contesto(true, v),
+            Some(Toque::Gris) => self.contesto(false, v),
             Some(Toque::Ver) => self.enviar.entera = !self.enviar.entera,
             Some(Toque::Destapar) => self.enviar.destapada = true,
             Some(_) => return,
-            None if !quieta && escape(ui) => self.pide(Pide::Descartar),
+            None if !quieta && escape(ui) => self.contesto(false, v),
             None => return,
         }
         ui.ctx().request_repaint();
@@ -760,7 +902,19 @@ fn confirma(v: &Vista) -> Option<(&Arc<Oferta>, &Lista)> {
 
 /// El nombre del celular al que se le envía.
 fn suyo(v: &Vista) -> &str {
-    v.huella.as_ref().map_or("Android", |h| v.nombre_de(h))
+    v.ultimo().map_or("Android", |h| v.nombre_de(&h))
+}
+
+/// Sin conexión, pero con un celular al que esperar: lo que se suelte o se elija le
+/// llegará cuando entre.
+fn lo_esperaria(v: &Vista) -> bool {
+    v.envio.no_se_puede == Some(NoSale::SinConexion) && v.ultimo().is_some()
+}
+
+/// Igual, o recién conectado, cuando su celular aún no dijo si sabe recibir: se queda
+/// hasta que lo diga.
+fn se_quedaria(v: &Vista) -> bool {
+    lo_esperaria(v) || v.envio.no_se_puede == Some(NoSale::NoSabe) && v.equipo.is_none()
 }
 
 /// Esta ventana, para que el selector salga delante de ella.
@@ -785,10 +939,9 @@ pub(super) fn copiar_a_todos(ctx: &Context, copiar: fn(&str) -> bool) {
     }
 }
 
-/// Pinta el renglón en `zona`. Devuelve lo que se pide al tocarlo.
+/// Pinta el renglón en `zona`, sin su tarjeta. Devuelve lo que se pide al tocarlo.
 fn pintar(ui: &Ui, zona: Rect, r: Renglon) -> Option<Pide> {
     let mut pide = None;
-    piezas::tarjeta(ui, zona);
     if let Some(parte) = r.parte.filter(|p| *p > 0.0) {
         let lleno = zona.with_max_x(zona.min.x + zona.width() * parte);
         let pintor = ui.painter().with_clip_rect(lleno.intersect(ui.clip_rect()));
@@ -811,14 +964,20 @@ fn pintar(ui: &Ui, zona: Rect, r: Renglon) -> Option<Pide> {
         }
         der -= 21.0;
     }
-    if let Some((que, hace)) = r.enlace {
-        let ancho = piezas::ancho_de(ui, que, letra(13.0));
-        if piezas::enlace(ui, "pie-enlace", pos2(der, y), Align2::RIGHT_CENTER, que) {
-            pide = Some(hace);
+    if !r.acciones.is_empty() {
+        let anchos: Vec<f32> = r.acciones.iter().map(|(que, _)| piezas::ancho_de(ui, que, letra(13.0))).collect();
+        let mut x = der - anchos.iter().sum::<f32>() - ENTRE_ACCIONES * (anchos.len() - 1) as f32;
+        der = x - 8.0;
+        // De izquierda a derecha: así las recorre el tabulador.
+        for (i, ((que, hace), ancho)) in r.acciones.into_iter().zip(anchos).enumerate() {
+            let id = format!("pie-enlace{i}");
+            if piezas::enlace(ui, &id, pos2(x, y), Align2::LEFT_CENTER, que) {
+                pide = Some(hace);
+            }
+            let rect = Rect::from_center_size(pos2(x + ancho / 2.0, y), vec2(ancho + 8.0, 24.0));
+            piezas::aro(ui, &id, rect, 4);
+            x += ancho + ENTRE_ACCIONES;
         }
-        let rect = Rect::from_center_size(pos2(der - ancho / 2.0, y), vec2(ancho + 8.0, 24.0));
-        piezas::aro(ui, "pie-enlace", rect, 4);
-        der -= ancho + 8.0;
     }
     if let Some(parte) = r.parte {
         let que = format!("{} %", (parte * 100.0).floor());
@@ -827,12 +986,19 @@ fn pintar(ui: &Ui, zona: Rect, r: Renglon) -> Option<Pide> {
     }
     let ancho = der - izq;
     let entero = piezas::galera(ui, &r.que, letra(13.0), TEXTO);
-    if entero.size().x <= ancho {
+    if r.abajo.is_none() && entero.size().x <= ancho {
         ui.painter().galley(pos2(izq, y - entero.size().y / 2.0), entero, TEXTO);
         return pide;
     }
-    // En dos renglones; un nombre que ni así cabe se corta.
-    let mut trabajo = piezas::trabajo(&r.que, letra(12.5), TEXTO, ancho);
+    // En dos renglones; lo que ni así cabe se corta.
+    let chica = letra(12.5);
+    let mut trabajo = match &r.abajo {
+        Some(abajo) => {
+            let (que, abajo) = (piezas::acortado(ui, &r.que, &chica, ancho), en_uno(ui, abajo, &chica, ancho));
+            piezas::trabajo(&format!("{que}\n{abajo}"), chica, TEXTO, f32::INFINITY)
+        }
+        None => piezas::trabajo(&r.que, chica, TEXTO, ancho),
+    };
     trabajo.wrap.max_rows = 2;
     for trozo in &mut trabajo.sections {
         trozo.format.line_height = Some(15.0);
@@ -842,26 +1008,29 @@ fn pintar(ui: &Ui, zona: Rect, r: Renglon) -> Option<Pide> {
     pide
 }
 
-/// «Suelta para enviar a Pixel 8», sobre toda la ventana.
-fn soltar(ui: &Ui, cuerpo: Rect, titulo: &str, que: &str) {
+/// «Suelta para enviar a Pixel 8», sobre toda la ventana. `luego`: cuándo le llegará,
+/// si no está conectado.
+fn soltar(ui: &Ui, cuerpo: Rect, titulo: &str, que: &str, luego: Option<&str>) {
     let area = Area::new(Id::unique("soltar")).order(Order::Foreground).fixed_pos(cuerpo.min).constrain(false);
-    area.interactable(false).fade_in(false).show(ui.ctx(), |ui| pintar_soltar(ui, cuerpo, titulo, que));
+    area.interactable(false).fade_in(false).show(ui.ctx(), |ui| pintar_soltar(ui, cuerpo, titulo, que, luego));
 }
 
-fn pintar_soltar(ui: &Ui, cuerpo: Rect, titulo: &str, que: &str) {
+fn pintar_soltar(ui: &Ui, cuerpo: Rect, titulo: &str, que: &str, luego: Option<&str>) {
     let pintor = ui.painter().with_clip_rect(cuerpo);
     pintor.rect_filled(cuerpo, CornerRadius::same(8), Color32::from_rgba_unmultiplied(0x16, 0x0a, 0x05, 0xe0));
     let caja = Rect::from_center_size(cuerpo.center(), vec2(640.0, 328.0));
     pintor.extend(Shape::dashed_line(&redondeada(caja.shrink(1.0), 15.0), Stroke::new(2.0, ENLACE), 6.0, 5.0));
-    let c = caja.center();
-    // El dibujo, el título y lo que es, con 12 entre ellos.
+    // El dibujo, el título, lo que es y cuándo le llega, con 12 entre ellos.
+    let c = caja.center() - vec2(0.0, if luego.is_some() { 16.0 } else { 0.0 });
     piezas::icono(ui, Icono::Subir, c - vec2(0.0, 35.0), 32.0, ENLACE);
     let corto = |que: &str, fuente: eframe::egui::FontId| piezas::acortado(ui, que, &fuente, caja.width() - 48.0);
     let titulo = corto(titulo, negrita(18.0));
     piezas::texto_con(&pintor, c + vec2(0.0, 6.0), Align2::CENTER_CENTER, &titulo, negrita(18.0), TEXTO);
     let color = Color32::from_rgb(0xc9, 0xb5, 0xab);
-    let que = corto(que, letra(13.0));
-    piezas::texto_con(&pintor, c + vec2(0.0, 41.0), Align2::CENTER_CENTER, &que, letra(13.0), color);
+    for (que, y) in [Some(que), luego].into_iter().flatten().zip([41.0, 73.0]) {
+        let que = corto(que, letra(13.0));
+        piezas::texto_con(&pintor, c + vec2(0.0, y), Align2::CENTER_CENTER, &que, letra(13.0), color);
+    }
 }
 
 /// El borde de un rectángulo con esquinas redondas, punto a punto y cerrado.

@@ -37,6 +37,7 @@ mod isla;
 mod lado;
 pub(crate) mod letras;
 mod letras_textos;
+mod llamada;
 mod llegada;
 mod menu;
 mod musica;
@@ -77,6 +78,7 @@ use self::deshacer::Deshacer;
 use self::enviar::Enviar;
 use self::pasos::Mirando;
 use self::letras::{Letras, Muestra, Parte as ParteDeLetras};
+use self::llamada::Llamada;
 use self::piezas::{Icono, SUAVE, TEXTO, VOZ, marca, texto, velo};
 use self::pregunta::Pregunta;
 use self::senal::{Desde, Medida, Voz, analizar};
@@ -84,12 +86,12 @@ use self::sitios::{Pagina, Parte, Pila};
 use self::textos::Textos;
 use self::transicion::Transito;
 use crate::actualizar::{ABIERTO, Actualizador, Busqueda, Cambio};
-use crate::atajo::Teclas;
+use crate::atajo::{Cual, Teclas};
 use crate::conecta::Ocupante;
 use crate::motor::{Conexion, Motor, Opciones, Orden, Oyente, Vista};
 use crate::{EN_PANTALLA, Mezcla, captura, cerrojo, plataforma};
 
-pub(crate) use self::enviar::lo_que_paso;
+pub(crate) use self::enviar::{como_vencio, lo_que_paso};
 pub use self::controles::{Controles, Puestos};
 pub use self::isla::{MicDicho, ParaIsla, Pide};
 pub use self::menu::{Estado, Evento, Lugar, Reloj};
@@ -323,11 +325,18 @@ pub struct Ventana {
     /// El menú del icono, abierto, y cuántos se han abierto.
     menu: Option<menu::Menu>,
     menus: u32,
-    /// Las teclas del atajo que se están eligiendo.
-    eligiendo: Option<hoja_atajo::Eligiendo>,
-    /// Las que Windows tiene pedidas, y si no dio las guardadas.
-    atajo_puesto: Option<Teclas>,
-    atajo_ocupado: bool,
+    /// Las teclas de un atajo que se están eligiendo.
+    eligiendo: Option<(Cual, hoja_atajo::Eligiendo)>,
+    /// Las que Windows tiene pedidas de cada uno, y si no dio las guardadas.
+    atajo_puesto: [Option<Teclas>; 2],
+    atajo_ocupado: [bool; 2],
+    /// Lo que falta tras pulsar las de enviar, y el último envío del que ya se dijo en
+    /// un cartelito cómo acabó.
+    llamada: Option<Llamada>,
+    dicho: Option<u32>,
+    /// Aún no se sabe si soltó las teclas de enviar, Intro, Esc y Espacio: la caja no
+    /// atiende nada.
+    sin_soltar: bool,
     /// Lo que «¿Por qué no conecta?» le pregunta al sistema.
     revision: crate::conecta::Revision,
     /// Si una dirección es la del internet que comparte un celular por USB.
@@ -439,8 +448,11 @@ impl Ventana {
             menu: None,
             menus: 0,
             eligiendo: None,
-            atajo_puesto: None,
-            atajo_ocupado: false,
+            atajo_puesto: [None; 2],
+            atajo_ocupado: [false; 2],
+            llamada: None,
+            dicho: None,
+            sin_soltar: false,
             revision: crate::conecta::Revision::con(Arc::new(crate::conecta::Real)),
             es_usb: crate::red::es_usb,
             cable: cable::Cable::default(),
@@ -589,6 +601,7 @@ impl Ventana {
                 Evento::Menu(lugar) => self.abrir_menu(ctx, lugar),
                 Evento::Cerrar => salir = true,
                 Evento::Atajo => self.atajo_pulsado(),
+                Evento::LoCopiado => self.enviar_con_teclas(ctx),
                 Evento::Isla(que) => self.pide_la_isla(que),
             }
         }
@@ -602,6 +615,7 @@ impl Ventana {
             self.cierre(ctx, salir || del_menu);
         }
         self.seguir_atajo(ctx);
+        self.seguir_llamada(ctx);
         self.contar(ctx);
         self.contar_a_la_isla();
         self.seguir_controles();
@@ -645,10 +659,15 @@ impl Ventana {
         self.reloj.as_ref().is_some_and(|r| r.puesto())
     }
 
-    /// Deja solo el icono. La primera vez se dice dónde queda.
-    fn esconder(&mut self, ctx: &egui::Context) {
+    /// Deja solo el icono.
+    fn ocultar(&mut self, ctx: &egui::Context) {
         (self.escondida, self.ultimo) = (true, true);
         ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+    }
+
+    /// Lo mismo, y la primera vez se dice dónde queda.
+    fn esconder(&mut self, ctx: &egui::Context) {
+        self.ocultar(ctx);
         if let Some(reloj) = self.reloj.as_ref().filter(|_| !self.ajustes.avisado) {
             let (titulo, que) = self.ajustes.idioma.textos().menu.sigue;
             reloj.avisar(titulo, que);
@@ -656,8 +675,16 @@ impl Ventana {
         }
     }
 
-    /// La enseña y la trae al frente, esté escondida, minimizada o detrás.
+    /// La abre la persona, por su cuenta.
     fn volver(&mut self, ctx: &egui::Context) {
+        if let Some(llamada) = &mut self.llamada {
+            llamada.se_queda();
+        }
+        self.ensenar(ctx);
+    }
+
+    /// La enseña y la trae al frente, esté escondida, minimizada o detrás.
+    fn ensenar(&mut self, ctx: &egui::Context) {
         if self.saliendo.is_some() {
             return;
         }

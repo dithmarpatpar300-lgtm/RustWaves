@@ -127,8 +127,12 @@ pub fn seguir_teclado(ctx: &Context) {
         (i.events.iter().any(|e| matches!(e, Event::Key { pressed: true, .. })), i.pointer.any_pressed())
     });
     if tecla || raton {
-        ctx.data_mut(|d| d.insert_temp(Id::unique("con-teclado"), !raton));
+        anotar_teclado(ctx, !raton);
     }
+}
+
+pub fn anotar_teclado(ctx: &Context, si: bool) {
+    ctx.data_mut(|d| d.insert_temp(Id::unique("con-teclado"), si));
 }
 
 /// Rodea lo que tiene el teclado; con el ratón no hace falta.

@@ -18,6 +18,8 @@ use crate::fichas::{self, Ficha, Fichas};
 use crate::recepcion::{Aviso, atender};
 use crate::{Mezcla, prioridad};
 
+mod espera;
+
 const PLAZO: Duration = Duration::from_secs(10);
 
 /// Una PC con su carpeta en `c/llega`, que se crea sola.
@@ -45,6 +47,8 @@ fn sistema(c: &Path) -> Sistema {
         falta: Box::new(|_, _| 0),
         // Las reglas de esta PC no quieren discos.
         permitido: Box::new(|ruta| ruta.extension().is_none_or(|e| e != "iso")),
+        // Ninguna prueba pisa el portapapeles.
+        copiar: Box::new(|_| true),
     }
 }
 
@@ -146,6 +150,11 @@ impl Read for AMedias {
     }
 }
 
+/// Lo que dice de sí un celular que sabe hacer eso.
+fn soy(capacidades: u32) -> bytes::Bytes {
+    Mensaje::Equipo(Equipo { version: Version::ESTA, capacidades, android: 36 }).codificar().into()
+}
+
 struct Celular {
     envios: Arc<Envios>,
     sesion: Arc<Sesion>,
@@ -166,28 +175,7 @@ impl Celular {
     }
 
     async fn con(pc: &Pc, yo: &Identidad, por_codigo: bool) -> Celular {
-        let i = pc.servidor.invitar().unwrap();
-        let saludo = if por_codigo { Saludo::Emparejar(i.codigo) } else { Saludo::Conocido };
-        let sesion = Arc::new(conectar(yo, i.huella, i.direccion, saludo).await.unwrap());
-        let envios = Arc::new(Envios::nuevo(|| {}));
-        let lleva = tokio::spawn({
-            let (envios, sesion) = (envios.clone(), sesion.clone());
-            async move { envios.llevar(&sesion).await }
-        });
-        let oye = tokio::spawn({
-            let (envios, sesion) = (envios.clone(), sesion.clone());
-            async move {
-                let soy = Equipo { version: Version::ESTA, capacidades: CAP_ENVIAR, android: 36 };
-                sesion.enviar(Mensaje::Equipo(soy).codificar().into()).unwrap();
-                while let Ok(datos) = sesion.recibir().await {
-                    if let Some(Mensaje::Equipo(de_la_pc)) = Mensaje::leer(&datos) {
-                        envios.equipo(de_la_pc);
-                        let _ = sesion.enviar(Mensaje::Equipo(soy).codificar().into());
-                    }
-                }
-            }
-        });
-        let c = Celular { envios, sesion, tareas: [lleva, oye], tiene: Arc::default() };
+        let c = Celular::entrar(pc, yo, por_codigo, Some(CAP_ENVIAR)).await;
         // La PC dice que sabe, y él también.
         let listos = || c.envios.puede_enviar().is_ok() && pc.traspaso.ver().no_se_puede.is_none();
         timeout(PLAZO, async {
@@ -201,6 +189,40 @@ impl Celular {
         .await
         .expect("no se dijeron que saben enviar");
         c
+    }
+
+    /// Conecta y, con `sabe`, dice lo que sabe hacer. No espera a que la PC pueda enviar.
+    async fn entrar(pc: &Pc, yo: &Identidad, por_codigo: bool, sabe: Option<u32>) -> Celular {
+        let i = pc.servidor.invitar().unwrap();
+        let saludo = if por_codigo { Saludo::Emparejar(i.codigo) } else { Saludo::Conocido };
+        let sesion = Arc::new(conectar(yo, i.huella, i.direccion, saludo).await.unwrap());
+        let envios = Arc::new(Envios::nuevo(|| {}));
+        let lleva = tokio::spawn({
+            let (envios, sesion) = (envios.clone(), sesion.clone());
+            async move { envios.llevar(&sesion).await }
+        });
+        let oye = tokio::spawn({
+            let (envios, sesion) = (envios.clone(), sesion.clone());
+            async move {
+                let dice = || {
+                    if let Some(sabe) = sabe {
+                        let _ = sesion.enviar(soy(sabe));
+                    }
+                };
+                dice();
+                while let Ok(datos) = sesion.recibir().await {
+                    if let Some(Mensaje::Equipo(de_la_pc)) = Mensaje::leer(&datos) {
+                        envios.equipo(de_la_pc);
+                        dice();
+                    }
+                }
+            }
+        });
+        Celular { envios, sesion, tareas: [lleva, oye], tiene: Arc::default() }
+    }
+
+    fn se_va(self) {
+        self.sesion.cerrar();
     }
 
     /// Ofrece esos archivos y los va dando. El que no trae bytes se queda a medias
@@ -252,9 +274,15 @@ impl Celular {
 
     /// La oferta que llega de la PC, ya preguntada.
     async fn pregunta(&self) -> envios::Vista {
-        let n = self.hasta("una oferta", |v| !v.sale && v.fase == Fase::Mirando).await.n;
-        self.envios.presentar(n, None, 0);
+        self.pregunta_con(None).await;
         self.envios.ver().unwrap()
+    }
+
+    /// Lo mismo, o contesta `no` sin preguntar. Devuelve su número.
+    async fn pregunta_con(&self, no: Option<Respuesta>) -> u32 {
+        let n = self.hasta("una oferta", |v| !v.sale && v.fase == Fase::Mirando).await.n;
+        self.envios.presentar(n, no, 0);
+        n
     }
 
     /// Acepta esos y los guarda en memoria. El `medio` no acaba nunca de guardarse.
@@ -322,6 +350,75 @@ fn llegan_varios_con_uno_prohibido_y_uno_repetido() {
         // Al cerrarlo no queda nada que enseñar.
         pc.traspaso.hacer(Pide::Visto(e.envio.n));
         assert!(pc.traspaso.ver().envio.is_none());
+    });
+}
+
+#[test]
+#[cfg(windows)]
+fn copiar_deja_lo_que_llego_con_su_nombre_final() {
+    correr(async {
+        let copiadas: Arc<Mutex<Vec<Vec<PathBuf>>>> = Arc::default();
+        let suyas = copiadas.clone();
+        let pc = Pc::nueva("copiar", |s| {
+            s.copiar = Box::new(move |rutas| {
+                cerrojo(&suyas).push(rutas.to_vec());
+                true
+            });
+        });
+        let celular = Celular::nuevo(&pc).await;
+        celular.manda(&[("Playa.jpg", Some(b"una")), ("disco.iso", Some(b"no")), ("Playa.jpg", Some(b"otra"))]);
+        let n = pc.en(Fase::Preguntando).await.envio.n;
+        // Sin acabar no hay nada que copiar.
+        pc.traspaso.hacer(Pide::Copiar(n));
+        pc.traspaso.hacer(Pide::Contestar(n, PIDE_TODO));
+        pc.acaba().await;
+        // Ni lo de otro envío.
+        pc.traspaso.hacer(Pide::Copiar(n + 1));
+        pc.sin_hilos().await;
+        assert!(cerrojo(&copiadas).is_empty() && pc.traspaso.ver().copiado.is_none());
+        pc.traspaso.hacer(Pide::Copiar(n));
+        pc.hasta("copiado", |v| v.copiado == Some(true)).await;
+        let llega = pc.c.join("llega");
+        assert_eq!(*cerrojo(&copiadas), [[llega.join("Playa.jpg"), llega.join("Playa (2).jpg")]]);
+    });
+}
+
+#[test]
+#[cfg(windows)]
+fn si_no_se_pudo_copiar_lo_dice_y_se_puede_repetir() {
+    correr(async {
+        let veces: Arc<Mutex<usize>> = Arc::default();
+        let suyas = veces.clone();
+        let pc = Pc::nueva("copiar-otra-vez", |s| {
+            s.copiar = Box::new(move |_| {
+                *cerrojo(&suyas) += 1;
+                *cerrojo(&suyas) > 1
+            });
+        });
+        let celular = Celular::nuevo(&pc).await;
+        let recibe = async || {
+            celular.manda(&[("Playa.jpg", Some(b"una"))]);
+            let n = pc.en(Fase::Preguntando).await.envio.n;
+            pc.traspaso.hacer(Pide::Contestar(n, PIDE_TODO));
+            pc.acaba().await;
+            celular.acaba().await;
+            n
+        };
+        let n = recibe().await;
+        for bien in [false, true] {
+            pc.traspaso.hacer(Pide::Copiar(n));
+            pc.hasta("lo que pasó", |v| v.copiado == Some(bien)).await;
+        }
+        // Ya no están: ni se intenta.
+        fs::remove_file(pc.c.join("llega").join("Playa.jpg")).unwrap();
+        pc.traspaso.hacer(Pide::Copiar(n));
+        pc.hasta("no están", |v| v.copiado == Some(false)).await;
+        assert_eq!(*cerrojo(&veces), 2);
+        // El siguiente empieza de nuevo.
+        pc.traspaso.hacer(Pide::Visto(n));
+        assert_eq!(pc.traspaso.ver().copiado, None);
+        recibe().await;
+        assert_eq!(pc.traspaso.ver().copiado, None);
     });
 }
 
@@ -880,6 +977,26 @@ fn vista(n: u32, sale: bool, nombres: &[&str], fase: Fase, resultados: &[Option<
     let ficha = Ficha { nombre: "Pixel 8".into(), ..Ficha::default() };
     let envio = Vista { envio: Some(e), ..Vista::default() };
     motor::Vista { fichas: Fichas::from([(par, ficha)]), envio, ..motor::Vista::default() }
+}
+
+#[test]
+fn un_programa_guardado_quita_copiar_a_todo_el_envio() {
+    let (si, no) = (Some(Resultado::Guardado), Some(Resultado::NoAceptado));
+    let fin = Fase::Fin(Final::Listo);
+    let copia = |sale, nombres: &[&str], resultados: &[Option<Resultado>]| {
+        vista(1, sale, nombres, fin, resultados).envio.envio.unwrap().se_copia()
+    };
+    let con_programa = ["a.jpg", "b.exe"];
+    // En Linux no se copia nada.
+    assert_eq!(copia(false, &["a.jpg", "b.pdf"], &[si, si]), cfg!(windows));
+    assert_eq!(copia(false, &con_programa, &[si, no]), cfg!(windows), "el programa no se guardó");
+    assert!(!copia(false, &con_programa, &[si, si]));
+    assert!(!copia(false, &["a.jpg", "b.pdf"], &[no, None]), "nada guardado");
+    assert!(!copia(true, &["a.jpg", "b.pdf"], &[si, si]), "sale de la PC");
+    // Manda el nombre con el que quedó.
+    let mut e = vista(1, false, &["a.jpg"], fin, &[si]).envio.envio.unwrap();
+    e.nombres.insert(0, "a.exe".into());
+    assert!(!e.se_copia());
 }
 
 /// El título del aviso de ese envío, sin la ventana delante.

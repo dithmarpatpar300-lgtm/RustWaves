@@ -186,6 +186,56 @@ private fun unEnlace() {
     igual("sin barra", resto("https://a.pe?q=1"), "?q=1")
 }
 
+private val QR = Leido(ClaseCodigo.Qr)
+private val BARRAS = Leido(ClaseCodigo.Barras)
+private val DE_CASA = Leido(ClaseCodigo.Qr, "Casa")
+private val DE_UN_WIFI = Leido(ClaseCodigo.Qr, "")
+private val NUMERO = ContenidoTraspaso.Texto("9786123045678", false)
+private val CLAVE = ContenidoTraspaso.Texto("secreta", true)
+
+private fun unCodigo() {
+    fun titulo(privado: Boolean, leido: Leido?, copiado: Boolean = false) = TextosTraspaso.tituloDeTexto(privado, copiado, leido)
+    igual("un código cualquiera", titulo(false, BARRAS), "Enviar a tu PC")
+    igual("la clave de una red", titulo(true, DE_CASA), "Clave del wifi «Casa»")
+    igual("si no dice cuál", titulo(true, DE_UN_WIFI), "Clave de un wifi")
+    igual("la de dos pasos", titulo(true, QR), "Parece una clave")
+    igual("lo copiado, como siempre", titulo(false, null, copiado = true), "Enviar lo copiado")
+    igual("una clave copiada, también", titulo(true, null, copiado = true), "Parece una clave")
+    igual("y lo compartido", titulo(false, null), "Enviar a tu PC")
+
+    val si = TextosTraspaso::siDeTexto
+    igual("se envía sin más", listOf(si(false, QR), si(false, null), si(true, DE_CASA), si(true, DE_UN_WIFI)), List(4) { "Enviar" })
+    igual("una clave que nadie dijo de qué es", listOf(si(true, QR), si(true, null)), List(2) { "Enviar igual" })
+
+    val nota = TextosTraspaso::notaDeTexto
+    val solo = "Solo se envía la clave. En tu PC también llegará tapada."
+    igual("la de un wifi", listOf(nota(CLAVE, true, DE_CASA), nota(CLAVE, true, DE_UN_WIFI)), listOf(solo, solo))
+    igual("otra clave", listOf(nota(CLAVE, true, QR), nota(CLAVE, true, null)), List(2) { "En tu PC también llegará tapada." })
+    igual("de qué código salió", nota(NUMERO, false, BARRAS), "Código de barras")
+    igual("un QR", nota(NUMERO, false, QR), "Código QR")
+    igual("lo que no es de un código no dice nada", nota(NUMERO, false, null), "")
+    val raro = ContenidoTraspaso.Enlace("аpple.com", "https://аpple.com", true)
+    igual("el enlace raro sigue avisando", nota(raro, false, QR), TextosTraspaso.notaDeEnlace(raro = true))
+    val enlace = ContenidoTraspaso.Enlace("museo.gob.pe", "https://museo.gob.pe/sala-3/audio", false)
+    igual("uno normal no lleva nota", nota(enlace, false, QR), "")
+
+    val rotulo = TextosTraspaso::rotulo
+    igual("al llegar, el mismo rótulo", listOf(rotulo(NUMERO, BARRAS), rotulo(NUMERO, QR)), listOf("Código de barras", "Código QR"))
+    igual("ni en un enlace, ni en una clave, ni sin código", listOf(rotulo(enlace, QR), rotulo(CLAVE, QR), rotulo(NUMERO, null)), listOf(null, null, null))
+
+    val dice = TextosTraspaso::delCodigo
+    igual(
+        "el de otra PC", dice(AvisoTraspaso.Codigo.DeEmparejar),
+        "Este código es para emparejar" to "No se envió nada. Para unir otra PC, usa «Emparejar otra PC» en Ajustes.",
+    )
+    igual("sin texto", dice(AvisoTraspaso.Codigo.SinTexto), "Este código no trae texto" to "No se envió nada.")
+    igual("sin clave", dice(AvisoTraspaso.Codigo.SinClave), "Este código no trae la clave" to "No se envió nada.")
+    igual(
+        "sin lector", dice(AvisoTraspaso.Codigo.SinLector),
+        "No se pudo abrir el lector" to "Lo pone Google, y este celular no lo tiene listo. Prueba con internet.",
+    )
+}
+
 /** Cada texto cambia de idioma: ninguno se quedó en español. */
 private fun enIngles() {
     val ingles = Ajustes::class.java.getDeclaredField("ingles").apply { isAccessible = true }
@@ -194,6 +244,21 @@ private fun enIngles() {
     igual("título", PreguntaTraspaso(listOf(JUEGO), false).titulo, "Your PC is sending you an app")
     igual("uno del resumen", TextosTraspaso.resumen(fotos(3) + archivo("a.pdf", 1, TipoTraspaso.Pdf)).map { it.nombre }, listOf("3 photos", "1 document"))
     igual("cuenta", TextosTraspaso.llegaron(62, 100), "62 of 100 arrived")
+    igual("la clave de una red", TextosTraspaso.tituloDeTexto(true, false, DE_CASA), "Password for “Casa”")
+    igual("de una que no se dice", TextosTraspaso.tituloDeTexto(true, false, DE_UN_WIFI), "Wi-Fi password")
+    igual("su nota", TextosTraspaso.notaDeTexto(CLAVE, true, DE_CASA), "Only the password is sent. It will arrive hidden on your PC too.")
+    igual("los rótulos", listOf(QR, BARRAS).map { TextosTraspaso.rotulo(NUMERO, it) }, listOf("QR code", "Barcode"))
+    val dice = TextosTraspaso::delCodigo
+    igual(
+        "el de otra PC", dice(AvisoTraspaso.Codigo.DeEmparejar),
+        "This code is for pairing" to "Nothing was sent. To pair another PC, use “Pair another PC” in Settings.",
+    )
+    igual("sin texto", dice(AvisoTraspaso.Codigo.SinTexto), "This code has no text" to "Nothing was sent.")
+    igual("sin clave", dice(AvisoTraspaso.Codigo.SinClave), "This code has no password" to "Nothing was sent.")
+    igual(
+        "sin lector", dice(AvisoTraspaso.Codigo.SinLector),
+        "Couldn't open the scanner" to "It comes from Google, and this phone doesn't have it ready. Connect to the internet and try again.",
+    )
     ingles.setBoolean(null, false)
 }
 
@@ -204,6 +269,7 @@ fun main() {
     comoAcabo()
     loQueQuedo()
     unEnlace()
+    unCodigo()
     enIngles()
     println("TextosTraspaso: bien")
 }

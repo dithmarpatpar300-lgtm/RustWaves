@@ -1,7 +1,31 @@
-//! El atajo para silenciarse: qué teclas valen y qué se dice al pulsarlo. Sin
-//! nada de Windows, para probarlo aparte.
+//! Los atajos para silenciarse y para enviar lo copiado: qué teclas valen y qué
+//! se dice al pulsarlas. Sin nada de Windows, para probarlo aparte.
 
 use enlace::estado::{Mic, Modo};
+
+/// Para qué son unas teclas. Su número es con el que avisa Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cual {
+    Silencio = 1,
+    Enviar = 2,
+}
+
+impl Cual {
+    pub const TODAS: [Cual; 2] = [Cual::Silencio, Cual::Enviar];
+
+    /// Con la que puede chocar.
+    pub fn otra(self) -> Cual {
+        match self {
+            Cual::Silencio => Cual::Enviar,
+            Cual::Enviar => Cual::Silencio,
+        }
+    }
+
+    /// Su sitio en lo que se guarda de las dos.
+    pub fn lugar(self) -> usize {
+        self as usize - 1
+    }
+}
 
 /// Una combinación: sus modificadores y la tecla, con el número que le da
 /// Windows.
@@ -25,6 +49,10 @@ pub enum Rechazo {
     Sola,
     /// Con ella el teclado escribe ese carácter.
     Escribe(char),
+    /// Ya las usa la otra, encendida.
+    Repetida,
+    /// Copiar, cortar o pegar: dejarían de funcionar en toda la PC.
+    DeTodos,
 }
 
 impl Teclas {
@@ -45,6 +73,13 @@ impl Teclas {
             Some(letra) if self.como_alt_gr() => Err(Rechazo::Escribe(letra)),
             _ => Ok(()),
         }
+    }
+
+    /// Todas sus teclas, con el número de Windows: las dos de Win, porque vale
+    /// cualquiera.
+    pub fn numeros(self) -> Vec<u16> {
+        let mods = [(self.ctrl, 0x11), (self.alt, 0x12), (self.shift, 0x10), (self.win, 0x5B), (self.win, 0x5C)];
+        mods.into_iter().filter(|m| m.0).map(|m| m.1).chain([self.tecla]).collect()
     }
 
     /// Lo que se lee en cada tecla dibujada.
@@ -101,6 +136,16 @@ fn nombre(tecla: u16) -> String {
     fijo.into()
 }
 
+/// El dibujo de un cartelito de enviar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dibujo {
+    Bien,
+    Celular,
+    Copiar,
+    Subir,
+    Alerta,
+}
+
 /// Lo que dice el cartelito.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cartel {
@@ -108,6 +153,15 @@ pub enum Cartel {
     Oyen,
     /// El micrófono del celular está apagado, o no hay celular.
     Encender,
+    /// Cómo va lo copiado, o por qué no sale.
+    Envio { dibujo: Dibujo, mal: bool },
+}
+
+impl Cartel {
+    /// Si su círculo va en claro: todo va bien.
+    pub fn claro(self) -> bool {
+        matches!(self, Cartel::Oyen | Cartel::Envio { mal: false, .. })
+    }
 }
 
 /// Lo que hace el atajo: qué modo se pide, si se pide alguno, y qué se dice.
@@ -125,12 +179,12 @@ pub fn al_pulsar(conectado: bool, mic: Mic, modo: Modo, manda: bool) -> Option<(
 }
 
 /// El aviso con sonido, como un archivo WAV en memoria: grave al callarse y
-/// agudo al volver. `Encender` no suena: nada cambió.
+/// agudo al volver. `Encender` no suena: nada cambió. Los de enviar, tampoco.
 pub fn tono(cartel: Cartel) -> Option<Vec<u8>> {
     let hercios = match cartel {
         Cartel::Silencio => 440.0,
         Cartel::Oyen => 880.0,
-        Cartel::Encender => return None,
+        Cartel::Encender | Cartel::Envio { .. } => return None,
     };
     const POR_SEGUNDO: u32 = 48_000;
     /// 90 ms, con 10 de entrada y de salida para que no haga clic.
@@ -197,6 +251,29 @@ mod pruebas {
         }
         assert_eq!(Teclas::DE_FABRICA.nombres(), ["Ctrl", "Alt", "M"]);
         assert_eq!(teclas("", F13).nombres(), ["F13"]);
+    }
+
+    #[test]
+    fn las_teclas_dicen_todos_sus_numeros() {
+        let numeros = |mods, tecla| {
+            let mut n = teclas(mods, tecla).numeros();
+            n.sort_unstable();
+            n
+        };
+        assert_eq!(numeros("ca", b'C' as u16), [0x11, 0x12, 0x43]);
+        assert_eq!(numeros("sw", b'C' as u16), [0x10, 0x43, 0x5B, 0x5C]);
+        assert_eq!(numeros("", F13), [F13]);
+    }
+
+    #[test]
+    fn el_cartelito_de_enviar_no_suena() {
+        for dibujo in [Dibujo::Bien, Dibujo::Celular, Dibujo::Copiar, Dibujo::Subir, Dibujo::Alerta] {
+            for mal in [false, true] {
+                let cartel = Cartel::Envio { dibujo, mal };
+                assert_eq!((tono(cartel), cartel.claro()), (None, !mal), "{cartel:?}");
+            }
+        }
+        assert!(Cartel::Oyen.claro() && !Cartel::Silencio.claro() && !Cartel::Encender.claro());
     }
 
     #[test]

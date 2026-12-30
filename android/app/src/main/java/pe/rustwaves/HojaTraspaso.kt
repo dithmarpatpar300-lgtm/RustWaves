@@ -34,6 +34,19 @@ sealed interface AvisoTraspaso {
 
     /** Se tocó el aviso de algo que venció o se fue ([AvisoPregunta.seFue]). */
     data object YaNoEsta : AvisoTraspaso
+
+    /** De «Leer un código»: no hay nada que enviar. */
+    sealed interface Codigo : AvisoTraspaso {
+        /** Es la invitación de una PC, o lo parece. */
+        data object DeEmparejar : Codigo
+
+        data object SinTexto : Codigo
+
+        /** De un wifi abierto, o que no se entendió. */
+        data object SinClave : Codigo
+
+        data object SinLector : Codigo
+    }
 }
 
 /**
@@ -54,12 +67,13 @@ class HojaTraspaso(
         /** `armado`, lo elegido; `pasan`, lo que se enviaría; `fuera`, por qué no va lo demás. */
         class Confirma(val armado: Armado.Listo, val pasan: List<ArchivoTraspaso>, val fuera: List<Contratiempo>) : Modo
 
-        class ConfirmaTexto(val texto: String, val privado: Boolean, val copiado: Boolean) : Modo
+        class ConfirmaTexto(val texto: String, val privado: Boolean, val copiado: Boolean, val leido: Leido?) : Modo
 
         /** `url`: el acceso cuya página se puede enviar. */
         class Dice(val que: Contratiempo, val url: Pieza? = null) : Modo
 
-        data object NadaCopiado : Modo
+        /** Solo se dice, sin dibujo: no hay nada que enviar. */
+        class Sencillo(val titulo: String, val nota: String) : Modo
 
         /** Lo que diga [Traspaso.ver]. */
         data object Sigue : Modo
@@ -91,6 +105,9 @@ class HojaTraspaso(
     /** Lo confirmado, hasta que el motor tenga su lista. */
     private var confirmados = emptyList<ArchivoTraspaso>()
     private var textoQueSale: ContenidoTraspaso? = null
+
+    /** De qué código salió [textoQueSale]; `null`, de ninguno. */
+    private var leidoQueSale: Leido? = null
     private val miniaturas = Miniaturas(context)
 
     /** El envío que se pintó; 0, ninguno. */
@@ -169,7 +186,7 @@ class HojaTraspaso(
     val sePuedeQuitar: Boolean
         get() = when (modo) {
             is Modo.Confirma, is Modo.ConfirmaTexto -> false
-            is Modo.Dice, Modo.NadaCopiado -> true
+            is Modo.Dice, is Modo.Sencillo -> true
             Modo.Sigue -> !Traspaso.buscando && Traspaso.ver().let { v ->
                 // La que llega ya está en su sitio, sin presentar.
                 v == null || v.fase == FaseTraspaso.Fin || !v.sale && v.fase == FaseTraspaso.Mirando
@@ -180,8 +197,8 @@ class HojaTraspaso(
     val porConfirmar: PorEnviar?
         get() = when (val m = modo) {
             is Modo.Confirma -> PorEnviar.Mirados(m.armado)
-            is Modo.ConfirmaTexto -> PorEnviar.Texto(m.texto, m.privado, m.copiado)
-            is Modo.Dice, Modo.NadaCopiado, Modo.Sigue -> null
+            is Modo.ConfirmaTexto -> PorEnviar.Texto(m.texto, m.privado, m.copiado, m.leido)
+            is Modo.Dice, is Modo.Sencillo, Modo.Sigue -> null
         }
 
     /** Antes de enviar. Lo que no pasa se aparta aquí. */
@@ -201,8 +218,8 @@ class HojaTraspaso(
         empezar(Modo.Confirma(armado, pasan, fuera), Lote(lote.piezas.filterIndexed { i, _ -> todos[i].pasa }))
     }
 
-    /** `copiado`: viene de «Lo copiado»; si no, de «Compartir». */
-    fun confirmarTexto(texto: String, privado: Boolean, copiado: Boolean = false) {
+    /** `copiado`: viene de «Lo copiado»; con `leido`, de un código; si no, de «Compartir». */
+    fun confirmarTexto(texto: String, privado: Boolean, copiado: Boolean = false, leido: Leido? = null) {
         // Uno larguísimo viaja como archivo: basta con ver cómo empieza.
         val corto = texto.codePointCount(0, texto.length) <= LETRAS
         val visto = when {
@@ -210,12 +227,14 @@ class HojaTraspaso(
             privado -> ContenidoTraspaso.Texto(texto, true)
             else -> ContenidoTraspaso.de(Nativo.traspasoMirarTexto(texto))
         }
-        empezar(Modo.ConfirmaTexto(texto, privado, copiado), sale = visto)
+        empezar(Modo.ConfirmaTexto(texto, privado, copiado, leido), sale = visto)
     }
 
     fun avisar(que: AvisoTraspaso) = empezar(
         when (que) {
-            AvisoTraspaso.NadaCopiado -> Modo.NadaCopiado
+            AvisoTraspaso.NadaCopiado ->
+                Modo.Sencillo(tx("No hay nada copiado", "Nothing is copied"), tx("Copia algo y vuelve a tocar.", "Copy something and tap again."))
+            is AvisoTraspaso.Codigo -> TextosTraspaso.delCodigo(que).let { (titulo, nota) -> Modo.Sencillo(titulo, nota) }
             AvisoTraspaso.YaNoEsta -> Modo.Dice(TextosTraspaso.yaNoEsta())
             is AvisoTraspaso.NoCabe -> Modo.Dice(TextosTraspaso.noCabe(que.porQue))
             is AvisoTraspaso.NoSalio -> Modo.Dice(TextosTraspaso.noSalio(que.porQue, otraVez = false))
@@ -231,6 +250,7 @@ class HojaTraspaso(
         this.lote = lote
         confirmados = (nuevo as? Modo.Confirma)?.pasan.orEmpty()
         textoQueSale = sale
+        leidoQueSale = (nuevo as? Modo.ConfirmaTexto)?.leido
         ocupado = false
         pintar()
     }
@@ -341,10 +361,7 @@ class HojaTraspaso(
         is Modo.Confirma -> confirma(m)
         is Modo.ConfirmaTexto -> confirmaTexto(m)
         is Modo.Dice -> dice(m.que, m.url)
-        Modo.NadaCopiado -> Cara(
-            "nada", tx("No hay nada copiado", "Nothing is copied"), tx("Copia algo y vuelve a tocar.", "Copy something and tap again."),
-            pie = { listOf(listo(solo = true)) },
-        ) { emptyList() }
+        is Modo.Sencillo -> Cara(listOf(m.titulo, m.nota), m.titulo, m.nota, pie = { listOf(listo(solo = true)) }) { emptyList() }
         Modo.Sigue -> sigue()
     }
 
@@ -366,18 +383,13 @@ class HojaTraspaso(
 
     private fun confirmaTexto(m: Modo.ConfirmaTexto) = Cara(
         m,
-        when {
-            m.privado -> tx("Parece una clave", "This looks like a password")
-            m.copiado -> tx("Enviar lo copiado", "Send what I copied")
-            else -> tx("Enviar a tu PC", "Send to your PC")
-        },
+        TextosTraspaso.tituloDeTexto(m.privado, m.copiado, m.leido),
         listOfNotNull(
-            tx("En tu PC también llegará tapada.", "It will arrive hidden on your PC too.").takeIf { m.privado },
-            (textoQueSale as? ContenidoTraspaso.Enlace)?.takeIf { it.raro }?.let { TextosTraspaso.notaDeEnlace(raro = true) },
+            textoQueSale?.let { TextosTraspaso.notaDeTexto(it, m.privado, m.leido) }?.ifEmpty { null },
             esperaTurno(),
         ).joinToString("\n"),
         pie = {
-            val dicho = if (m.privado) tx("Enviar igual", "Send anyway") else tx("Enviar", "Send")
+            val dicho = TextosTraspaso.siDeTexto(m.privado, m.leido)
             val enviar = context.botonPrincipal(dicho) { alEnviar(m) { salir(Traspaso.enviarTexto(context, m.texto, m.privado)) } }
             listOf(context.botones(listOf(cancelar(alCerrar), enviar)))
         },
@@ -532,7 +544,7 @@ class HojaTraspaso(
     /** Las fotos, en pequeño; lo demás, con su nombre. Sin el lote a mano, solo los nombres. */
     private fun loQueSale(archivos: List<ArchivoTraspaso>, contenido: ContenidoTraspaso? = null): List<View> {
         val texto = textoQueSale ?: contenido?.takeIf { it !is ContenidoTraspaso.Archivos }
-        if (texto != null) return listOf(loDicho(texto))
+        if (texto != null) return listOf(loDicho(texto, leidoQueSale))
         val uris = lote?.piezas.orEmpty().map { it.uri }
         val aLaVista = uris.size in 1..TextosTraspaso.A_LA_VISTA
         val sonFotos = if (archivos.isEmpty()) conFotoPropia() else archivos.size == uris.size && archivos.all { it.tipo == TipoTraspaso.Foto }
@@ -540,10 +552,14 @@ class HojaTraspaso(
         return apilar(TextosTraspaso.filas(archivos))
     }
 
-    private fun loDicho(que: ContenidoTraspaso): View = when (que) {
+    /** `leido`: de qué código salió. Lo de la PC no lo dice. */
+    private fun loDicho(que: ContenidoTraspaso, leido: Leido? = null): View = when (que) {
         is ContenidoTraspaso.Enlace ->
             context.cosa(FilaTraspaso(if (que.raro) Dibujo.Alerta else Dibujo.Enlace, que.dominio, TextosTraspaso.resto(que))).debajo(16)
-        is ContenidoTraspaso.Texto -> context.cajaDeTexto(que.texto, que.privado).debajo(16)
+        is ContenidoTraspaso.Texto -> {
+            val esNumero = leido?.clase == ClaseCodigo.Barras && !que.privado
+            (if (esNumero) context.cajaDeNumero(que.texto) else context.cajaDeTexto(que.texto, que.privado)).debajo(16)
+        }
         is ContenidoTraspaso.Archivos -> throw IllegalArgumentException()
     }
 
@@ -701,7 +717,7 @@ class HojaTraspaso(
 
     private fun llego(v: VistaTraspaso, son: Int): Cara {
         val nota = when {
-            v.archivos.isEmpty() -> ""
+            v.archivos.isEmpty() -> textoQueSale?.let { TextosTraspaso.rotulo(it, leidoQueSale) }.orEmpty()
             // Lo de antes ya no está en la lista: se cuentan todos.
             son > v.archivos.size -> tx("$son archivos en Descargas.", "$son files in Downloads.")
             else -> TextosTraspaso.enDescargas(v.archivos)

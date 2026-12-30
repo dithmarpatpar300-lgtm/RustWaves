@@ -24,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use super::icono::distancia;
-use crate::atajo::{self, Cartel};
+use crate::atajo::{self, Cartel, Dibujo};
 use crate::plataforma;
 use crate::salida::suena_por_el_cable;
 
@@ -240,12 +240,34 @@ fn redondeado(p: (f32, f32), centro: (f32, f32), medio: (f32, f32), radio: f32) 
     q.0.max(0.0).hypot(q.1.max(0.0)) + q.0.max(q.1).min(0.0) - radio
 }
 
-/// Distancia al trazo del dibujo, en la rejilla de 24 de la maqueta.
+/// Distancia al trazo del dibujo, en la rejilla de 24 de la maqueta. Los de
+/// enviar llevan los mismos puntos que los de la ventana.
 fn dibujo(cartel: Cartel, p: (f32, f32)) -> f32 {
     let linea = |a, b| distancia(p, a, b);
-    if cartel == Cartel::Encender {
-        let celular = redondeado(p, (12.0, 12.0), (5.0, 9.0), 2.0).abs();
-        return celular.min(linea((11.0, 18.0), (13.0, 18.0)));
+    let trazo = |puntos: &[(f32, f32)]| puntos.windows(2).map(|s| linea(s[0], s[1])).fold(f32::MAX, f32::min);
+    let suyo = match cartel {
+        Cartel::Silencio | Cartel::Oyen => None,
+        Cartel::Encender => Some(Dibujo::Celular),
+        Cartel::Envio { dibujo, .. } => Some(dibujo),
+    };
+    if let Some(suyo) = suyo {
+        return match suyo {
+            Dibujo::Bien => trazo(&[(5.0, 13.0), (9.0, 17.0), (19.0, 7.0)]),
+            Dibujo::Celular => {
+                let celular = redondeado(p, (12.0, 12.0), (5.0, 9.0), 2.0).abs();
+                celular.min(linea((11.0, 18.0), (13.0, 18.0)))
+            }
+            Dibujo::Copiar => {
+                let detras = [(4.6, 16.4), (4.0, 15.0), (4.0, 5.0), (5.0, 4.0), (15.0, 4.0), (16.0, 5.0)];
+                redondeado(p, (14.0, 14.5), (6.0, 6.5), 2.0).abs().min(trazo(&detras))
+            }
+            Dibujo::Subir => linea((12.0, 16.0), (12.0, 4.0))
+                .min(trazo(&[(7.0, 9.0), (12.0, 4.0), (17.0, 9.0)]))
+                .min(linea((5.0, 20.0), (19.0, 20.0))),
+            Dibujo::Alerta => trazo(&[(12.0, 4.0), (3.0, 20.0), (21.0, 20.0), (12.0, 4.0)])
+                .min(linea((12.0, 10.0), (12.0, 14.0)))
+                .min(linea((12.0, 16.5), (12.0, 17.5))),
+        };
     }
     let capsula = (linea((12.0, 6.0), (12.0, 12.0)) - 3.0).abs();
     let en_arco = |i: u8| {
@@ -265,8 +287,7 @@ fn puntos(cartel: Cartel, letras: (&[u8], usize, usize), ancho: usize, alto: usi
     let medio = ((ancho as f32 / escala) / 2.0 - LADOS, ALTO / 2.0);
     let centro = (LADOS + medio.0, ARRIBA + medio.1);
     let circulo = (LADOS + 12.0 + 14.0, centro.1);
-    let claro = cartel == Cartel::Oyen;
-    let (redondo, trazo) = if claro { (0xf2 as f32, 0.0) } else { (0x47 as f32, 255.0) };
+    let (redondo, trazo) = if cartel.claro() { (0xf2 as f32, 0.0) } else { (0x47 as f32, 255.0) };
     let en_x = ((LADOS + 52.0) * escala).round() as usize;
     let en_y = (centro.1 * escala - alto_texto as f32 / 2.0).round() as usize;
     // Cuánto de un punto de la pantalla queda dentro, según su distancia.
@@ -334,7 +355,7 @@ fn cual_suena(cartel: Cartel, por_el_cable: impl FnOnce() -> bool) -> Option<usi
     let cual = match cartel {
         Cartel::Silencio => 0,
         Cartel::Oyen => 1,
-        Cartel::Encender => return None,
+        Cartel::Encender | Cartel::Envio { .. } => return None,
     };
     (!por_el_cable()).then_some(cual)
 }
@@ -362,6 +383,8 @@ mod pruebas {
         assert_eq!(cual_suena(Cartel::Oyen, || true), None);
         // Sin cambio no suena, ni se pregunta por la salida.
         assert_eq!(cual_suena(Cartel::Encender, || unreachable!()), None);
+        let envio = Cartel::Envio { dibujo: Dibujo::Bien, mal: false };
+        assert_eq!(cual_suena(envio, || unreachable!()), None);
     }
 
     #[test]
@@ -385,5 +408,40 @@ mod pruebas {
         // El centro, el gris de la maqueta; el círculo, casi blanco.
         assert_eq!(en(120, 44), [31, 31, 31, 245]);
         assert_eq!(en(58, 32), [0xf2, 0xf2, 0xf2, 255]);
+    }
+
+    /// El gris de cada punto del círculo, con lo lejos que está de su centro.
+    fn circulo(cartel: Cartel, escala: f32) -> Vec<(f32, u8)> {
+        let (ancho, alto) = ((200.0 * escala) as usize, (112.0 * escala) as usize);
+        let bgra = puntos(cartel, (&[0], 0, 0), ancho, alto, escala);
+        let lejos = |i: usize| {
+            let (x, y) = ((i % ancho) as f32 + 0.5, (i / ancho) as f32 + 0.5);
+            (x / escala - (LADOS + 26.0)).hypot(y / escala - (ARRIBA + ALTO / 2.0))
+        };
+        bgra.chunks(4).enumerate().map(|(i, p)| (lejos(i), p[0])).filter(|(d, _)| *d < 13.0).collect()
+    }
+
+    #[test]
+    fn cada_dibujo_de_enviar_es_distinto_y_cabe_en_su_circulo() {
+        for escala in [1.0, 1.5] {
+            let mut vistos = vec![circulo(Cartel::Oyen, escala)];
+            for dibujo in [Dibujo::Bien, Dibujo::Celular, Dibujo::Copiar, Dibujo::Subir, Dibujo::Alerta] {
+                let suyo = circulo(Cartel::Envio { dibujo, mal: false }, escala);
+                let trazo = suyo.iter().filter(|(_, gris)| *gris < 0x80).count();
+                assert!(trazo as f32 > 8.0 * escala * escala, "{dibujo:?} a {escala}: {trazo} puntos");
+                let borde = suyo.iter().filter(|(d, _)| *d > 11.5);
+                assert!(borde.clone().count() > 0 && borde.clone().all(|(_, gris)| *gris == 0xf2), "{dibujo:?} toca");
+                assert!(!vistos.contains(&suyo), "{dibujo:?} es igual a otro");
+                vistos.push(suyo);
+            }
+        }
+    }
+
+    #[test]
+    fn lo_que_salio_bien_va_en_claro_y_lo_que_no_en_oscuro() {
+        for (dibujo, mal, fondo) in [(Dibujo::Bien, false, 0xf2), (Dibujo::Copiar, true, 0x47)] {
+            let suyo = circulo(Cartel::Envio { dibujo, mal }, 1.0);
+            assert!(suyo.iter().filter(|(d, _)| *d > 11.5).all(|(_, gris)| *gris == fondo), "{dibujo:?}");
+        }
     }
 }

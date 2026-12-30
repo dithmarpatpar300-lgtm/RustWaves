@@ -263,6 +263,9 @@ class Pantalla : Activity(), Hoja.Acciones {
     /** Se abrió la cámara y no ha vuelto: su foto no se borra, tampoco si Android cierra la app mientras tanto. */
     private var enCamara = false
 
+    /** El lector de códigos está abierto: uno a la vez. */
+    private var leyendo = false
+
     /** Su número en [duena], de la última vez que se vio. */
     private var numero = 0
 
@@ -353,6 +356,8 @@ class Pantalla : Activity(), Hoja.Acciones {
         numero = duena.tomar()
         Enlace.visible = true
         Enlace.debajo = false
+        // Si algo quitó el lector de en medio, puede no contestar nunca.
+        leyendo = false
         // El permiso pudo darse en Ajustes mientras tanto; si aún falta, se vuelve a pedir.
         if (Enlace.aviso in PERMISOS) Enlace.aviso = null
         // Mientras tanto se pudo quitar o poner una app.
@@ -1377,10 +1382,11 @@ class Pantalla : Activity(), Hoja.Acciones {
         when {
             // Si no sale, lo dice la hoja al seguirla.
             que is PorEnviar.Foto -> enviarFoto()
+            que is PorEnviar.Dicho -> conTraspaso { avisar(que.que) }
             no != null -> conTraspaso { avisar(AvisoTraspaso.NoSalio(no)) }
             que is PorEnviar.Archivos -> mirarLote(que)
             que is PorEnviar.Mirados -> conTraspaso { ensenar(que.armado) }
-            que is PorEnviar.Texto -> conTraspaso { confirmarTexto(que.texto, que.privado, que.copiado) }
+            que is PorEnviar.Texto -> conTraspaso { confirmarTexto(que.texto, que.privado, que.copiado, que.leido) }
         }
     }
 
@@ -1425,7 +1431,37 @@ class Pantalla : Activity(), Hoja.Acciones {
                     if (suyo == null) avisar(AvisoTraspaso.NadaCopiado) else confirmarTexto(suyo.texto, suyo.privado, copiado = true)
                 }
             }
+            Entrada.CODIGO -> leerCodigo()
         }
+    }
+
+    /** El mismo lector con que se empareja, pero nada de lo leído empareja: solo se enseña, para enviarlo. */
+    private fun leerCodigo() {
+        if (leyendo) return
+        leyendo = true
+        val opciones = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(
+            Barcode.FORMAT_QR_CODE,
+            // Los de barras.
+            Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_UPC_A, Barcode.FORMAT_UPC_E, Barcode.FORMAT_CODE_128,
+            Barcode.FORMAT_CODE_39, Barcode.FORMAT_CODE_93, Barcode.FORMAT_CODABAR, Barcode.FORMAT_ITF,
+        ).build()
+        GmsBarcodeScanning.getClient(this, opciones).startScan()
+            .addOnSuccessListener { codigo ->
+                val clase = if (codigo.format == Barcode.FORMAT_QR_CODE) ClaseCodigo.Qr else ClaseCodigo.Barras
+                leido(LeerCodigo.de(codigo.rawValue, clase, codigo.wifi?.let { RedLeida(it.ssid, it.password) }))
+            }
+            // El error no se mira ni se apunta. Salir sin leer no es un fallo: no pasa por aquí.
+            .addOnFailureListener { leido(PorEnviar.Dicho(AvisoTraspaso.Codigo.SinLector)) }
+            .addOnCompleteListener { leyendo = false }
+    }
+
+    /**
+     * La app aún no se ve: lo enseña [ensenarPendiente]. Si ya había algo por enviar, también lo que se está confirmando, eso va
+     * antes y el código se lee otra vez.
+     */
+    private fun leido(que: PorEnviar) {
+        val confirmando = (encima as? HojaTraspaso)?.porConfirmar
+        if (!isDestroyed && porEnviar == null && mirando == null && confirmando == null) porEnviar = que
     }
 
     /** El de Android, que no pide permisos y solo presta lo elegido; donde no está, el explorador. */

@@ -26,7 +26,7 @@ use crate::envio;
 use crate::fichas::{self, Fecha, Fichas};
 use crate::manejada::{Cancion, Manejada, Toque};
 use crate::musica;
-use crate::plataforma::Microfono;
+use crate::plataforma::{self, Microfono};
 use crate::porapp::{PorApp, Sesiones, Turno};
 use crate::propia;
 use crate::recepcion::{Aviso, atender};
@@ -216,6 +216,13 @@ impl Vista {
         if self.llega() {
             self.llegada = Llegada::Cortado;
         }
+    }
+
+    /// El celular conectado o el último que lo estuvo; con la PC recién abierta, el que
+    /// se vio más tarde. Es el que se enseña y al que se le envía.
+    pub fn ultimo(&self) -> Option<Huella> {
+        let visto = |h: &Huella| self.fichas.get(h).and_then(|f| f.visto);
+        self.huella.or_else(|| self.conocidos.iter().copied().max_by_key(visto))
     }
 
     /// Cómo se llama, o algo legible si no lo dijo o vino en blanco.
@@ -665,10 +672,12 @@ impl Compartido {
     }
 }
 
-/// Algún sonido, o un envío, que esa vista no lleva puesto.
+/// Algún sonido, o un envío en marcha o esperando, que esa vista no lleva puesto.
 pub(crate) fn en_uso(vista: &Mutex<Vista>, traspaso: &envio::Traspaso) -> bool {
+    // En su línea: la vista ya está suelta cuando se mira el envío.
     let suena = cerrojo(vista).suena();
-    suena || traspaso.ver().a_medias()
+    let envio = traspaso.ver();
+    suena || envio.a_medias() || envio.esperando()
 }
 
 pub struct Motor {
@@ -1168,6 +1177,7 @@ async fn correr(
                     if permitir(&mut cerrojo(&compartido.vista), &mezcla, huella, false) {
                         compartido.sin_guardar.store(true, Ordering::Relaxed);
                     }
+                    mezcla.traspaso.olvidar(&huella);
                     let hecho = olvidar(e.as_ref().map(|e| &*e.servidor), &o.carpeta, &huella);
                     compartido.cambiar(|v| {
                         v.no_se_olvido = hecho.is_err();
@@ -1217,7 +1227,11 @@ async fn correr(
                     }
                 }
                 // Lo que toque el disco va a su hilo.
-                (Some(Orden::Envio(que)), _) => mezcla.traspaso.hacer(que),
+                (Some(Orden::Envio(que)), _) => {
+                    // En su línea: la vista ya está suelta cuando el envío avisa.
+                    let ultimo = cerrojo(&compartido.vista).ultimo();
+                    mezcla.traspaso.hacer_para(ultimo, que);
+                }
                 (Some(Orden::Renombrar(huella, nombre)), _) => {
                     let mut vista = cerrojo(&compartido.vista);
                     let conocido = vista.conocidos.contains(&huella);
@@ -1296,6 +1310,7 @@ async fn correr(
             _ = medidor.tick(), if mezcla.mirando() => mezcla.publicar_niveles(&por_app.niveles()),
             _ = reloj.tick() => {
                 mezcla.mirar_sueno();
+                mezcla.traspaso.mirar_espera(plataforma::relojes().0);
                 // Red: se reabre si la escucha murió o si la PC cambió de dirección.
                 let sale = if o.ip.is_none() { direccion_local() } else { None };
                 let nueva = o.ip.or_else(|| donde_escuchar(ip, sale));
@@ -1750,6 +1765,20 @@ mod pruebas {
         assert!(anotar_recibido(&mut v, uno) && !anotar_recibido(&mut v, uno));
         assert!(!anotar_recibido(&mut v, ajeno));
         assert!(v.fichas[&uno].ya_recibio);
+    }
+
+    #[test]
+    fn el_ultimo_es_el_conectado_o_el_que_se_vio_mas_tarde() {
+        let [uno, dos, tres] = [1, 2, 3].map(|n| Huella([n; 32]));
+        let mut v = Vista { conocidos: vec![uno, dos, tres], ..Vista::default() };
+        assert_eq!(Vista::default().ultimo(), None);
+        let el = |mes, dia, hora| Some(Fecha { anio: 2026, mes, dia, hora, minuto: 5 });
+        for (h, visto) in [(uno, el(12, 28, 23)), (dos, el(12, 29, 1)), (tres, None)] {
+            v.fichas.entry(h).or_default().visto = visto;
+        }
+        assert_eq!(v.ultimo(), Some(dos));
+        v.huella = Some(tres);
+        assert_eq!(v.ultimo(), Some(tres), "el de ahora");
     }
 
     #[test]

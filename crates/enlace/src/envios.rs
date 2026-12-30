@@ -335,8 +335,8 @@ impl Default for Par {
 struct Conexion {
     id: u64,
     par: Huella,
-    /// El otro equipo dijo que sabe enviar y recibir.
-    sabe: bool,
+    /// Si el otro equipo sabe enviar y recibir; `None`, aún no dijo qué es.
+    sabe: Option<bool>,
 }
 
 #[derive(Default)]
@@ -365,7 +365,7 @@ impl Datos {
 
     fn puede_enviar(&self) -> Result<&Conexion, NoSale> {
         let conexion = self.conexion.as_ref().ok_or(NoSale::SinConexion)?;
-        if !conexion.sabe {
+        if conexion.sabe != Some(true) {
             return Err(NoSale::NoSabe);
         }
         if self.ocupado() { Err(NoSale::Ocupado) } else { Ok(conexion) }
@@ -674,11 +674,18 @@ impl Envios {
 
     // ---- La conexión ----
 
-    /// El otro equipo dijo qué es.
-    pub fn equipo(&self, equipo: Equipo) {
+    /// El otro equipo dijo qué es; `None`, una app de antes, que no lo dice.
+    pub fn equipo(&self, equipo: impl Into<Option<Equipo>>) {
+        let sabe = equipo.into().is_some_and(|e| e.capacidades & CAP_ENVIAR != 0);
         if let Some(conexion) = &mut self.0.datos().conexion {
-            conexion.sabe = equipo.capacidades & CAP_ENVIAR != 0;
+            conexion.sabe = Some(sabe);
         }
+    }
+
+    /// Si ya se sabe que el otro equipo no sabe enviar ni recibir. Recién conectado, aún
+    /// no: [`NoSale::NoSabe`] puede ser solo que no lo ha dicho.
+    pub fn dijo_que_no(&self) -> bool {
+        self.0.datos().conexion.as_ref().is_some_and(|c| c.sabe == Some(false))
     }
 
     pub(crate) fn plazos(&self) -> &Plazos {
@@ -692,7 +699,7 @@ impl Envios {
                 d.acaba(n, Final::Corte(None), &self.0.plazos);
             }
             d.conexiones += 1;
-            d.conexion = Some(Conexion { id: d.conexiones, par: sesion.par(), sabe: false });
+            d.conexion = Some(Conexion { id: d.conexiones, par: sesion.par(), sabe: None });
             d.conexiones
         });
         Conectado { envios: self, sesion, id }
@@ -1080,7 +1087,11 @@ mod pruebas {
         let nueva = envios.llevar(&c);
         assert_eq!(fin(&envios).await, Final::Corte(None));
         assert_eq!(envios.puede_enviar(), Err(NoSale::NoSabe), "lo que se sabía era de la otra");
+        assert!(!envios.dijo_que_no(), "aún no dijo nada");
+        envios.equipo(None);
+        assert!(envios.dijo_que_no() && envios.puede_enviar() == Err(NoSale::NoSabe));
         envios.equipo(sabe);
+        assert!(!envios.dijo_que_no());
         assert_eq!(envios.ofrecer(uno(1)), Ok(n + 1));
         drop(vieja);
         assert_eq!(envios.ver().unwrap().fase, Fase::Esperando);

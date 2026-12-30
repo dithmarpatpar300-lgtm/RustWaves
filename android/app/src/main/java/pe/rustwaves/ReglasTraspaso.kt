@@ -17,6 +17,9 @@ object ReglasTraspaso {
     /** Bytes en UTF-8, como `MAX_NOMBRE_ARCHIVO` en Rust. */
     private const val MAS_NOMBRE = 200
 
+    /** Bytes que puede medir el nombre de una red. */
+    private const val MAS_RED = 32
+
     /** El punto y 20 letras: lo más largo que Rust toma por un final (`final_de`). */
     private const val MAS_FINAL = 21
 
@@ -34,18 +37,26 @@ object ReglasTraspaso {
      * su regla completa (`nombre.rs`).
      */
     fun limpio(nombre: String): String {
+        val todo = aLaVista(nombre.substringAfterLast('/').substringAfterLast('\\'))
+        if (bytes(todo) <= MAS_NOMBRE) return todo
+        // Un final larguísimo no es un final.
+        val cola = cola(todo).takeIf { it.length <= MAS_FINAL }.orEmpty()
+        return recortar(todo.dropLast(cola.length), MAS_NOMBRE - bytes(cola)).trimEnd() + cola
+    }
+
+    /** El nombre de una red, que lo escribe quien hizo el código; vacío si no lo dice o no queda nada. */
+    fun red(nombre: String?) = recortar(aLaVista(nombre.orEmpty()), MAS_RED).trimEnd()
+
+    /** Sin lo que no se ve ni lo que da la vuelta al texto, y con un solo espacio donde había varios. */
+    private fun aLaVista(texto: String): String {
         val visto = StringBuilder()
-        nombre.substringAfterLast('/').substringAfterLast('\\').codePoints().forEach {
+        texto.codePoints().forEach {
             when {
                 Character.isSpaceChar(it) -> if (!visto.endsWith(' ')) visto.append(' ')
                 Character.getType(it).toByte() !in INVISIBLES -> visto.appendCodePoint(it)
             }
         }
-        val todo = visto.trim().toString()
-        if (bytes(todo) <= MAS_NOMBRE) return todo
-        // Un final larguísimo no es un final.
-        val cola = cola(todo).takeIf { it.length <= MAS_FINAL }.orEmpty()
-        return recortar(todo.dropLast(cola.length), MAS_NOMBRE - bytes(cola)).trimEnd() + cola
+        return visto.trim().toString()
     }
 
     /** Lo de después del último punto, en minúsculas. Como lo mira Android para decidir el tipo. */

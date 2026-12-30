@@ -11,8 +11,11 @@ sealed interface PorEnviar {
 
     class Mirados(val armado: Armado) : PorEnviar
 
-    /** `copiado`: viene de «Lo copiado». */
-    class Texto(val texto: String, val privado: Boolean = false, val copiado: Boolean = false) : PorEnviar
+    /** `copiado`: viene de «Lo copiado». `leido`: de «Leer un código». */
+    class Texto(val texto: String, val privado: Boolean = false, val copiado: Boolean = false, val leido: Leido? = null) : PorEnviar
+
+    /** Un código que no se envía, o que no se pudo leer: espera a que la app se vea para decirlo. */
+    class Dicho(val que: AvisoTraspaso) : PorEnviar
 
     /** La que dejó la cámara en [FotoPropia]. */
     data object Foto : PorEnviar
@@ -44,8 +47,8 @@ sealed interface PorEnviar {
             vista != null && (vista.sinContestar || vista.fase == FaseTraspaso.ALaVista) -> true
             // Mientras Rust cuente alguno, falta ver cómo acabó.
             detras -> llevando || conHoja || vista != null
-            // Se eligió antes de que el otro empezara, y la foto no se puede compartir otra vez.
-            else -> llevando && (que is Mirados || que is Foto)
+            // Se eligió o se leyó antes de que el otro empezara, y la foto no se puede compartir otra vez.
+            else -> llevando && (que is Mirados || que is Foto || que is Dicho || que is Texto && que.leido != null)
         }
 
         /** Sin fiarse de que cada cosa sea una dirección. */

@@ -17,13 +17,14 @@ use std::time::{Duration, Instant};
 use enlace::archivos::{Archivo, MAX_ARCHIVO, MAX_ARCHIVOS, MAX_LETRAS, MAX_TOTAL, Oferta, Respuesta, Resultado};
 use enlace::direccion::{Dicho, de_url, leer_texto};
 use enlace::envios::{self, Aceptado, Envios, Fase, Final, NoSale, Pieza};
+use enlace::estado::Equipo;
 use enlace::identidad::Huella;
 use enlace::nombre::{MAX_NOMBRE_ARCHIVO, limpio};
 use enlace::tipo::{self, Donde, Tipo, tipo};
 
 use crate::plataforma::{self, Com, Copiado, adjunto, portapapeles, selector};
 use crate::recibidos::{self, Recibido};
-use crate::ventana::{Idioma, lo_que_paso};
+use crate::ventana::{Idioma, como_vencio, lo_que_paso};
 use crate::{cerrojo, motor};
 
 const AQUI: Donde = if cfg!(windows) { Donde::Windows } else { Donde::Linux };
@@ -35,6 +36,13 @@ const MINUTO: Duration = Duration::from_secs(60);
 const SIN_CONFIRMAR: usize = 3;
 /// Un `.url` mayor no lo es.
 const MAX_URL: u64 = 64 * 1024;
+/// Lo que se espera a que el celular se conecte.
+const ESPERA: Duration = Duration::from_secs(600);
+/// Conectado, pero no pudo enseñar la pregunta: cada cuánto se le ofrece otra vez.
+const REINTENTO: Duration = Duration::from_secs(10);
+/// Lo que se le deja a lo que acaba de llegar antes de que salga lo que espera: lo que
+/// dura «Copiar» en el pie.
+const PARA_LEERLO: Duration = Duration::from_secs(20);
 
 /// Lo que la persona pide de «Enviar».
 pub enum Pide {
@@ -61,6 +69,12 @@ pub enum Pide {
     GuardarTexto(u32),
     /// Abrir la carpeta donde se guarda lo que llega.
     VerDescargas,
+    /// Dejar copiado lo que se guardó del envío número `n`.
+    Copiar(u32),
+    /// «Otra vez» del que venció: otros 10 minutos. Si ya está conectado, sale al momento.
+    OtraEspera,
+    /// La ×, o ya se leyó que venció: se olvida.
+    OlvidarEspera,
 }
 
 /// Por qué algo se queda fuera de la lista.
@@ -149,6 +163,30 @@ impl EnMarcha {
         // Los que no se aceptaron también cuentan: tampoco llegaron.
         (self.antes.0 + ya, self.antes.1 + self.envio.resultados.len())
     }
+
+    /// Los que se guardaron, con el nombre que tienen en el disco.
+    fn guardados(&self) -> impl Iterator<Item = &str> {
+        let archivos = if let Oferta::Archivos(archivos) = &*self.envio.oferta { &archivos[..] } else { &[] };
+        let cada = archivos.iter().zip(&self.envio.resultados).enumerate();
+        cada.filter(|(_, (_, r))| **r == Some(Resultado::Guardado))
+            .map(|(i, (a, _))| self.nombres.get(&i).unwrap_or(&a.nombre).as_str())
+    }
+
+    /// Si lleva «Copiar»: con algo guardado que no se copia, no lo lleva nada.
+    pub fn se_copia(&self) -> bool {
+        let mut guardados = self.guardados().map(|nombre| tipo(nombre, AQUI).se_copia()).peekable();
+        plataforma::COPIA && !self.envio.sale && guardados.peek().is_some() && guardados.all(|si| si)
+    }
+}
+
+/// Lo que espera a un celular, para pintarlo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnEspera {
+    pub par: Huella,
+    /// Pasaron los 10 minutos.
+    pub vencido: bool,
+    /// En ese rato sí se conectó: si venció, no fue por eso.
+    pub conectado: bool,
 }
 
 /// Lo de «Enviar», listo para pintar.
@@ -164,9 +202,18 @@ pub struct Vista {
     pub envio: Option<EnMarcha>,
     /// El texto que está a la vista no se pudo guardar.
     pub texto_sin_guardar: bool,
+    /// Si se pudo copiar lo que llegó en `envio`; `None`, no se ha pedido.
+    pub copiado: Option<bool>,
+    /// Lo que se soltó sin conexión.
+    pub espera: Option<EnEspera>,
 }
 
 impl Vista {
+    /// Si cerrar ahora olvidaría un envío que espera a su celular.
+    pub fn esperando(&self) -> bool {
+        self.espera.is_some_and(|e| !e.vencido)
+    }
+
     /// Si cerrar ahora cortaría un envío.
     pub fn a_medias(&self) -> bool {
         let fase = self.envio.as_ref().map(|e| e.envio.fase);
@@ -311,6 +358,16 @@ impl Armado {
     }
 }
 
+/// Lo mismo, medido ahora: pudo cambiar o ya no estar. Un enlace o un texto salen como
+/// estaban.
+fn medir_otra_vez(oferta: &Oferta, cosas: Vec<Cosa>) -> Armado {
+    if matches!(oferta, Oferta::Archivos(_)) {
+        Armado::medir(cosas, false)
+    } else {
+        Armado { oferta: Some(oferta.clone()), ..Armado::default() }
+    }
+}
+
 fn de_cosas(cosas: &[Cosa]) -> Oferta {
     Oferta::Archivos(cosas.iter().map(|c| c.archivo.clone()).collect())
 }
@@ -372,6 +429,36 @@ struct Sigue {
     par: Huella,
     /// Como en [`EnMarcha::antes`].
     antes: (usize, usize),
+    /// Si su celular no está, se queda esperándolo: lo arrastrado y lo elegido.
+    espera: bool,
+}
+
+/// Lo que se soltó sin conexión. Vive solo aquí: ni las rutas ni los nombres van al
+/// disco.
+struct Espera {
+    /// La suya: un hilo que tardó midiendo no saca la que vino después.
+    tanda: u64,
+    /// Solo sale hacia él.
+    par: Huella,
+    /// La que la persona vio.
+    oferta: Oferta,
+    /// Rutas, nunca copias; vacías si es un enlace.
+    cosas: Vec<Cosa>,
+    /// Según el reloj que también cuenta con la PC dormida.
+    hasta: Duration,
+    /// Antes no se reintenta con el reloj.
+    no_antes: Duration,
+    /// Como en [`EnEspera`]: ya se le ofreció, o estaba dentro al vencer.
+    conectado: bool,
+    como: Como,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Como {
+    Espera,
+    /// Se está midiendo otra vez, o ya se le ofreció.
+    Ofrece,
+    Vencio,
 }
 
 #[derive(Default)]
@@ -385,17 +472,67 @@ struct Datos {
     /// La última vez que se pidió preparar algo: lo de antes ya no cuenta.
     tanda: u64,
     preparando: bool,
+    /// Para quién es lo último que se pidió preparar.
+    para: Option<Huella>,
     lista: Option<(Lista, Vec<Cosa>, Option<Sigue>)>,
     no_salio: Option<NoSale>,
     salida: Option<Salida>,
     /// El texto que se está guardando, y el último que no se pudo.
     guardando: Option<u32>,
     sin_guardar: Option<u32>,
+    /// El último que se pidió copiar, y si se pudo.
+    copiado: Option<(u32, bool)>,
+    /// Lo que espera a su celular, uno solo; y cuántos hubo.
+    espera: Option<Espera>,
+    esperas: u64,
     hilos: usize,
+}
+
+impl Datos {
+    /// Con algo esperando no sale nada más. Lo que venció ya no espera.
+    fn esperando(&self) -> bool {
+        self.espera.as_ref().is_some_and(|e| e.como != Como::Vencio)
+    }
+
+    /// Quita la lista, por qué no salió y lo que se esté preparando.
+    fn descartar(&mut self) {
+        self.tanda += 1;
+        (self.preparando, self.lista, self.no_salio) = (false, None, None);
+    }
+
+    /// Si ese envío acaba de llegar y nadie lo cerró: la persona aún puede leerlo, y
+    /// copiarlo.
+    fn recien_llegado(&self, v: &envios::Vista) -> bool {
+        let desde = self.fase.filter(|(n, fase, _)| (*n, *fase) == (v.n, v.fase)).map(|(_, _, desde)| desde);
+        // Sin anotar todavía: acabó en este momento.
+        !v.sale && matches!(v.fase, Fase::Fin(_)) && desde.is_none_or(|desde| desde.elapsed() < PARA_LEERLO)
+    }
+
+    /// Cómo va lo que ya se le ofreció a su celular. `true`: no pudo enseñar la pregunta
+    /// o se cortó antes de aceptar, y vuelve a esperar con los mismos 10 minutos. Con
+    /// cualquier otra cosa es ya un envío como los demás.
+    fn vuelve_a_esperar(&mut self, v: &envios::Vista) -> bool {
+        let suyo = |e: &&mut Espera| e.como == Como::Ofrece && v.sale && v.par == e.par;
+        let Some(e) = self.espera.as_mut().filter(suyo) else { return false };
+        let tras = match v.fase {
+            Fase::Esperando => return false,
+            Fase::Fin(Final::Contesto(Respuesta::NoALaVista | Respuesta::Ocupado)) => REINTENTO,
+            Fase::Fin(Final::Corte(_)) if v.aceptados == 0 => Duration::ZERO,
+            _ => {
+                self.espera = None;
+                return false;
+            }
+        };
+        (e.como, e.no_antes, e.conectado) = (Como::Espera, plataforma::relojes().0 + tras, true);
+        true
+    }
 }
 
 /// Cuánto le falta a esa carpeta para que quepa eso.
 type Falta = Box<dyn Fn(&Path, u64) -> u64 + Send + Sync>;
+
+/// Deja copiados esos archivos; `false`, no se pudo.
+type Copia = Box<dyn Fn(&[PathBuf]) -> bool + Send + Sync>;
 
 /// Lo que se le pregunta a la PC. Las pruebas ponen el suyo.
 struct Sistema {
@@ -405,6 +542,7 @@ struct Sistema {
     bloqueada: Box<dyn Fn() -> bool + Send + Sync>,
     falta: Falta,
     permitido: Box<dyn Fn(&Path) -> bool + Send + Sync>,
+    copiar: Copia,
 }
 
 impl Sistema {
@@ -415,6 +553,7 @@ impl Sistema {
             bloqueada: Box::new(plataforma::bloqueada),
             falta: Box::new(recibidos::falta),
             permitido: Box::new(adjunto::permitido),
+            copiar: Box::new(portapapeles::copiar_archivos),
         }
     }
 }
@@ -487,7 +626,7 @@ impl Traspaso {
 
     /// Lo llama la pieza a cada cambio, a veces desde la red.
     fn cambio(self: &Arc<Self>) {
-        let mut toca_hilo = false;
+        let (mut toca_hilo, mut vuelve) = (false, false);
         let mut d = cerrojo(&self.datos);
         // Con el cerrojo tomado: dos cambios a la vez no se anotan al revés.
         let v = self.envios.ver();
@@ -502,8 +641,13 @@ impl Traspaso {
             if !v.sale && v.fase == Fase::Mirando && d.con_hilo < v.n {
                 (d.con_hilo, toca_hilo) = (v.n, true);
             }
+            vuelve = d.vuelve_a_esperar(v);
         }
         drop(d);
+        // Antes de avisar: que nadie cuente como acabado lo que sigue esperando.
+        if let Some(v) = v.as_ref().filter(|_| vuelve) {
+            self.envios.visto(v.n);
+        }
         if let Some(v) = v.as_ref().filter(|_| toca_hilo) {
             let (n, oferta) = (v.n, v.oferta.clone());
             self.aparte(move |yo| yo.recibir(n, &oferta));
@@ -608,7 +752,7 @@ impl Traspaso {
     ) {
         let mut d = cerrojo(&self.datos);
         d.tanda += 1;
-        (d.preparando, d.lista, d.no_salio) = (true, None, None);
+        (d.preparando, d.para, d.lista, d.no_salio) = (true, para, None, None);
         let tanda = d.tanda;
         drop(d);
         self.avisar(None);
@@ -620,7 +764,7 @@ impl Traspaso {
             if d.tanda != tanda {
                 return;
             }
-            let sigue = para.map(|par| Sigue { par, antes: (0, 0) });
+            let sigue = para.map(|par| Sigue { par, antes: (0, 0), espera: !copiado });
             (d.preparando, d.lista) = (false, Some(armado.en_lista(sigue)));
             drop(d);
             if sale { yo.ofrecer() } else { yo.avisar(None) }
@@ -628,8 +772,16 @@ impl Traspaso {
     }
 
     fn ofrecer(self: &Arc<Self>) {
+        let mut d = cerrojo(&self.datos);
+        // Uno a la vez: la lista se conserva y no reemplaza a lo que espera.
+        if d.lista.is_some() && d.esperando() {
+            d.no_salio = Some(NoSale::Ocupado);
+            drop(d);
+            return self.avisar(None);
+        }
         // Se toma: un segundo toque no manda lo mismo otra vez.
-        let Some((lista, cosas, sigue)) = cerrojo(&self.datos).lista.take() else { return };
+        let Some((lista, cosas, sigue)) = d.lista.take() else { return };
+        drop(d);
         let salio = lista.oferta.as_ref().is_some_and(|o| self.sacar(Oferta::clone(o), cosas.clone(), sigue));
         if !salio {
             cerrojo(&self.datos).lista.get_or_insert((lista, cosas, sigue));
@@ -646,23 +798,23 @@ impl Traspaso {
         if d.preparando {
             return;
         }
+        if d.esperando() {
+            d.no_salio = Some(NoSale::Ocupado);
+            drop(d);
+            return self.avisar(None);
+        }
         let faltan = por_repetir(&v);
         let Some(s) = d.salida.as_ref().filter(|s| s.n == v.n && faltan > 0) else { return };
         let ya = v.resultados.iter().filter(|r| **r == Some(Resultado::Guardado)).count();
         let cerrados = v.resultados.iter().filter(|r| !falta(**r)).count();
-        let sigue = Sigue { par: v.par, antes: (s.antes.0 + ya, s.antes.1 + cerrados) };
+        let sigue = Sigue { par: v.par, antes: (s.antes.0 + ya, s.antes.1 + cerrados), espera: false };
         let resto: Vec<Cosa> = s.cosas.iter().zip(&v.resultados).filter(|(_, r)| falta(**r)).map(|(c, _)| c.clone()).collect();
-        let de_archivos = matches!(*v.oferta, Oferta::Archivos(_));
-        (d.preparando, d.no_salio) = (true, None);
+        (d.preparando, d.para, d.no_salio) = (true, Some(v.par), None);
         let tanda = d.tanda;
         drop(d);
         self.avisar(None);
         self.aparte(move |yo| {
-            let armado = if de_archivos {
-                Armado::medir(resto, false)
-            } else {
-                Armado { oferta: Some(Oferta::clone(&v.oferta)), ..Armado::default() }
-            };
+            let armado = medir_otra_vez(&v.oferta, resto);
             let mut d = cerrojo(&yo.datos);
             // Entretanto pidió otra cosa, o lo descartó.
             if d.tanda != tanda {
@@ -686,19 +838,35 @@ impl Traspaso {
         });
     }
 
-    /// `false` si no se pudo ofrecer; por qué queda anotado.
+    /// `false` si no se pudo ofrecer ni se queda esperando; por qué queda anotado.
     fn sacar(self: &Arc<Self>, oferta: Oferta, cosas: Vec<Cosa>, sigue: Option<Sigue>) -> bool {
-        let hecho = self.envios.ofrecer_a(sigue.map(|s| s.par), oferta);
-        let mut d = cerrojo(&self.datos);
-        d.no_salio = hecho.err();
-        let Ok(n) = hecho else { return false };
+        match (self.envios.ofrecer_a(sigue.map(|s| s.par), oferta.clone()), sigue) {
+            (Ok(n), _) => self.salio(n, cosas, sigue.map_or((0, 0), |s| s.antes)),
+            (Err(NoSale::SinConexion), Some(Sigue { par, espera: true, .. })) => self.que_espere(par, oferta, cosas),
+            // Recién conectado aún no dijo qué es: al decirlo, sale o se sabe que no puede.
+            (Err(NoSale::NoSabe), Some(Sigue { par, espera: true, .. })) if !self.envios.dijo_que_no() => {
+                self.que_espere(par, oferta, cosas);
+            }
+            (Err(por), _) => {
+                cerrojo(&self.datos).no_salio = Some(por);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Ya se ofreció con ese número: le toca al disco.
+    fn salio(self: &Arc<Self>, n: u32, cosas: Vec<Cosa>, antes: (usize, usize)) {
         let cosas = Arc::new(cosas);
-        d.salida = Some(Salida { n, cosas: cosas.clone(), antes: sigue.map_or((0, 0), |s| s.antes) });
+        let mut d = cerrojo(&self.datos);
+        d.no_salio = None;
+        // Lo que venció ya no se dice: volvería a salir cuando este acabara.
+        d.espera.take_if(|e| e.como == Como::Vencio);
+        d.salida = Some(Salida { n, cosas: cosas.clone(), antes });
         drop(d);
         if !cosas.is_empty() {
             self.aparte(move |yo| yo.disco(n, &cosas));
         }
-        true
     }
 
     /// Lo que le toca al disco de un envío, hasta que acabe. Los archivos que salen
@@ -718,14 +886,165 @@ impl Traspaso {
         }
     }
 
+    // ---- Lo que espera ----
+
+    /// El celular dijo qué es (`None`, una app de antes): si lo esperaban, sale ya. Lo
+    /// llama la red.
+    pub(crate) fn equipo(self: &Arc<Self>, equipo: Option<Equipo>) {
+        self.envios.equipo(equipo);
+        let mut d = cerrojo(&self.datos);
+        // Lo primero: una PC que despierta tarde no envía.
+        let cambia = self.vencer(&mut d, plataforma::relojes().0) || self.no_sabe(&mut d);
+        let toca = self.le_toca(&mut d);
+        drop(d);
+        self.intentar(toca);
+        if cambia {
+            self.avisar(None);
+        }
+    }
+
+    /// Con el reloj de cada segundo: si venció, o si toca ofrecerlo otra vez. `ahora`,
+    /// según el que también cuenta con la PC dormida.
+    pub(crate) fn mirar_espera(self: &Arc<Self>, ahora: Duration) {
+        let mut d = cerrojo(&self.datos);
+        // Pudo decirlo justo antes de que algo se quedara esperándolo.
+        let cambia = self.vencer(&mut d, ahora) || self.no_sabe(&mut d);
+        let puede = d.espera.as_ref().is_some_and(|e| ahora >= e.no_antes);
+        let toca = if puede { self.le_toca(&mut d) } else { None };
+        drop(d);
+        self.intentar(toca);
+        if cambia {
+            self.avisar(None);
+        }
+    }
+
+    /// Se olvidó ese celular: lo que lo esperaba y lo que se preparaba para él, también.
+    pub(crate) fn olvidar(&self, huella: &Huella) {
+        let mut d = cerrojo(&self.datos);
+        d.espera.take_if(|e| e.par == *huella);
+        if d.para == Some(*huella) {
+            d.descartar();
+        }
+    }
+
+    /// Lo que se soltó sin conexión se queda hasta que entre su celular.
+    fn que_espere(&self, par: Huella, oferta: Oferta, cosas: Vec<Cosa>) {
+        // Lo que acabó antes deja su sitio en el pie.
+        let acabado = self.envios.ver().filter(|v| matches!(v.fase, Fase::Fin(_))).map(|v| v.n);
+        if let Some(n) = acabado {
+            self.envios.visto(n);
+        }
+        let mut d = cerrojo(&self.datos);
+        d.salida.take_if(|s| Some(s.n) == acabado);
+        d.esperas += 1;
+        let (tanda, hasta) = (d.esperas, plataforma::relojes().0 + ESPERA);
+        let (no_antes, conectado, como) = (Duration::ZERO, false, Como::Espera);
+        d.espera = Some(Espera { tanda, par, oferta, cosas, hasta, no_antes, conectado, como });
+        d.no_salio = None;
+    }
+
+    /// Si el celular al que espera algo está dentro y no sabe recibirlo: ya no lo espera.
+    fn no_sabe(&self, d: &mut Datos) -> bool {
+        let suya = d.esperando() && d.espera.as_ref().map(|e| e.par) == self.envios.conectado();
+        if !suya || !self.envios.dijo_que_no() {
+            return false;
+        }
+        (d.espera, d.no_salio) = (None, Some(NoSale::NoSabe));
+        true
+    }
+
+    /// Si pasaron los 10 minutos. Con la pregunta ya en el celular no la cortan.
+    fn vencer(&self, d: &mut Datos, ahora: Duration) -> bool {
+        let Some(e) = d.espera.as_mut().filter(|e| e.como != Como::Vencio && ahora >= e.hasta) else { return false };
+        let suyo = |v: &envios::Vista| v.sale && v.par == e.par && !matches!(v.fase, Fase::Fin(_));
+        if e.como == Como::Ofrece && self.envios.ver().is_some_and(|v| suyo(&v)) {
+            return false;
+        }
+        e.conectado |= self.envios.conectado() == Some(e.par);
+        e.como = Como::Vencio;
+        true
+    }
+
+    /// Si lo que espera ya puede salir, su tanda, y queda anotado que se le ofrece: la
+    /// respuesta de la red puede llegar antes de que se acabe de ofrecer.
+    fn le_toca(&self, d: &mut Datos) -> Option<u64> {
+        // Ocuparía su sitio en el pie, con su «Copiar».
+        if self.envios.ver().is_some_and(|v| d.recien_llegado(&v)) {
+            return None;
+        }
+        let e = d.espera.as_mut().filter(|e| e.como == Como::Espera)?;
+        if self.envios.conectado() != Some(e.par) || self.envios.puede_enviar().is_err() {
+            return None;
+        }
+        e.como = Como::Ofrece;
+        Some(e.tanda)
+    }
+
+    /// Lo mide otra vez, en su hilo, y lo ofrece.
+    fn intentar(self: &Arc<Self>, tanda: Option<u64>) {
+        let Some(tanda) = tanda else { return };
+        self.aparte(move |yo| {
+            let d = cerrojo(&yo.datos);
+            let Some(e) = d.espera.as_ref().filter(|e| e.tanda == tanda) else { return };
+            let (oferta, cosas) = (e.oferta.clone(), e.cosas.clone());
+            drop(d);
+            yo.sacar_lo_que_espera(tanda, medir_otra_vez(&oferta, cosas));
+        });
+    }
+
+    /// Medir pudo tardar: se mira una vez si sigue en pie, justo antes de ofrecerlo. Lo
+    /// que se quite después ya es un envío, con su × en el pie.
+    fn sacar_lo_que_espera(self: &Arc<Self>, tanda: u64, armado: Armado) {
+        let mut d = cerrojo(&self.datos);
+        let vencio = self.vencer(&mut d, plataforma::relojes().0);
+        let Some(par) = d.espera.as_ref().filter(|e| e.tanda == tanda && e.como == Como::Ofrece).map(|e| e.par) else {
+            drop(d);
+            if vencio {
+                self.avisar(None);
+            }
+            return;
+        };
+        let Some(oferta) = armado.oferta.clone() else {
+            // No queda ninguno que leer.
+            d.espera = None;
+            d.lista.get_or_insert(armado.en_lista(None));
+            drop(d);
+            return self.avisar(None);
+        };
+        drop(d);
+        match self.envios.ofrecer_a(Some(par), oferta) {
+            // Los que ya no están se cuentan como que no llegaron.
+            Ok(n) => self.salio(n, armado.cosas, (0, armado.fuera.len())),
+            Err(por) => {
+                let mut d = cerrojo(&self.datos);
+                let suya = d.espera.as_mut().filter(|e| e.tanda == tanda && e.como == Como::Ofrece);
+                match (suya, por) {
+                    (Some(_), NoSale::NoValida) => (d.espera, d.no_salio) = (None, Some(por)),
+                    // Se fue mientras se medía, o empezó a llegar algo.
+                    (Some(e), _) => e.como = Como::Espera,
+                    (None, _) => {}
+                }
+            }
+        }
+        self.avisar(None);
+    }
+
     // ---- La persona ----
 
+    /// Igual que [`Traspaso::hacer_para`], para lo que no va a ningún celular.
     pub(crate) fn hacer(self: &Arc<Self>, que: Pide) {
+        self.hacer_para(None, que);
+    }
+
+    /// `ultimo`: para quién es si no hay ninguno conectado.
+    pub(crate) fn hacer_para(self: &Arc<Self>, ultimo: Option<Huella>, que: Pide) {
         match que {
-            Pide::Archivos(rutas) => self.preparar(false, move || Copiado::Archivos(rutas)),
+            Pide::Archivos(rutas) => {
+                self.preparar_para(self.envios.conectado().or(ultimo), false, move || Copiado::Archivos(rutas));
+            }
             Pide::Elegir(duena) => {
                 // Eligiendo puede pasar un buen rato, y entrar otro celular.
-                let (yo, para) = (self.clone(), self.envios.conectado());
+                let (yo, para) = (self.clone(), self.envios.conectado().or(ultimo));
                 selector::elegir(duena, move |rutas| {
                     // Vacío: cerró sin elegir.
                     if !rutas.is_empty() {
@@ -736,10 +1055,7 @@ impl Traspaso {
             Pide::LoCopiado => self.preparar(true, portapapeles::leer),
             Pide::Ofrecer => self.ofrecer(),
             Pide::Descartar => {
-                let mut d = cerrojo(&self.datos);
-                d.tanda += 1;
-                (d.preparando, d.lista, d.no_salio) = (false, None, None);
-                drop(d);
+                cerrojo(&self.datos).descartar();
                 self.avisar(None);
             }
             Pide::Repetir => self.repetir(),
@@ -763,7 +1079,39 @@ impl Traspaso {
                     plataforma::mostrar(&carpeta);
                 }
             }),
+            Pide::Copiar(n) => self.copiar(n),
+            Pide::OtraEspera => {
+                let ahora = plataforma::relojes().0;
+                let mut d = cerrojo(&self.datos);
+                d.esperas += 1;
+                let tanda = d.esperas;
+                if let Some(e) = d.espera.as_mut().filter(|e| e.como == Como::Vencio) {
+                    (e.tanda, e.hasta, e.no_antes) = (tanda, ahora + ESPERA, Duration::ZERO);
+                    (e.conectado, e.como) = (false, Como::Espera);
+                }
+                drop(d);
+                self.mirar_espera(ahora);
+                self.avisar(None);
+            }
+            Pide::OlvidarEspera => {
+                cerrojo(&self.datos).espera = None;
+                self.avisar(None);
+            }
         }
+    }
+
+    /// Deja copiados los que se guardaron en ese envío y siguen en la carpeta.
+    fn copiar(self: &Arc<Self>, n: u32) {
+        let suyo = |e: &EnMarcha| e.envio.n == n && matches!(e.envio.fase, Fase::Fin(_)) && e.se_copia();
+        let Some(e) = self.ver().envio.filter(suyo) else { return };
+        self.aparte(move |yo| {
+            let carpeta = (yo.sistema.carpeta)();
+            let rutas = carpeta.iter().flat_map(|c| e.guardados().map(|nombre| c.join(nombre)));
+            let rutas: Vec<PathBuf> = rutas.filter(|r| r.is_file()).collect();
+            let bien = !rutas.is_empty() && (yo.sistema.copiar)(&rutas);
+            cerrojo(&yo.datos).copiado = Some((n, bien));
+            yo.avisar(None);
+        });
     }
 
     /// Solo lo que se enseña como texto: ni un enlace ni una clave van al disco.
@@ -790,7 +1138,9 @@ impl Traspaso {
     pub(crate) fn ver(&self) -> Vista {
         let (v, no_se_puede) = (self.envios.ver(), self.envios.puede_enviar().err());
         let d = cerrojo(&self.datos);
+        let no_se_puede = if d.esperando() { Some(NoSale::Ocupado) } else { no_se_puede };
         let texto_sin_guardar = d.sin_guardar.is_some() && d.sin_guardar == v.as_ref().map(|v| v.n);
+        let copiado = d.copiado.filter(|(n, _)| v.as_ref().is_some_and(|v| v.n == *n)).map(|(_, bien)| bien);
         let envio = v.map(|v| {
             let desde = d.fase.filter(|(n, fase, _)| (*n, *fase) == (v.n, v.fase)).map(|(_, _, desde)| desde);
             let para_contestar = (v.fase == Fase::Preguntando)
@@ -801,13 +1151,18 @@ impl Traspaso {
             EnMarcha { para_contestar, nombres, antes: salida.map_or((0, 0), |s| s.antes), por_repetir, envio: v }
         });
         let lista = d.lista.as_ref().map(|(lista, ..)| lista.clone());
-        Vista { no_se_puede, preparando: d.preparando, lista, no_salio: d.no_salio, envio, texto_sin_guardar }
+        let pinta = |e: &Espera| EnEspera { par: e.par, vencido: e.como == Como::Vencio, conectado: e.conectado };
+        let espera = d.espera.as_ref().map(pinta);
+        let (preparando, no_salio) = (d.preparando, d.no_salio);
+        Vista { no_se_puede, preparando, lista, no_salio, envio, texto_sin_guardar, copiado, espera }
     }
 
     // ---- El cierre ----
 
-    /// Corta lo que haya en marcha. El otro equipo se entera si aún hay conexión.
+    /// Corta lo que haya en marcha y olvida lo que espera. El otro equipo se entera si
+    /// aún hay conexión.
     pub(crate) fn cortar(&self) {
+        cerrojo(&self.datos).espera = None;
         if let Some(v) = self.envios.ver() {
             self.envios.cancelar(v.n);
         }
@@ -847,6 +1202,8 @@ enum Momento {
     Pregunta,
     ALaVista,
     Fin(Final),
+    /// Lo que esperaba; su número es 0, que no es de ningún envío.
+    Vencio,
 }
 
 /// Lo que ya se avisó, para decirlo una sola vez.
@@ -870,12 +1227,15 @@ impl Avisado {
             };
             Some((e.envio.n, momento))
         });
+        let vencido = v.envio.espera.filter(|e| envio.is_none() && e.vencido);
+        let ahora = ahora.or(vencido.map(|_| (0, Momento::Vencio)));
         if self.dicho == ahora && !(delante && self.puesto) {
             return Toca::Nada;
         }
         self.dicho = ahora;
-        let texto = envio.zip(ahora).filter(|_| !delante).and_then(|(e, (_, m))| {
-            aviso(e, m, v.nombre_de(&e.envio.par), idioma)
+        let texto = ahora.filter(|_| !delante).and_then(|(_, m)| match envio {
+            Some(e) => aviso(e, m, v.nombre_de(&e.envio.par), idioma),
+            None => vencido.map(|e| (como_vencio(e, idioma).into(), para_verlo(idioma))),
         });
         match texto {
             Some((titulo, que)) => {
@@ -889,11 +1249,17 @@ impl Avisado {
     }
 }
 
+fn para_verlo(idioma: Idioma) -> &'static str {
+    if idioma == Idioma::Es { "Haz clic para verlo." } else { "Click to see it." }
+}
+
 fn aviso(e: &EnMarcha, momento: Momento, de: &str, idioma: Idioma) -> Option<(String, &'static str)> {
     let en = |es: &'static str, en: &'static str| if idioma == Idioma::Es { es } else { en };
     let que = cosas(&e.envio.oferta, AQUI, idioma);
-    let ver = en("Haz clic para verlo.", "Click to see it.");
+    let ver = para_verlo(idioma);
     match momento {
+        // No es de ningún envío.
+        Momento::Vencio => None,
         Momento::Pregunta => {
             let titulo = format!("{de} {} {que}", en("quiere enviarte", "wants to send you"));
             Some((titulo, en("Haz clic para responder. Tienes 1 minuto.", "Click to answer. You have 1 minute.")))

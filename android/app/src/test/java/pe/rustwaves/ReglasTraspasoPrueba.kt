@@ -39,6 +39,15 @@ private fun nombres() {
     espero("no queda un espacio donde se cortó", corte == "a".repeat(195) + ".jpg" && limpio(corte) == corte)
 }
 
+private fun redes() {
+    val red = ReglasTraspaso::red
+    espero("una barra es parte del nombre", red("Casa/5G") == "Casa/5G" && red("a\\b") == "a\\b")
+    espero("sin invisibles ni lo que da la vuelta al texto", red(" Ca\u202Es\u200Ba\u0000 \n") == "Casa")
+    espero("sin nombre, vacío", red(null) == "" && red(" \u200B") == "")
+    espero("hasta 32 bytes, por letras enteras", red("🎂".repeat(9)) == "🎂".repeat(8) && red("a" + "🎂".repeat(9)) == "a" + "🎂".repeat(7))
+    espero("no queda un espacio donde se cortó", red("a".repeat(31) + " b") == "a".repeat(31))
+}
+
 private fun finales() {
     val final = ReglasTraspaso::finalDe
     espero("tras el último punto y en minúsculas", final("Playa.tar.GZ") == "gz")
@@ -81,6 +90,7 @@ fun main() {
     toques()
     autoridades()
     nombres()
+    redes()
     finales()
     repetidos()
     topes()

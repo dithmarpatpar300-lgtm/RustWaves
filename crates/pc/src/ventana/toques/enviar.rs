@@ -11,6 +11,8 @@ use super::*;
 use crate::envio::{Captura as Imagen, EnMarcha, Fuera, Lista, Pide as PideEnvio, PorQue};
 use crate::plataforma::Copiado;
 
+mod espera;
+
 #[derive(Debug)]
 struct Soltado(PathBuf);
 
@@ -24,26 +26,26 @@ impl DroppedFile for Soltado {
     }
 }
 
-fn archivos(cuales: &[(&str, u64)]) -> Oferta {
+pub(super) fn archivos(cuales: &[(&str, u64)]) -> Oferta {
     Oferta::Archivos(cuales.iter().map(|(n, t)| Suyo { nombre: (*n).into(), tamano: *t }).collect())
 }
 
-fn texto(que: &str, privado: bool) -> Oferta {
+pub(super) fn texto(que: &str, privado: bool) -> Oferta {
     Oferta::Texto { texto: que.into(), privado }
 }
 
-const FOTOS: [(&str, u64); 3] = [("Playa.jpg", 4_200_000), ("Recibo.jpg", 3_100_000), ("Pizarra.jpg", 5_100_000)];
+pub(super) const FOTOS:[(&str, u64); 3] = [("Playa.jpg", 4_200_000), ("Recibo.jpg", 3_100_000), ("Pizarra.jpg", 5_100_000)];
 
-fn lista(oferta: Oferta) -> Lista {
+pub(super) fn lista(oferta: Oferta) -> Lista {
     Lista { oferta: Some(Arc::new(oferta)), ..Lista::default() }
 }
 
-fn fuera(nombre: &str, por: PorQue) -> Fuera {
+pub(super) fn fuera(nombre: &str, por: PorQue) -> Fuera {
     Fuera { nombre: nombre.into(), por }
 }
 
 /// Un envío de tres fotos.
-fn envio(par: Huella, sale: bool, fase: Fase) -> EnMarcha {
+pub(super) fn envio(par: Huella, sale: bool, fase: Fase) -> EnMarcha {
     let envio = envios::Vista {
         n: 7,
         par,
@@ -81,7 +83,7 @@ fn con_lista(suya: Lista) -> Mesa {
 }
 
 /// Lo que se le pidió a «Enviar», en palabras.
-fn pedido(mesa: &Mesa) -> Vec<String> {
+pub(super) fn pedido(mesa: &Mesa) -> Vec<String> {
     let dice = |orden: Orden| match orden {
         Orden::Envio(PideEnvio::Archivos(rutas)) => format!("archivos {}", rutas.len()),
         Orden::Envio(PideEnvio::Elegir(_)) => "elegir".into(),
@@ -92,20 +94,23 @@ fn pedido(mesa: &Mesa) -> Vec<String> {
         Orden::Envio(PideEnvio::Cancelar(n)) => format!("cancelar {n}"),
         Orden::Envio(PideEnvio::Visto(n)) => format!("visto {n}"),
         Orden::Envio(PideEnvio::VerDescargas) => "descargas".into(),
+        Orden::Envio(PideEnvio::Copiar(n)) => format!("copiar {n}"),
+        Orden::Envio(PideEnvio::OtraEspera) => "otra espera".into(),
+        Orden::Envio(PideEnvio::OlvidarEspera) => "olvidar espera".into(),
         Orden::Invitar => "invitar".into(),
         _ => "otra".into(),
     };
     mesa.mandado().into_iter().map(dice).collect()
 }
 
-fn soltar(mesa: &mut Mesa, rutas: &[&str]) {
+pub(super) fn soltar(mesa: &mut Mesa, rutas: &[&str]) {
     let mut entrada = mesa.entrada(Vec::new());
     entrada.dropped_files = rutas.iter().map(|r| Arc::new(Soltado(r.into())) as _).collect();
     mesa.dibujar(entrada);
 }
 
 /// Ctrl + V como llega de Windows, con `leer` de portapapeles.
-fn pegar(mesa: &mut Mesa, leer: fn() -> Copiado) {
+pub(super) fn pegar(mesa: &mut Mesa, leer: fn() -> Copiado) {
     let tecla = Event::Key {
         key: Key::V,
         physical_key: None,
@@ -119,7 +124,7 @@ fn pegar(mesa: &mut Mesa, leer: fn() -> Copiado) {
 }
 
 /// Lo que se lee en el pie, de izquierda a derecha.
-fn pie(mesa: &mut Mesa) -> Vec<String> {
+pub(super) fn pie(mesa: &mut Mesa) -> Vec<String> {
     let mut suyo = mesa.escrito();
     suyo.retain(|(que, caja)| !que.is_empty() && caja.min.x > 472.0 && caja.center().y > 452.0);
     suyo.sort_by(|a, b| a.1.min.x.total_cmp(&b.1.min.x));
@@ -187,7 +192,15 @@ fn sin_poder_enviar_se_dice_por_que_y_no_se_pide_nada() {
         (NoSale::NoSabe, "Actualiza RustWaves en tu celular"),
         (NoSale::Ocupado, "Espera a que termine este envío"),
     ] {
-        let (mut mesa, _) = Mesa::con(|v| v.envio.no_se_puede = Some(por));
+        let (mut mesa, _) = Mesa::con(|v| {
+            v.envio.no_se_puede = Some(por);
+            // Con uno emparejado, lo que se suelte lo espera.
+            if por == NoSale::SinConexion {
+                (v.huella, v.conocidos, v.conexion) = (None, Vec::new(), Conexion::Esperando);
+            }
+            // Una app de antes. Mientras no se sepa, lo que se suelte se queda.
+            v.equipo = Some(None);
+        });
         mesa.tocar_texto("Enviar al celular");
         assert_eq!(pie(&mut mesa), [dice]);
         soltar(&mut mesa, &["C:/Playa.jpg"]);
@@ -574,19 +587,28 @@ fn cada_final_dice_lo_que_paso() {
     use Final::{Cancelado, Contesto as Dijo, Corte as Cortado, Fallo, Listo, SinAvance};
     use Resultado as R;
     let g = Some(R::Guardado);
+    // En Linux no hay con qué copiar.
+    let segun = |windows, linux| if cfg!(windows) { windows } else { linux };
+    let guardado = segun("Guardado|Copiar|Mostrar", "Guardado en Descargas|Mostrar");
+    let saved = segun("Saved|Copy|Show", "Saved to Downloads|Show");
+    let dos = segun("Llegaron 2 de 3|Copiar|Mostrar", "Llegaron 2 de 3|Mostrar");
+    let two = segun("2 of 3 arrived|Copy|Show", "2 of 3 arrived|Show");
+    let una = segun("Llegó 1 de 3|Copiar|Mostrar", "Llegó 1 de 3|Mostrar");
+    let one = segun("1 of 3 arrived|Copy|Show", "1 of 3 arrived|Show");
     type Caso = (bool, Final, [Option<R>; 3], usize, &'static str, &'static str, Option<&'static str>);
     let casos: Vec<Caso> = vec![
         (true, Listo, [g; 3], 0, "Llegó a tu celular", "It reached your phone", None),
-        (false, Listo, [g; 3], 0, "Guardado en Descargas|Mostrar", "Saved to Downloads|Show", Some("descargas")),
+        (false, Listo, [g; 3], 0, guardado, saved, Some("descargas")),
         (true, Listo, [g, g, Some(R::Fallo)], 1, "Llegaron 2 de 3|Enviar el resto", "2 of 3 arrived|Send the rest", Some("repetir")),
-        (false, Listo, [g, Some(R::NoSeLeyo), None], 0, "Llegó 1 de 3|Mostrar", "1 of 3 arrived|Show", Some("descargas")),
+        (false, Listo, [g, Some(R::NoSeLeyo), None], 0, una, one, Some("descargas")),
         (false, Listo, [Some(R::Antivirus); 3], 0, "Tu antivirus lo quitó", "Your antivirus removed it", None),
         (false, Listo, [Some(R::SinProteger); 3], 0, "No se pudo proteger. Se borró", "Couldn't protect it. Deleted", None),
         (false, Listo, [Some(R::NoLoDejo); 3], 0, "Windows no dejó guardarlo", "Windows didn't let it be saved", None),
         (false, Listo, [Some(R::SinEspacio); 3], 0, "No hay espacio en la PC", "Your PC is out of space", None),
         (true, Listo, [Some(R::NoSeLeyo); 3], 3, "No se pudo leer Playa.jpg|Otra vez", "Couldn't read Playa.jpg|Try again", Some("repetir")),
         (true, Listo, [g, g, Some(R::NoAceptado)], 0, "Llegaron 2 de 3", "2 of 3 arrived", None),
-        (false, Listo, [g, g, Some(R::NoAceptado)], 0, "Llegaron 2 de 3|Mostrar", "2 of 3 arrived|Show", Some("descargas")),
+        (false, Listo, [g, g, Some(R::NoAceptado)], 0, dos, two, Some("descargas")),
+        (false, Cortado(None), [g, g, None], 0, dos, two, Some("descargas")),
         (true, Dijo(Contesto::Rechazado), [None; 3], 0, "Tu celular no lo aceptó", "Your phone didn't accept it", None),
         (true, Dijo(Contesto::NadieContesto), [None; 3], 3, "Nadie contestó en tu celular|Otra vez", "Nobody answered on your phone|Try again", Some("repetir")),
         (true, Dijo(Contesto::SinEspacio(9)), [None; 3], 0, "No hay espacio en tu celular", "Your phone is out of space", None),
@@ -609,9 +631,13 @@ fn cada_final_dice_lo_que_paso() {
             assert_eq!(pie(&mut mesa).join("|"), dice);
             sin_montarse(&mut mesa, dice);
             assert!(pedido(&mesa).is_empty(), "{dice}");
-            let Some((_, enlace)) = dice.split_once('|') else { continue };
-            mesa.tocar_texto(enlace);
-            assert_eq!(pedido(&mesa).first().map(String::as_str), pide, "{dice}");
+            for (i, accion) in dice.split('|').skip(1).enumerate() {
+                let pide = if ["Copiar", "Copy"].contains(&accion) { Some("copiar 7") } else { pide };
+                // Por su sitio: «Copiar» también se lee junto al nombre del cable, y ese copia de verdad.
+                let suya = mesa.ctx.read_response(Id::unique(format!("pie-enlace{i}"))).expect("la acción").rect.center();
+                mesa.tocar(suya.x, suya.y);
+                assert_eq!(pedido(&mesa).first().map(String::as_str), pide, "{dice}: {accion}");
+            }
         }
     }
     // Un enlace o un texto no llevan archivos que contar.
@@ -637,28 +663,52 @@ fn con_cualquier_letra_el_pie_cabe() {
     }
     let en_pausa = Fase::Fin(Final::Contesto(Contesto::EnPausa(60)));
     let no_a_la_vista = Fase::Fin(Final::Contesto(Contesto::NoALaVista));
+    let listo = Some(Fase::Fin(Final::Listo));
+    let igual: fn(&mut EnMarcha) = |_| {};
+    let sin_otro: fn(&mut EnMarcha) = |e| e.nombres.clear();
+    let ancho: fn(&mut EnMarcha) = |e| _ = e.nombres.insert(0, "W".repeat(20) + ".pdf");
+    let algunos: fn(&mut EnMarcha) = |e| {
+        e.envio.oferta = Arc::new(archivos(&[("Playa.jpg", 9); 100]));
+        e.envio.resultados = vec![Some(Resultado::NoAceptado); 100];
+        e.envio.resultados[..62].fill(Some(Resultado::Guardado));
+    };
     let mut fallos = Vec::new();
     for (idioma, (letra, letras)) in [Idioma::Es, Idioma::En].into_iter().flat_map(|i| casos.iter().map(move |c| (i, c))) {
-        for (sale, fase) in [
-            (true, None),
-            (true, Some(Fase::Pasando(0))),
-            (false, Some(Fase::Pasando(2))),
-            (true, Some(en_pausa)),
-            (true, Some(no_a_la_vista)),
-            (false, Some(Fase::Fin(Final::Listo))),
-        ] {
+        for (sale, fase, cambiar, copiado, espera) in [
+            (true, None, igual, None),
+            (true, Some(Fase::Pasando(0)), igual, None),
+            (false, Some(Fase::Pasando(2)), igual, None),
+            (true, Some(en_pausa), igual, None),
+            (true, Some(no_a_la_vista), igual, None),
+            (false, listo, igual, None),
+            (false, listo, ancho, None),
+            (false, listo, sin_otro, None),
+            (false, listo, algunos, None),
+            (false, listo, igual, Some(true)),
+            (false, listo, igual, Some(false)),
+        ]
+        .into_iter()
+        .map(|(sale, fase, cambiar, copiado)| (sale, fase, cambiar, copiado, None))
+        .chain(espera::CASOS.map(|que| (true, listo, igual, None, Some(que))))
+        {
             let mut mesa = con_envio(idioma, sale, fase.unwrap_or(Fase::Preguntando), |e| {
                 (e.envio.lento, e.por_repetir) = (true, if sale { 3 } else { 0 });
                 e.envio.oferta = Arc::new(archivos(&[("Presupuesto de la obra de la casa.pdf", 9)]));
                 (e.envio.aceptados, e.envio.resultados) = (1, vec![Some(Resultado::Guardado)]);
                 e.nombres.insert(0, "Presupuesto de la obra de la casa (2).pdf".into());
+                cambiar(e);
             });
             if fase.is_none() {
                 mesa.vista.borrow_mut().envio.envio = None;
             }
+            if let Some(poner) = espera {
+                mesa.vista.borrow_mut().envio.envio = None;
+                poner(&mut mesa.vista.borrow_mut());
+            }
+            mesa.vista.borrow_mut().envio.copiado = copiado;
             mesa.ventana.ajustes = Ajustes { letras: *letras, ..Ajustes::de_fabrica(idioma) };
             mesa.asentar();
-            let donde = format!("{letra} {idioma:?} {fase:?}");
+            let donde = format!("{letra} {idioma:?} {}", if espera.is_some() { "espera".into() } else { format!("{fase:?}") });
             let escrito = mesa.escrito();
             let suyo: Vec<_> =
                 escrito.iter().filter(|(que, c)| !que.is_empty() && c.min.x > 472.0 && c.center().y > 452.0).collect();
@@ -695,9 +745,130 @@ fn guardado_dice_con_que_nombre_quedo_y_si_es_un_programa() {
         });
         pie(&mut mesa).join("|")
     };
-    assert_eq!(de("Playa.jpg", Some("Playa (1).jpg")), "Guardado como Playa (1).jpg|Mostrar");
+    let copiar = if cfg!(windows) { "|Copiar" } else { "" };
+    // El nombre, siempre en su renglón.
+    assert_eq!(de("Playa.jpg", Some("Playa (1).jpg")), format!("Guardado como\nPlaya (1).jpg{copiar}|Mostrar"));
+    assert_eq!(de("fotos.zip", Some("fotos (1).zip")), "Guardado como\nfotos (1).zip|Mostrar");
+    assert_eq!(de("fotos.zip", None), "Guardado en Descargas|Mostrar");
     #[cfg(windows)]
     assert_eq!(de("ajustes.exe", None), "Programa guardado|Mostrar");
+}
+
+/// Uno que llegó entero a esta PC.
+fn guardado(idioma: Idioma, nombre: &str, otro: Option<&str>) -> Mesa {
+    con_envio(idioma, false, Fase::Fin(Final::Listo), |e| {
+        e.envio.oferta = Arc::new(archivos(&[(nombre, 100)]));
+        e.envio.resultados = vec![Some(Resultado::Guardado)];
+        e.nombres.extend(otro.map(|o| (0, o.to_string())));
+    })
+}
+
+/// Pasa ese tiempo sin tocar nada, con la ventana delante o no.
+fn pasan(mesa: &mut Mesa, segundos: f64, delante: bool) {
+    let hasta = mesa.reloj + segundos;
+    while mesa.reloj < hasta {
+        let entrada = RawInput { focused: delante, ..mesa.entrada(Vec::new()) };
+        mesa.dibujar(entrada);
+    }
+}
+
+#[test]
+fn un_nombre_largo_en_el_pie_ensena_su_final() {
+    let suyo = "Presupuesto de la obra de la casa (2).pdf";
+    let mut mesa = guardado(Idioma::Es, "Presupuesto de la obra de la casa.pdf", Some(suyo));
+    let dice = pie(&mut mesa).remove(0);
+    let nombre = dice.strip_prefix("Guardado como\n").expect("en dos renglones");
+    assert!(nombre.starts_with("Pres") && nombre.contains('…') && nombre.ends_with(" (2).pdf"), "{nombre}");
+}
+
+#[test]
+#[cfg(windows)]
+fn mostrar_junto_a_copiar_no_cierra_el_renglon() {
+    let mut mesa = guardado(Idioma::Es, "Playa.jpg", None);
+    mesa.tocar_texto("Mostrar");
+    assert_eq!(pedido(&mesa), ["descargas"]);
+    assert_eq!(pie(&mut mesa), ["Guardado", "Copiar", "Mostrar"]);
+    // Sola, lo cierra.
+    let mut mesa = guardado(Idioma::Es, "ajustes.exe", None);
+    mesa.tocar_texto("Mostrar");
+    assert_eq!(pedido(&mesa)[..2], ["descargas", "visto 7"]);
+}
+
+#[test]
+fn copiado_dura_lo_suyo_y_se_da_por_visto() {
+    for (idioma, dice) in
+        [(Idioma::Es, "Copiado. Pégalo con Ctrl + V"), (Idioma::En, "Copied. Paste it with Ctrl + V")]
+    {
+        let mut mesa = guardado(idioma, "Playa.jpg", None);
+        pasan(&mut mesa, 15.0, true);
+        mesa.vista.borrow_mut().envio.copiado = Some(true);
+        assert_eq!(pie(&mut mesa), [dice]);
+        // Sin la ventana delante, espera.
+        pasan(&mut mesa, 10.0, false);
+        pasan(&mut mesa, 5.0, true);
+        assert_eq!(pie(&mut mesa), [dice], "no hereda lo que ya había pasado");
+        assert!(pedido(&mesa).is_empty());
+        pasan(&mut mesa, 1.2, true);
+        assert_eq!(pedido(&mesa).first().map(String::as_str), Some("visto 7"));
+    }
+}
+
+#[test]
+fn si_no_se_pudo_copiar_otra_vez_lo_repite() {
+    for (idioma, dice) in [(Idioma::Es, ["No se pudo copiar", "Otra vez"]), (Idioma::En, ["Couldn't copy it", "Try again"])] {
+        let mut mesa = guardado(idioma, "Playa.jpg", None);
+        mesa.vista.borrow_mut().envio.copiado = Some(false);
+        assert_eq!(pie(&mut mesa), dice);
+        sin_montarse(&mut mesa, dice[0]);
+        pasan(&mut mesa, 15.0, true);
+        mesa.tocar_texto(dice[1]);
+        assert_eq!(pedido(&mesa), ["copiar 7"]);
+        // Sigue sin poderse: los 20 segundos empiezan de nuevo.
+        pasan(&mut mesa, 15.0, true);
+        assert!(pedido(&mesa).is_empty());
+        pasan(&mut mesa, 5.0, true);
+        assert_eq!(pedido(&mesa).first().map(String::as_str), Some("visto 7"));
+    }
+}
+
+#[test]
+#[cfg(windows)]
+fn a_copiar_se_llega_antes_que_a_mostrar_con_el_teclado() {
+    let mut mesa = guardado(Idioma::Es, "Playa.jpg", None);
+    mesa.tabular_hasta("pie-enlace0");
+    assert!(!mesa.pasados.contains(&Id::unique("pie-enlace1")), "«Mostrar» va después");
+    assert!(mesa.aro().is_some());
+    mesa.tecla(Key::Enter);
+    assert_eq!(pedido(&mesa), ["copiar 7"]);
+    mesa.tecla(Key::Tab);
+    assert!(mesa.enfocado("pie-enlace1") && mesa.aro().is_some());
+}
+
+/// De «Guardado» a «Copiado» en 0,2 segundos, solo si Windows anima.
+#[test]
+fn copiado_aparece_poco_a_poco() {
+    let mut mesa = guardado(Idioma::Es, "Playa.jpg", None);
+    mesa.asentar();
+    let mut color = |copiado| {
+        mesa.vista.borrow_mut().envio.copiado = copiado;
+        let entrada = mesa.entrada(Vec::new());
+        let ventana = &mut mesa.ventana;
+        let mut salida = mesa.ctx.run_ui(entrada, |ui| ventana.dibujar(ui));
+        salida.textures_delta.clear();
+        salida.shapes.iter().find_map(|c| match &c.shape {
+            Shape::Text(t) if ["Guardado", "Guardado en Descargas", "Copiado. Pégalo con Ctrl + V"].contains(&t.galley.text()) => {
+                Some(t.fallback_color)
+            }
+            _ => None,
+        })
+    };
+    assert_eq!(color(None), Some(piezas::TEXTO));
+    let entrando = color(Some(true));
+    assert_eq!(entrando != Some(piezas::TEXTO), crate::plataforma::animaciones(), "{entrando:?}");
+    for _ in 0..5 {
+        color(Some(true));
+    }
+    assert_eq!(color(Some(true)), Some(piezas::TEXTO));
 }
 
 #[test]

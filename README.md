@@ -150,12 +150,15 @@ Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm
 </p>
 
 - **From the phone:** tap the disc next to your PC and, under **Files and links**, pick photos, files, a photo you take right there or **What I copied**. From another app too, with **Share** › RustWaves.
+- **Scan a code:** in that same list, scan a QR code or a barcode with the phone and send what it says to the PC. From a Wi-Fi code only the password goes, hidden. Scanning a code never opens anything or pairs.
 - **From the PC:** press **Send to phone**, drag onto the window or press Ctrl + V, also with a screenshot. On Windows, from the menu of the icon next to the clock as well.
-- **Whoever receives decides:** no file is saved without **Accept**, and there are 60 s to do it. It goes to **Downloads › RustWaves**, without replacing another, and RustWaves never opens it by itself.
+- **With your own keys, on Windows:** choose them in Settings › **Keyboard shortcut** and send what you copied from any program. It always shows you what is about to go out before sending it.
+- **Phone not connected?** What you drag or pick waits for it for 10 minutes and goes out when you open RustWaves on it. One transfer waits at a time and, if you close RustWaves on the PC, it is forgotten.
+- **Whoever receives decides:** no file is saved without **Accept**, and there are 60 s to do it. It goes to **Downloads › RustWaves**, without replacing another, and RustWaves never opens it by itself. On Windows, **Copy** leaves photos, videos, music, PDFs and documents ready to paste.
 - **Programs** go through too, with a separate warning. So does a type of file RustWaves does not know. Shortcuts do not go through.
 - **A link or a short text** does not ask: it shows on the other device, and you decide whether to open or copy it. It is not saved.
 - **The sound goes first:** if voice or music is passing at the same time, the file goes slower.
-- Up to 100 files at a time, 2 GB each and 4 GB in total. Both need 0.7.0 or later.
+- Up to 100 files at a time, 2 GB each and 4 GB in total. Both need 0.7.0 or later; what is new in 0.8.0 only asks you to update the side where you use it.
 
 > [!NOTE]
 > This is not the same as **Send**, above the speaker button: that one sends [the phone's sound](#your-phones-sound-on-the-pc).
@@ -217,7 +220,7 @@ The island can never turn the microphone on. The two apps talk inside your PC, w
 | 🔋 **Batteries** | The phone's, its headphones' and its watch's show on the PC. On Windows it warns if the phone or the headphones are low while you use them. A laptop's shows on the phone |
 | 🌙 **Screen off** | Keeps sending, with a persistent notification to mute |
 | 🕒 **Next to the clock** | On Windows, the X hides it and the sound goes on; its icon has a menu |
-| ⌨️ **Shortcut** | Ctrl + Alt + M mutes you from any Windows program. It comes turned off: turn it on, or change the keys, in Settings › **Keyboard shortcut** |
+| ⌨️ **Shortcut** | Ctrl + Alt + M mutes you from any Windows program. It comes turned off: turn it on, or change the keys, in Settings › **Keyboard shortcut**. Right there you choose other keys to send what you copied to the phone |
 | ⚡ **Quick button** | Turns the microphone on from Android's quick settings, without looking for the app |
 | 🩺 **Not connecting?** | Checks the network, the firewall and the virtual cable, fixes what it can and copies a report to ask for help |
 | 📞 **Calls** | You keep hearing the PC; your microphone toward it turns off and stays locked. When the call ends, tap it to come back |
@@ -373,7 +376,7 @@ On the phone, turn on **Control my music** in Settings › **From the PC**. Both
 
 <details><summary><b>I can't send a file</b></summary>
 
-Both need version 0.7.0 or later and to be connected: open RustWaves on the phone. The receiving device has 60 s to accept; if the PC is locked, it answers that nobody is there. If it says it doesn't receive, turn it on in **Phones** (PC) or in Settings › **From the PC** (phone). Only one transfer runs at a time. If it is cut off, what already arrived stays, and **Send the rest** sends what is missing. Send a folder as a `.zip`.
+Both need version 0.7.0 or later. From the PC, what you drag or pick waits 10 minutes for you to open RustWaves on the phone; what you copied, and what you send from the phone, needs them to be connected. The receiving device has 60 s to accept; if the PC is locked, it answers that nobody is there. If it says it doesn't receive, turn it on in **Phones** (PC) or in Settings › **From the PC** (phone). Only one transfer runs at a time. If it is cut off, what already arrived stays, and **Send the rest** sends what is missing. Send a folder as a `.zip`.
 
 </details>
 
@@ -381,7 +384,7 @@ Both need version 0.7.0 or later and to be connected: open RustWaves on the phon
 
 - A PC with Windows 11 (Linux x64 is experimental).
 - A phone with Android 10 or later, 64-bit (Android 12 for Bluetooth headsets).
-- Google Play services, to scan the QR code.
+- Google Play services, to scan codes: the pairing QR and the ones you send.
 - Both on the same router or joined by a USB cable, using UDP port 47800.
 - [VB-CABLE](https://vb-audio.com/Cable/), on Windows.
 

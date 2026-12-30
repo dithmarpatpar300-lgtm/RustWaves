@@ -77,6 +77,11 @@ impl Tipo {
     pub fn pasa(self) -> bool {
         !matches!(self, Tipo::NoPasa(_))
     }
+
+    /// Lleva «Copiar» al llegar a la PC. La lista de los que sí: uno nuevo nace sin él.
+    pub fn se_copia(self) -> bool {
+        matches!(self, Tipo::Foto | Tipo::Video | Tipo::Musica | Tipo::Pdf | Tipo::Documento)
+    }
 }
 
 /// El tipo de un nombre ya pasado por [`crate::nombre::limpio`].
@@ -249,5 +254,15 @@ mod pruebas {
             assert!(!t.fuerte() && t.pasa(), "{t:?}");
         }
         assert!(!ACCESO.pasa() && !ENLACE.pasa() && !ESTE.pasa());
+    }
+
+    #[test]
+    fn solo_se_copia_lo_que_se_abre_sin_peligro() {
+        for si in ["a.jpg", "a.mp4", "a.mp3", "a.pdf", "a.docx"] {
+            assert!(en(si, Donde::Windows).se_copia(), "{si}");
+        }
+        for no in ["a.exe", "a.apk", "a.zip", "a.xlsm", "a.doc", "a.xls", "a.ppt", "LEEME", "a.lnk"] {
+            assert!(!en(no, Donde::Windows).se_copia(), "{no}");
+        }
     }
 }
