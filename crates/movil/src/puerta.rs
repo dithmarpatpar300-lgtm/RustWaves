@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Instant;
 
 use audio::MUESTRAS_MUSICA;
 use audio::bandas::Bandas;
@@ -11,8 +12,10 @@ use enlace::aparatos::{Aparato, Bateria, Estuche, Falta, MAX_FALTA};
 use enlace::control::{Mira, Orden, Volumen};
 use enlace::estado::{CAP_CONTROL, CAP_PARLANTE, Clase, Escucha, Mic, Modo};
 use enlace::identidad::Identidad;
+use enlace::sesion::{NoEntre, PLAZO_NUMERO};
 use enlace::voz::Voz;
 use novedad::Version;
+use tokio::sync::Notify;
 
 use crate::cliente::{Busqueda, Cliente, Estado, PcGuardada};
 use crate::obedece::{Cancion, Encargo, Que, Suena};
@@ -56,11 +59,64 @@ pub fn identidad_nueva() -> Result<Vec<u8>, Error> {
     Ok(Identidad::nueva()?.a_bytes())
 }
 
+/// Un emparejamiento en marcha, o a punto: cancelar vale también antes de empezar.
+#[derive(Default)]
+struct Intento {
+    cancelar: Notify,
+    /// Lo que hay que enseñar y hasta cuándo.
+    numero: Mutex<Option<(u16, Instant)>>,
+}
+
+static INTENTOS: LazyLock<Mutex<HashMap<i64, Arc<Intento>>>> = LazyLock::new(Default::default);
+
+fn intentos() -> std::sync::MutexGuard<'static, HashMap<i64, Arc<Intento>>> {
+    INTENTOS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// El número de un intento nuevo. Acaba con [`emparejar`], que hay que llamar siempre.
+pub fn intento() -> i64 {
+    let id = SIGUIENTE.fetch_add(1, Ordering::Relaxed);
+    intentos().insert(id, Arc::default());
+    id
+}
+
+/// El número que enseña ese intento, en los 16 bits de abajo, y los milisegundos que
+/// quedan, encima; -1 si aún no hay o ya acabó.
+pub fn numero(intento: i64) -> i64 {
+    let suyo = intentos().get(&intento).cloned();
+    let dicho = suyo.and_then(|i| *i.numero.lock().unwrap_or_else(|e| e.into_inner()));
+    dicho.map_or(-1, |(numero, vence)| {
+        let queda = vence.saturating_duration_since(Instant::now()).as_millis() as i64;
+        queda << 16 | i64::from(numero)
+    })
+}
+
+pub fn cancelar(intento: i64) {
+    if let Some(i) = intentos().get(&intento) {
+        i.cancelar.notify_one();
+    }
+}
+
 /// Devuelve el número del cliente y la PC para guardar. `anterior`: lo que ya
-/// estaba guardado, o vacío.
-pub fn emparejar(identidad: &[u8], qr: &str, anterior: &str) -> Result<(i64, String), Error> {
-    let anterior = PcGuardada::de_texto(anterior).ok();
-    let (cliente, pc) = Cliente::emparejar(Identidad::de_bytes(identidad)?, qr, anterior)?;
+/// estaba guardado, o vacío; `nombre`: cómo se llama este celular.
+pub fn emparejar(
+    intento: i64,
+    identidad: &[u8],
+    qr: &str,
+    anterior: &str,
+    nombre: &str,
+) -> Result<(i64, String), NoEntre> {
+    let este = intentos().get(&intento).cloned().ok_or(NoEntre::Cancelado)?;
+    let al_numero = |cifras: [u8; 4]| {
+        let n = cifras.iter().fold(0, |n, c| n * 10 + u16::from(c - b'0'));
+        *este.numero.lock().unwrap_or_else(|e| e.into_inner()) = Some((n, Instant::now() + PLAZO_NUMERO));
+    };
+    let entra = Identidad::de_bytes(identidad).map_err(NoEntre::from).and_then(|identidad| {
+        let anterior = PcGuardada::de_texto(anterior).ok();
+        Cliente::emparejar(identidad, qr, anterior, nombre, al_numero, este.cancelar.notified())
+    });
+    intentos().remove(&intento);
+    let (cliente, pc) = entra?;
     Ok((guardar(cliente), pc.a_texto()))
 }
 

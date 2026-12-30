@@ -11,8 +11,11 @@ use enlace::confianza::Confianza;
 use enlace::identidad::Identidad;
 use enlace::invitacion::{Codigo, Pendiente};
 use enlace::protocolo::{Saludo, codificar};
-use enlace::sesion::{Servidor, Sesion, conectar, configuracion_cliente};
+use enlace::sesion::{Servidor, Sesion, configuracion_cliente};
 use tokio::time::timeout;
+
+#[path = "comun/emparejar.rs"]
+mod emparejar;
 
 const LOCAL: &str = "127.0.0.1:0";
 const PLAZO: Duration = Duration::from_secs(5);
@@ -41,11 +44,11 @@ fn servidor(c: &Carpeta) -> Arc<Servidor> {
     Arc::new(Servidor::abrir(id, confianza, LOCAL.parse().unwrap()).unwrap())
 }
 
-async fn emparejar(s: &Arc<Servidor>, id: &Identidad) -> (Sesion, Sesion) {
+async fn pareja(s: &Arc<Servidor>, id: &Identidad) -> (Sesion, Sesion) {
     let i = s.invitar().unwrap();
     let otro = s.clone();
     let espera = tokio::spawn(async move { otro.aceptar().await.unwrap() });
-    let cliente = conectar(id, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+    let cliente = emparejar::con(s, id, &i).await.unwrap();
     (cliente, timeout(PLAZO, espera).await.unwrap().unwrap())
 }
 
@@ -72,7 +75,7 @@ async fn m2_si_no_se_puede_guardar_la_pc_se_entera() {
     let i = s.invitar().unwrap();
     std::fs::create_dir(c.0.join("confianza.tmp")).unwrap();
     let yo = Identidad::nueva().unwrap();
-    assert!(conectar(&yo, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.is_err());
+    assert!(emparejar::con(&s, &yo, &i).await.is_err());
     let aviso = timeout(Duration::from_secs(2), s.aceptar()).await.expect("la PC no se entera");
     assert!(matches!(aviso, Err(Error::Disco(_))));
 }
@@ -108,7 +111,7 @@ async fn m6_cancelar_u_olvidar_anulan_la_invitacion() {
         } else {
             s.cancelar_invitacion();
         }
-        let r = conectar(&yo, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await;
+        let r = emparejar::con(&s, &yo, &i).await;
         assert!(r.is_err(), "olvidando = {olvidando}");
     }
 }
@@ -117,7 +120,7 @@ async fn m6_cancelar_u_olvidar_anulan_la_invitacion() {
 async fn m7_hay_un_tope_de_ritmo() {
     let c = Carpeta::nueva("ritmo");
     let s = servidor(&c);
-    let (cliente, pc) = emparejar(&s, &Identidad::nueva().unwrap()).await;
+    let (cliente, pc) = pareja(&s, &Identidad::nueva().unwrap()).await;
     let envio = tokio::spawn(async move {
         for _ in 0..100 {
             for _ in 0..10 {
@@ -145,8 +148,11 @@ async fn m8_el_motivo_ajeno_no_llega_a_los_errores() {
     let config = configuracion_cliente(&Identidad::nueva().unwrap(), i.huella).unwrap();
     let conexion = punto.connect_with(config, i.direccion, "rustwaves").unwrap().await.unwrap();
     let (mut envio, mut recibo) = conexion.open_bi().await.unwrap();
-    envio.write_all(&codificar(&Saludo::Emparejar(i.codigo))).await.unwrap();
+    envio.write_all(&codificar(&Saludo::Emparejar { codigo: i.codigo, nombre: Some("Prueba".into()) })).await.unwrap();
     envio.finish().unwrap();
+    let mut pide = [0u8; 5];
+    recibo.read_exact(&mut pide).await.unwrap();
+    emparejar::escribir(&s, pide[1..].try_into().unwrap());
     recibo.read_to_end(1).await.unwrap();
     let pc = timeout(PLAZO, s.aceptar()).await.unwrap().unwrap();
     conexion.close(9u32.into(), b"TEXTO-AJENO");

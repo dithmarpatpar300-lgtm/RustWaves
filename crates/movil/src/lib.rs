@@ -3,6 +3,9 @@
 mod buscar;
 pub mod carga;
 mod cliente;
+#[cfg(test)]
+#[path = "../../enlace/tests/comun/emparejar.rs"]
+mod emparejar_de_prueba;
 pub mod envio;
 #[cfg(target_os = "android")]
 mod jni_android;

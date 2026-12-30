@@ -35,8 +35,26 @@ object Enlace {
     @Volatile var id = 0L
         private set
 
+    /** Un código leído: su número en Rust y si ya no se quiere. Lo crea y lo cancela el hilo de la pantalla. */
+    private class Intento(val cual: Long) {
+        @Volatile var cancelado = false
+    }
+
+    /** El último; `null` cuando acaba. */
+    @Volatile private var intento: Intento? = null
+
     @Volatile var ocupado = false
         private set
+
+    /** Se está emparejando y nadie lo ha cancelado: tras cancelar, lo que se ve es lo de antes. */
+    val emparejando get() = ocupado && intento?.cancelado != true
+
+    /** Lo que hay que escribir en la PC, como lo da [Nativo.intentoNumero]; -1, nada. */
+    val numero: Long
+        get() = intento?.takeUnless { it.cancelado }?.let { Nativo.intentoNumero(it.cual) } ?: -1L
+
+    /** Por qué no se emparejó, hasta que la pantalla lo cuenta y se cierra. */
+    @Volatile var noEntro: NoEntro? = null
 
     @Volatile var aviso: Aviso? = null
 
@@ -513,16 +531,24 @@ object Enlace {
 
     fun emparejar(context: Context, qr: String) {
         val app = context.applicationContext
-        ocupado = true
-        aviso = null
+        val suyo = empezarIntento()
         turno.execute {
             val guardada = Boveda(app).also { boveda = it }
-            runCatching {
+            var pedido = false
+            val fin = runCatching {
                 // Antes se suelta la anterior, para no reemplazarse a sí mismo.
                 soltar()
                 val antes = guardada.leer()
                 val identidad = antes?.identidad ?: Nativo.identidadNueva()
-                val partes = Nativo.emparejar(identidad, qr, antes?.direcciones.orEmpty()).split(" ", limit = 2)
+                pedido = true
+                val partes = Nativo.emparejar(suyo.cual, identidad, qr, antes?.direcciones.orEmpty(), Build.MODEL).split(" ", limit = 2)
+                val cliente = partes[0].toLong()
+                if (cliente == 0L) return@runCatching NoEntro.de(partes[1])
+                if (suyo.cancelado) {
+                    // La PC ya había dicho que sí.
+                    Nativo.cerrar(cliente)
+                    return@runCatching null
+                }
                 // Antes de abrirla: lo que se le permitió a la PC de antes no vale para esta.
                 guardada.musica = false
                 // A la misma, si se le dijo que no, sigue siendo que no.
@@ -532,7 +558,7 @@ object Enlace {
                 }
                 guardado = partes[1]
                 permitir(guardada)
-                abrir(app, partes[0].toLong())
+                abrir(app, cliente)
                 guardada.guardar(identidad, partes[1])
                 empezar(partes[1])
                 // Aquí y no al tocar: un [conectar] de antes, aún en su turno, pudo no abrir la de antes.
@@ -540,10 +566,39 @@ object Enlace {
                 pc = partes[1].substringBefore('\n')
                 guiaPuesta = false
                 recien = true
-            }.onFailure { fallo(Aviso.EMPAREJAR, it) }
-            ocupado = false
-            if (id == 0L) conectar(app)
+                null
+            }
+            // Rust lo recuerda hasta que se le llama con él. Sin identidad no llega a ninguna PC.
+            if (!pedido) runCatching { Nativo.emparejar(suyo.cual, ByteArray(0), qr, "", "") }
+            if (acabarIntento(suyo, fin) && id == 0L) conectar(app)
         }
+    }
+
+    /** El de antes tiene el turno mientras espera su número: hasta que acabe no empieza este. */
+    @Synchronized
+    private fun empezarIntento(): Intento {
+        cancelarIntento()
+        aviso = null
+        noEntro = null
+        ocupado = true
+        return Intento(Nativo.intento()).also { intento = it }
+    }
+
+    /** Uno cancelado no cuenta cómo acabó. `true` si era el último: solo él deja de estar ocupado. */
+    @Synchronized
+    private fun acabarIntento(suyo: Intento, fin: Result<NoEntro?>): Boolean {
+        if (!suyo.cancelado) fin.onSuccess { noEntro = it }.onFailure { fallo(Aviso.EMPAREJAR, it) }
+        if (intento !== suyo) return false
+        intento = null
+        ocupado = false
+        return true
+    }
+
+    /** Deja de emparejar, si se estaba. La PC lo nota al momento. */
+    fun cancelarIntento() {
+        val suyo = intento ?: return
+        suyo.cancelado = true
+        Nativo.intentoCancelar(suyo.cual)
     }
 
     fun olvidar(context: Context) {
@@ -557,6 +612,8 @@ object Enlace {
             empezar(null)
             recien = false
         }
+        // Con el olvido ya en la cola: al acabar, el intento no vuelve a abrir la PC de antes.
+        cancelarIntento()
     }
 
     /** De lo que se sabía de la PC de antes no queda nada. */

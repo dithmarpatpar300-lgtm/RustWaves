@@ -4,7 +4,33 @@
 
 What changed in each version of [RustWaves](README.md), what was measured and what is still untested. Newest first.
 
-The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, 0.6.0 and 0.6.1 two days later, 0.6.2, 0.6.3, 0.6.4 and 0.6.6 three, 0.7.0 four, and 0.7.1 and 0.8.0 five. None of them had weeks of use before the next one. Times are UTC−5.
+The first five versions came out on the same day, 2026-12-24, 0.5.0 one day later, 0.6.0 and 0.6.1 two days later, 0.6.2, 0.6.3, 0.6.4 and 0.6.6 three, 0.7.0 four, 0.7.1 and 0.8.0 five, and 0.9.0 six. None of them had weeks of use before the next one. Times are UTC−5.
+
+## 0.9.0 · 2026-12-30
+
+Scanning the code is no longer enough to pair.
+
+**New**
+
+- **The number when pairing.** When you scan the QR code, the phone shows four digits and you type them on the PC. Until then it does not get in: no voice, no sound, no control, no files. Before, whoever scanned the code during the 2 minutes it is on screen got paired, even from a photo. You get one minute and three tries.
+- **“Not my phone”.** If the PC asks and your phone shows no number, someone else scanned the code: press it and they do not get in.
+- **Messages that say what happened.** If the PC does not let you in, time runs out, the connection drops or the code no longer works, the phone says so and tells you what to do.
+
+**Changed**
+
+- **For the number to be asked, both need 0.9.0.** With the new PC, a phone on an earlier version cannot be paired, and the PC says so; with an earlier PC, the new phone pairs without a number. Phones that were already paired carry on as before, with nothing to type.
+- Hiding the PC window cancels the code that was on screen.
+- The text on the light buttons of the PC reads more cleanly, above all with another font.
+
+**Check your list**
+
+- The number only protects you from now on. On the PC, open **Phones** and forget any you do not recognise.
+
+**Not yet**
+
+- The number does not help if you type one that somebody else reads out to you: type only the one you see on your phone.
+- If you switch to another app while the phone is showing the number, Android may cut the connection, and you have to scan the new code.
+- It was tried on one Windows 11 PC with a Galaxy S26 Ultra, and in an Android emulator. On Linux only the code tests were run.
 
 ## 0.8.0 · 2026-12-29
 

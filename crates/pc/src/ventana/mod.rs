@@ -41,6 +41,7 @@ mod llamada;
 mod llegada;
 mod menu;
 mod musica;
+mod numero;
 mod ondas;
 mod parlante;
 mod pasos;
@@ -342,6 +343,10 @@ pub struct Ventana {
     /// Si una dirección es la del internet que comparte un celular por USB.
     es_usb: fn(IpAddr) -> bool,
     cable: cable::Cable,
+    numero: numero::Numero,
+    /// Al esconderla se anuló el código o la pregunta; y si era el código de «Conectar
+    /// por cable».
+    anulado: Option<bool>,
     /// La ficha y la tira de la música del celular, y si en este cuadro se ve el
     /// sitio de una de ellas.
     asomos: (musica::Asomo, musica::Asomo),
@@ -456,6 +461,8 @@ impl Ventana {
             revision: crate::conecta::Revision::con(Arc::new(crate::conecta::Real)),
             es_usb: crate::red::es_usb,
             cable: cable::Cable::default(),
+            numero: numero::Numero::default(),
+            anulado: None,
             asomos: Default::default(),
             mira_musica: false,
             baile: Default::default(),
@@ -659,8 +666,14 @@ impl Ventana {
         self.reloj.as_ref().is_some_and(|r| r.puesto())
     }
 
-    /// Deja solo el icono.
+    /// Deja solo el icono. Sin nadie mirando no queda ni un código ni una pregunta.
     fn ocultar(&mut self, ctx: &egui::Context) {
+        let v = self.fuente.vista();
+        // Con el aviso de que no entró, el código nuevo está por salir si aún no está.
+        if v.invitacion.is_some() || v.pregunta.is_some() || v.no_entro.is_some() {
+            self.anulado = Some(std::mem::take(&mut self.cable.invito));
+            self.fuente.ordenar(Orden::Entendido);
+        }
         (self.escondida, self.ultimo) = (true, true);
         ctx.send_viewport_cmd(ViewportCommand::Visible(false));
     }
@@ -689,6 +702,11 @@ impl Ventana {
             return;
         }
         self.escondida = false;
+        // Si acertó mientras se escondía ya no hace falta otro código.
+        if let Some(del_cable) = self.anulado.take().filter(|_| !self.fuente.vista().recien) {
+            self.cable.invito = del_cable;
+            self.fuente.ordenar(Orden::Invitar);
+        }
         // La que abrió escondida sigue tapada.
         #[cfg(windows)]
         crate::bandeja::tapar(TITULO, false);
@@ -898,6 +916,7 @@ impl Ventana {
         let fondo = Color32::from_rgba_unmultiplied(30, 28, 30, if self.mica { 64 } else { 255 });
         ui.painter().rect(todo, CornerRadius::same(8), fondo, Stroke::new(1.0, velo(0.12)), StrokeKind::Inside);
 
+        self.seguir_pregunta(&ctx, &vista);
         let en_el_cable = self.pila.arriba() == Some(Pagina::Cable);
         // Al esconderse se dibuja uno más: tampoco ahí queda un código abierto.
         if !en_el_cable || self.escondida {
@@ -905,8 +924,9 @@ impl Ventana {
             self.cable = Default::default();
         }
         // El código de «Conectar por cable» se lee en su página, no en «Emparejar».
-        self.emparejando =
-            (vista.invitacion.is_some() || vista.codigo_fallido.is_some()) && !vista.recien && !en_el_cable;
+        let con_codigo = vista.invitacion.is_some() || vista.codigo_fallido.is_some();
+        let leido = vista.pregunta.is_some() || vista.no_entro.is_some();
+        self.emparejando = (con_codigo || leido) && !vista.recien && !en_el_cable;
         self.no_conecta &= self.emparejando;
         self.estrenar(vista.recien);
         // Con el celular dentro y sin cable, la voz no llega a ningún sitio:
@@ -923,6 +943,14 @@ impl Ventana {
         }
         self.lo_que_entra(&ctx, &vista);
         let tapada = self.con_algo_encima(&vista);
+        // Con otra página o una caja encima las teclas son suyas; también el Escape que
+        // las cierra en este mismo cuadro.
+        let quien = vista.pregunta.as_ref();
+        let quien = quien.filter(|_| self.emparejando && self.pila.arriba().is_none() && !tapada);
+        self.numero.escribe = quien.is_some();
+        if let Some(quien) = quien {
+            self.teclear_numero(&ctx, quien);
+        }
         // «Volver» y Escape hacen lo mismo: suben un nivel.
         // Si se están eligiendo teclas, Escape solo cancela eso.
         if self.pila.arriba().is_some()

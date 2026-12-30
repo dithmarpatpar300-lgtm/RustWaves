@@ -20,7 +20,6 @@ use audio::{FRECUENCIA, MUESTRAS};
 use bytes::Bytes;
 use enlace::confianza::Confianza;
 use enlace::identidad::Identidad;
-use enlace::protocolo::Saludo;
 use enlace::sesion::{Servidor, Sesion, conectar};
 use pc::{Destino, Mezcla, TRAMA, Testigo, a_compas, abrir, cerrojo, prioridad};
 
@@ -144,13 +143,15 @@ struct Enlace {
 
 async fn enlazar(con_puente: bool) -> Result<Enlace, Box<dyn Error>> {
     let carpeta = Temporal::nueva()?;
-    let confianza = Confianza::cargar(&carpeta.0.join("confianza.txt"))?;
+    let mut confianza = Confianza::cargar(&carpeta.0.join("confianza.txt"))?;
+    // Ya en la lista: aquí no hay quien escriba su número.
+    let yo = Identidad::nueva()?;
+    confianza.recordar(yo.huella())?;
     let servidor = Servidor::abrir(Identidad::nueva()?, confianza, "127.0.0.1:0".parse()?)?;
     let i = servidor.invitar()?;
     let puente = if con_puente { Some(Puente::hacia(i.direccion)?) } else { None };
     let direccion = puente.as_ref().map_or(i.direccion, |p| p.direccion);
-    let yo = Identidad::nueva()?;
-    let cliente = conectar(&yo, i.huella, direccion, Saludo::Emparejar(i.codigo)).await?;
+    let cliente = conectar(&yo, i.huella, direccion).await?;
     let pc = servidor.aceptar().await?;
     Ok(Enlace { cliente, pc, puente, servidor, carpeta })
 }

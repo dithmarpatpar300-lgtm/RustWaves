@@ -894,8 +894,8 @@ mod pruebas {
     use super::*;
     use crate::confianza::Confianza;
     use crate::identidad::Identidad;
-    use crate::protocolo::Saludo;
-    use crate::sesion::{Servidor, conectar};
+    use crate::emparejar_de_prueba as emparejar;
+    use crate::sesion::Servidor;
 
     const TOPE: Duration = Duration::from_secs(10);
     const CORTO: Duration = Duration::from_millis(150);
@@ -907,8 +907,7 @@ mod pruebas {
         let servidor =
             Servidor::abrir(Identidad::nueva().unwrap(), confianza, "127.0.0.1:0".parse().unwrap()).unwrap();
         let (yo, i) = (Identidad::nueva().unwrap(), servidor.invitar().unwrap());
-        let saludo = Saludo::Emparejar(i.codigo);
-        let (celular, pc) = tokio::join!(conectar(&yo, i.huella, i.direccion, saludo), servidor.aceptar());
+        let (celular, pc) = tokio::join!(emparejar::con(&servidor, &yo, &i), servidor.aceptar());
         let _ = std::fs::remove_file(&archivo);
         let _ = std::fs::remove_file(archivo.with_extension("lock"));
         (celular.unwrap(), pc.unwrap(), servidor)
@@ -1014,8 +1013,10 @@ mod pruebas {
     /// recogido.
     #[tokio::test(flavor = "multi_thread")]
     async fn el_plazo_no_corre_mientras_se_guarda() {
+        // Entre paso y paso hay otro hilo: con la PC ocupada, CORTO no le alcanza.
+        let avance = CORTO * 4;
         for lo_recoge in [true, false] {
-            let corto = || Plazos { avance: CORTO, ..Plazos::DE_SIEMPRE };
+            let corto = || Plazos { avance, ..Plazos::DE_SIEMPRE };
             con("guarda", corto(), corto(), async |de, para| {
                 let n = de.ofrecer(uno(3)).unwrap();
                 let v = hasta(para, |v| v.fase == Fase::Mirando).await;
@@ -1035,7 +1036,7 @@ mod pruebas {
                     let Pieza::Escribir(a) = para.siguiente(v.n, TOPE) else { panic!() };
                     a
                 });
-                tokio::time::sleep(CORTO * 3).await;
+                tokio::time::sleep(avance * 2).await;
                 if let Some(a) = recogido {
                     assert_eq!(para.ver().unwrap().fase, Fase::Guardando(0));
                     para.guardado(a, Resultado::Guardado);

@@ -15,7 +15,7 @@ use banco::corte::Puente;
 use enlace::confianza::Confianza;
 use enlace::identidad::Identidad;
 use enlace::invitacion::Invitacion;
-use enlace::sesion::Servidor;
+use enlace::sesion::{Pide, Servidor};
 use pc::captura::Capturar;
 use pc::motor::{Motor, Opciones, Oyente, Vista};
 use pc::{Mezcla, cerrojo};
@@ -92,7 +92,22 @@ impl Pareja {
         }
         let identidad = puerta::identidad_nueva()?;
         let antes = hilos();
-        let (id, guardada) = puerta::emparejar(&identidad, &invitacion.to_texto(), "")?;
+        // Otro hilo hace de persona: escribe en la PC el número que enseña el celular.
+        let intento = puerta::intento();
+        let persona = thread::spawn({
+            let servidor = servidor.clone();
+            move || {
+                let hay = hasta("el celular enseña su número", PLAZO, || puerta::numero(intento) >= 0).is_ok();
+                let pide = servidor.pide().borrow().clone();
+                if let (true, Pide::Pregunta(quien)) = (hay, pide) {
+                    let n = (puerta::numero(intento) & 0xffff) as u16;
+                    servidor.contestar(quien.n, [1000, 100, 10, 1].map(|peso| b'0' + (n / peso % 10) as u8));
+                }
+            }
+        });
+        let entra = puerta::emparejar(intento, &identidad, &invitacion.to_texto(), "", "Banco");
+        let _ = persona.join();
+        let (id, guardada) = entra.map_err(|e| format!("no se emparejó: {e:?}"))?;
         adelantar(&antes);
         let pareja = Pareja {
             mezcla,

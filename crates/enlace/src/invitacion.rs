@@ -57,7 +57,7 @@ pub struct Pendiente {
 }
 
 /// Se comparan resúmenes, así el tiempo de la comparación no dice nada del código.
-fn resumir(c: &Codigo) -> Vec<u8> {
+pub(crate) fn resumir(c: &Codigo) -> Vec<u8> {
     digest(&SHA256, &c.0).as_ref().to_vec()
 }
 

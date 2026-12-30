@@ -21,13 +21,18 @@ use enlace::estado::{
 };
 use novedad::Version;
 use enlace::identidad::{Huella, Identidad};
-use enlace::sesion::{Servidor, Sesion};
+use enlace::sesion::{NoEntre, NoEntro, Pide, Servidor, Sesion};
 use enlace::voz::{LEJOS, LIMPIAR, NIVELAR, RUIDO, VOLUMEN, Voz};
 use pc::recepcion::Aviso;
 use pc::{Destino, Mezcla, Salida, abrir};
 use rustwaves::{Cliente, EnControl, Estado, PcGuardada, Resultado, puerta};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
+
+#[path = "../../enlace/tests/comun/emparejar.rs"]
+mod emparejar;
+#[path = "comun/puerta.rs"]
+mod por_la_puerta;
 
 /// Le dice al celular su nombre de verdad. Lo que la corte con el celular aún
 /// abierto va en `src/buscar_pruebas.rs`: aquí preguntaría por ella a la red.
@@ -143,8 +148,14 @@ fn esperar(cliente: &Cliente, estado: Estado, plazo: u64) {
     }
 }
 
+/// Con esta identidad y lo que ya tuviera guardado.
+fn empareja_con(pc: &Pc, yo: Identidad, antes: Option<PcGuardada>) -> (Cliente, PcGuardada) {
+    let escribir = |cifras| emparejar::escribir(pc.servidor(), cifras);
+    Cliente::emparejar(yo, &pc.qr(), antes, "Prueba", escribir, std::future::pending()).unwrap()
+}
+
 fn emparejar(pc: &Pc) -> (Cliente, PcGuardada) {
-    let (cliente, guardada) = Cliente::emparejar(Identidad::nueva().unwrap(), &pc.qr(), None).unwrap();
+    let (cliente, guardada) = empareja_con(pc, Identidad::nueva().unwrap(), None);
     esperar(&cliente, Estado::Conectado, 5);
     (cliente, guardada)
 }
@@ -853,8 +864,8 @@ fn emparejar_otra_vez_conserva_el_nombre_solo_si_es_la_misma_pc() {
     drop(cliente);
     for (huella, queda) in [(suya.huella, "SALA1"), (Identidad::nueva().unwrap().huella(), "")] {
         let antes = PcGuardada::de_texto(&format!("{huella} 127.0.0.1:1\n{huella}\nSALA1")).unwrap();
-        let empareja = Cliente::emparejar(Identidad::nueva().unwrap(), &pc.qr(), Some(antes));
-        assert_eq!(empareja.unwrap().1.nombre(), queda);
+        let (_, guardada) = empareja_con(&pc, Identidad::nueva().unwrap(), Some(antes));
+        assert_eq!(guardada.nombre(), queda);
     }
 }
 
@@ -865,7 +876,7 @@ fn un_codigo_de_la_misma_pc_suma_su_direccion_y_el_de_otra_empieza_de_cero() {
     let (cliente, sola) = emparejar(&pc);
     drop(cliente);
     let empareja = |antes: PcGuardada| {
-        let (cliente, guardada) = Cliente::emparejar(Identidad::nueva().unwrap(), &pc.qr(), Some(antes)).unwrap();
+        let (cliente, guardada) = empareja_con(&pc, Identidad::nueva().unwrap(), Some(antes));
         // El nombre puede haber llegado ya.
         assert_eq!(cliente.guardada().direcciones(), guardada.direcciones());
         guardada
@@ -878,10 +889,31 @@ fn un_codigo_de_la_misma_pc_suma_su_direccion_y_el_de_otra_empieza_de_cero() {
     assert_eq!(empareja(otra).direcciones(), [suya]);
 }
 
+/// La red de ese intento se va con él: sin despedirse, la PC tardaría 10 s en notarlo.
+#[test]
+fn cancelar_se_nota_enseguida_en_la_pc() {
+    let pc = Pc::abrir("cancela");
+    let mut pide = pc.servidor().pide();
+    let (intento, qr) = (puerta::intento(), pc.qr());
+    let entra = spawn(move || {
+        puerta::emparejar(intento, &puerta::identidad_nueva().unwrap(), &qr, "", "Prueba").map(|_| ())
+    });
+    hasta("hay un número que enseñar", || puerta::numero(intento) >= 0);
+    assert!((55_000..=60_000).contains(&(puerta::numero(intento) >> 16)), "lo que queda");
+    puerta::cancelar(intento);
+    let nota = async {
+        let se_fue = pide.wait_for(|p| *p == Pide::Acabo(NoEntro::SeFue));
+        tokio::time::timeout(Duration::from_secs(1), se_fue).await.is_ok()
+    };
+    assert!(pc.entorno.block_on(nota), "la PC sigue preguntando");
+    assert!(matches!(entra.join().unwrap(), Err(NoEntre::Cancelado)));
+    assert_eq!(puerta::numero(intento), -1);
+}
+
 /// Un celular ya emparejado, cerrado, con la identidad a mano para volver.
 fn conocido(pc: &Pc) -> (Vec<u8>, PcGuardada) {
     let identidad = Identidad::nueva().unwrap().a_bytes();
-    let (cliente, guardada) = Cliente::emparejar(Identidad::de_bytes(&identidad).unwrap(), &pc.qr(), None).unwrap();
+    let (cliente, guardada) = empareja_con(pc, Identidad::de_bytes(&identidad).unwrap(), None);
     drop(cliente);
     (identidad, guardada)
 }
@@ -1357,7 +1389,7 @@ fn el_avance_corre_solo_si_suena_y_no_pasa_del_final() {
 fn el_programa_elegido_vale_mientras_la_pc_lo_siga_contando() {
     let mut pc = Pc::abrir("elegido");
     let sesiones = pc_que_corta(&mut pc);
-    let (id, _) = puerta::emparejar(&puerta::identidad_nueva().unwrap(), &pc.qr(), "").unwrap();
+    let (id, _) = por_la_puerta::emparejar(pc.servidor(), pc.qr());
     let lista = |sesion: &Sesion, id: u16| {
         let fuente = Fuente { id, suena: true, programa: "Chrome".into(), titulo: "Uno".into() };
         contar(sesion, Control::Medios(vec![fuente]));
@@ -1411,7 +1443,7 @@ fn el_programa_elegido_vale_mientras_la_pc_lo_siga_contando() {
 fn el_celular_obedece_a_su_pc_solo_con_permiso() {
     let mut pc = Pc::abrir("obedece");
     let sesiones = pc_que_corta(&mut pc);
-    let (id, _) = puerta::emparejar(&puerta::identidad_nueva().unwrap(), &pc.qr(), "").unwrap();
+    let (id, _) = por_la_puerta::emparejar(pc.servidor(), pc.qr());
     let sesion = sesiones.recv_timeout(Duration::from_secs(2)).unwrap();
     let mira = |sesion: &Sesion| contar(sesion, Control::Mirar { que: Mira::Hoja, baile: false, programa: 0 });
     let manda = |sesion: &Sesion, n| contar(sesion, Control::Mandar { n, programa: 0, orden: Orden::Siguiente });
@@ -1528,7 +1560,7 @@ fn la_puerta_cuenta_el_control_en_lineas() {
     let servidor = pc.servidor.clone();
     let (entrega, sesiones) = std::sync::mpsc::channel();
     pc.entorno.spawn(async move { entrega.send(servidor.aceptar().await.unwrap()) });
-    let (id, guardada) = puerta::emparejar(&puerta::identidad_nueva().unwrap(), &pc.qr(), "").unwrap();
+    let (id, guardada) = por_la_puerta::emparejar(pc.servidor(), pc.qr());
     let sesion = sesiones.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(puerta::pc_guardada(id), guardada);
     assert_eq!(puerta::control(id), "-1\t-1\t-1\t0\t0");
@@ -1676,7 +1708,7 @@ fn la_bateria_de_la_pc_vive_lo_que_la_conexion() {
 fn la_puerta_da_el_nombre_de_la_pc_y_lo_guarda() {
     let mut pc = Pc::abrir("nombre-puerta");
     let sesiones = pc_que_corta(&mut pc);
-    let (id, guardada) = puerta::emparejar(&puerta::identidad_nueva().unwrap(), &pc.qr(), "").unwrap();
+    let (id, guardada) = por_la_puerta::emparejar(pc.servidor(), pc.qr());
     let sesion = sesiones.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!((puerta::nombre_pc(id), puerta::pc_guardada(id)), (String::new(), guardada.clone()));
     let suya = DeEstaPc { encendida: 9, suspension: None, nombre: "SALA1".into(), direcciones: Vec::new() };
@@ -1696,7 +1728,7 @@ fn la_puerta_da_el_nombre_de_la_pc_y_lo_guarda() {
 fn la_puerta_da_las_baterias_en_numeros() {
     let mut pc = Pc::abrir("bateria-puerta");
     let sesiones = pc_que_corta(&mut pc);
-    let (id, _) = puerta::emparejar(&puerta::identidad_nueva().unwrap(), &pc.qr(), "").unwrap();
+    let (id, _) = por_la_puerta::emparejar(pc.servidor(), pc.qr());
     let sesion = sesiones.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!((puerta::bateria_pc(id), puerta::bateria_pc(0)), (-1, -1));
     viva(&sesion);

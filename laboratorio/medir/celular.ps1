@@ -798,14 +798,21 @@ function Set-App([string]$ruta) {
     if (-not $version) { throw "$App no esta instalada en $Serie" }
     if ($script:pc) {
         $dentro = $null
-        # Al cambiar de version se conserva el emparejamiento.
+        # Al cambiar de version se conserva el emparejamiento. Las de antes de la 0.9.0 no saben
+        # emparejarse con esta PC: para compararlas, primero la nueva.
         if ($script:emparejada) { Clear-Pc; Open-App; $dentro = $script:unida ? $true : (Wait-Pc '^conectado$' $esperaConexion) }
         # El primer emparejamiento recien instalada falla a veces.
         for ($i = 0; -not $dentro -and $i -lt 4; $i++) {
             Send-Pc 'emparejar'
             $codigo = (Wait-Pc '^codigo$' 3).Datos
             [void](Invoke-Shell "am force-stop $App; am start -W -n $componente --es medir '$codigo'")
-            $dentro = Wait-Pc '^conectado$' 12
+            # Hace de persona: escribe en la PC el numero que ensena la app.
+            for ($j = 0; $j -lt 8 -and -not $dentro; $j++) {
+                $cifras = Get-Pantalla | Where-Object { $_.De -eq $App -and $_.Dice -match '^\d, \d, \d, \d$' } | Select-Object -First 1
+                if ($cifras) { Send-Pc "numero $($cifras.Dice -replace '\D')"; break }
+                $dentro = Wait-Pc '^conectado$' 1
+            }
+            if (-not $dentro) { $dentro = Wait-Pc '^conectado$' 12 }
         }
         if (-not $dentro) { throw 'la app no se emparejo con la PC de prueba' }
         $script:emparejada = $true

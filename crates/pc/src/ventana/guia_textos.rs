@@ -1,10 +1,43 @@
 //! Lo que se lee al emparejar y lo común de la ayuda.
 
+use enlace::sesion::NoEntro;
+
 use super::pasos_textos::{self, TextosPasos};
 use super::textos::aqui;
 
 /// Un paso: qué es y qué hacer.
 pub type Paso = (&'static str, &'static str);
+
+/// El número que enseña el celular y se escribe en la PC.
+pub struct TextosNumero {
+    /// El último paso, antes de que alguien lea el código.
+    pub paso: Paso,
+    /// El título de su página y lo de debajo.
+    pub escribe: Paso,
+    pub quiere: &'static str,
+    /// Lo que va antes y después de lo que queda.
+    pub quedan: (&'static str, &'static str),
+    pub sin_ver: Paso,
+    pub no_es_mio: &'static str,
+    /// Con dos intentos por delante, y con uno.
+    pub malos: [&'static str; 2],
+    nadie: &'static str,
+    tres: &'static str,
+    tiempo: &'static str,
+    anterior: &'static str,
+}
+
+impl TextosNumero {
+    /// Lo que se lee junto al código nuevo.
+    pub fn no_entro(&self, por: NoEntro) -> &'static str {
+        match por {
+            NoEntro::NoEsMio | NoEntro::SeFue => self.nadie,
+            NoEntro::Tres => self.tres,
+            NoEntro::Tiempo => self.tiempo,
+            NoEntro::Anterior => self.anterior,
+        }
+    }
+}
 
 pub struct TextosGuia {
     pub pasos: &'static TextosPasos,
@@ -16,7 +49,7 @@ pub struct TextosGuia {
     pub sin_red: Paso,
     pub la_app: Paso,
     pub leer: Paso,
-    pub configura: Paso,
+    pub numero: TextosNumero,
     /// Lo que va antes y después del tiempo que le queda al código.
     pub sirve: (&'static str, &'static str),
     pub qr_sin_red: &'static str,
@@ -49,7 +82,22 @@ pub const ES: TextosGuia = TextosGuia {
     sin_red: ("Esta PC no tiene red", "Conéctala a tu wifi o por cable. Se reintenta solo."),
     la_app: ("La app en tu celular", "¿Aún no la tienes? Descárgala en"),
     leer: ("Toca «Leer código QR»", "Y apunta la cámara a este código."),
-    configura: ("Configura", "Al emparejar se abre la guía según lo que quieras hacer."),
+    numero: TextosNumero {
+        paso: ("Escribe aquí el número", "Lo verás en el celular al leer el código."),
+        escribe: ("Escribe el número", "Está ahora en la pantalla de ese celular."),
+        quiere: "quiere unirse a esta PC",
+        quedan: ("Quedan ", ""),
+        sin_ver: (
+            "¿Tu celular no muestra ningún número?",
+            "Entonces otra persona leyó el código. Pulsa «No es mi celular» y no entrará.",
+        ),
+        no_es_mio: "No es mi celular",
+        malos: ["Ese número no es. Te quedan 2 intentos.", "Ese número no es. Te queda 1 intento."],
+        nadie: "No entró nadie. Este código es nuevo.",
+        tres: "Tres números equivocados: no entró. Este código es nuevo.",
+        tiempo: "Se acabó el tiempo y no entró. Este código es nuevo.",
+        anterior: "Ese celular tiene un RustWaves anterior. Actualízalo y lee este código nuevo.",
+    },
     sirve: ("Sirve", "más"),
     qr_sin_red: "El código aparece cuando la PC tenga red.",
     no_conecta: "¿No conecta?",
@@ -86,7 +134,22 @@ pub const EN: TextosGuia = TextosGuia {
     sin_red: ("This PC has no network", "Connect it to Wi-Fi or a cable. It will retry on its own."),
     la_app: ("The app on your phone", "Don't have it yet? Download it at"),
     leer: ("Tap “Scan QR code”", "And point the camera at this code."),
-    configura: ("Set it up", "After pairing, the guide opens for what you want to do."),
+    numero: TextosNumero {
+        paso: ("Type the number here", "You'll see it on the phone when it scans the code."),
+        escribe: ("Type the number", "It's on that phone's screen right now."),
+        quiere: "wants to join this PC",
+        quedan: ("", " left"),
+        sin_ver: (
+            "Your phone isn't showing a number?",
+            "Then someone else scanned the code. Press “Not my phone” and it won't get in.",
+        ),
+        no_es_mio: "Not my phone",
+        malos: ["That's not the number. 2 tries left.", "That's not the number. 1 try left."],
+        nadie: "Nobody got in. This is a new code.",
+        tres: "Three wrong numbers, so that phone wasn't paired. This is a new code.",
+        tiempo: "Time ran out, so that phone wasn't paired. This is a new code.",
+        anterior: "That phone has an older RustWaves. Update it and scan this new code.",
+    },
     sirve: ("Valid for", "more"),
     qr_sin_red: "The code shows up when the PC has a network.",
     no_conecta: "Not connecting?",

@@ -116,9 +116,9 @@ impl Casa {
     /// Un celular ya emparejado que vuelve con esas direcciones guardadas.
     fn celular(&self, direcciones: &[SocketAddr], nombre: &str, nombres: &Nombres) -> Cliente {
         let identidad = Identidad::nueva().unwrap();
-        let codigo = self.servidor.as_ref().unwrap().invitar().unwrap().codigo;
-        let entrada = conectar(&identidad, self.huella(), self.direccion(), Saludo::Emparejar(codigo));
-        drop(self.entorno.block_on(entrada).unwrap());
+        let servidor = self.servidor.as_ref().unwrap();
+        let i = servidor.invitar().unwrap();
+        drop(self.entorno.block_on(crate::emparejar_de_prueba::con(servidor, &identidad, &i)).unwrap());
         if self.mezcla.is_none() {
             self.sesion();
         }

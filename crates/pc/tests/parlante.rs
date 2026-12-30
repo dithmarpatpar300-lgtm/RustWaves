@@ -14,11 +14,13 @@ use audio::trama::Trama;
 use enlace::confianza::Confianza;
 use enlace::estado::{App, Mensaje, Mic};
 use enlace::identidad::Identidad;
-use enlace::protocolo::Saludo;
 use enlace::sesion::{Servidor, Sesion, conectar};
 use pc::Mezcla;
 use pc::captura::{EnMarcha, Entrega, Fuente, Guardia, Toma};
 use pc::recepcion::Aviso;
+
+#[path = "../../enlace/tests/comun/emparejar.rs"]
+mod emparejar;
 
 /// Capturas abiertas ahora mismo.
 static ABIERTAS: AtomicUsize = AtomicUsize::new(0);
@@ -187,7 +189,7 @@ fn manda_su_sonido_solo_cuando_se_lo_piden() {
 
         let i = servidor.invitar().unwrap();
         let celular = Identidad::nueva().unwrap();
-        let sesion = conectar(&celular, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+        let sesion = emparejar::con(&servidor, &celular, &i).await.unwrap();
 
         // Conectar no lo enciende: al latido se contesta que no suena.
         latido(&sesion);
@@ -234,7 +236,7 @@ fn manda_su_sonido_solo_cuando_se_lo_piden() {
         assert_eq!(sabido(), (true, false));
 
         // Otra sesión empieza apagada y la anterior suelta su captura.
-        let nueva = conectar(&celular, i.huella, i.direccion, Saludo::Conocido).await.unwrap();
+        let nueva = conectar(&celular, i.huella, i.direccion).await.unwrap();
         latido(&nueva);
         esperar(&nueva, (false, 0)).await;
         assert!(sonando(&nueva).await.is_empty());

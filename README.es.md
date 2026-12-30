@@ -79,10 +79,10 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 
 ## Usar
 
-**Instalar (PC y celular) → Misma red Wi‑Fi → Escanear el QR → Hablar, escuchar o las dos**
+**Instalar (PC y celular) → Misma red Wi‑Fi → Escanear el QR y escribir el número → Hablar, escuchar o las dos**
 
 1. En la PC, instala con la casilla **VB-CABLE** marcada y reinicia (solo lo necesita el micrófono).
-2. En el celular, instala la app, toca **Leer código QR** y lee el que muestra la PC (la primera vez necesita internet).
+2. En el celular, instala la app, toca **Leer código QR** y lee el que muestra la PC (la primera vez necesita internet). El celular enseña cuatro cifras: escríbelas en la PC.
 3. **Para hablar:** toca el micrófono y, en tu programa, elige **CABLE Output**.
 4. **Para escuchar la PC en el celular:** toca el parlante en el celular.
 5. **Para escuchar el celular en la PC:** en el celular, elige **Enviar** sobre ese mismo botón y tócalo.
@@ -96,7 +96,7 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 <p align="center">
   <picture>
     <source media="(max-width: 640px)" srcset="docs/imagenes/flujo-es-movil.svg">
-    <img src="docs/imagenes/flujo-es.svg" width="720" alt="De instalar a usar: misma red Wi-Fi, emparejar con el QR una vez y, ya conectados, encender el micrófono, el parlante o el envío del sonido del celular, qué elige cada uno y qué lo apaga; y enviar archivos, fotos y enlaces en los dos sentidos">
+    <img src="docs/imagenes/flujo-es.svg" width="720" alt="De instalar a usar: misma red Wi-Fi, emparejar una vez con el QR y su número y, ya conectados, encender el micrófono, el parlante o el envío del sonido del celular, qué elige cada uno y qué lo apaga; y enviar archivos, fotos y enlaces en los dos sentidos">
   </picture>
 </p>
 
@@ -179,7 +179,7 @@ Hablas al celular y Discord, WhatsApp, Meet, Zoom o cualquier programa de la PC 
 <p align="center"><img src="docs/imagenes/cable.png" width="72%" alt="Ventana de RustWaves con el celular conectado por cable"></p>
 
 - En la PC, abre **?** → **¿No conecta?** → **Conectar por cable**. La página te lleva paso a paso y muestra qué falta.
-- La primera vez se lee un código QR. Al volver al wifi, el celular se conecta solo.
+- La primera vez se lee un código QR y se escribe en la PC el número que enseña el celular. Al volver al wifi, el celular se conecta solo.
 
 > [!WARNING]
 > Mientras el celular comparte internet por USB, la PC usa ese internet aunque tenga el suyo, y puede gastar tus datos móviles.
@@ -215,7 +215,7 @@ La isla nunca puede encender el micrófono. Los dos programas se hablan dentro d
 | 🔌 **Por cable** | Sin wifi, por USB, con una página que te guía |
 | 〰️ **Ondas en vivo** | Graves, medios y agudos dibujados con lo que de verdad suena, en las dos pantallas |
 | 🎧 **Elegir micrófono** | El del celular, uno con cable o, desde Android 12, el de tus audífonos Bluetooth |
-| 📷 **Emparejar** | Un código QR, una sola vez |
+| 📷 **Emparejar** | Un código QR y un número de cuatro cifras, una sola vez |
 | 🔁 **Reconexión** | La conexión vuelve sola, también si la PC cambia de dirección, y dice por qué se cortó; tras más de 30 s, toca otra vez el micrófono |
 | 🔋 **Baterías** | La del celular, sus audífonos y su reloj se ven en la PC. En Windows avisa si al celular o a los audífonos les queda poca mientras los usas. La de una laptop se ve en el celular |
 | 🌙 **Pantalla apagada** | Sigue enviando, con un aviso fijo para silenciar |
@@ -302,13 +302,14 @@ La voz, el sonido de la PC, el del celular, el control de la música y los archi
 <p align="center">
   <picture>
     <source media="(max-width: 640px)" srcset="docs/imagenes/pareo-es-movil.svg">
-    <img src="docs/imagenes/pareo-es.svg" width="720" alt="Emparejamiento: la PC muestra un QR, el celular conecta y manda el código, la PC lo comprueba y desde entonces se reconocen por su huella">
+    <img src="docs/imagenes/pareo-es.svg" width="720" alt="Emparejamiento: la PC muestra un QR, el celular conecta y manda el código, la PC le manda cuatro cifras, tú las escribes en la PC y desde entonces se reconocen por su huella">
   </picture>
 </p>
 
 ## Seguridad y privacidad
 
 - **El sonido, el control, los archivos y todo lo que se cuentan los dos equipos va cifrado** (TLS 1.3), y solo entran equipos emparejados.
+- **Leer el código QR no basta para entrar.** El celular que lo lee enseña un número de cuatro cifras, y solo queda emparejado cuando lo escribes en la PC: hay un minuto y tres intentos. Así, quien le tome una foto al código no entra. Escribe solo el número que ves en tu celular; si no muestra ninguno, pulsa **No es mi celular**. Los dos deben tener la 0.9.0: una PC anterior no pide el número, y un celular anterior no puede emparejarse con una PC nueva.
 - **El micrófono solo se enciende con un toque en el celular.** La PC no puede encenderlo.
 - **El sonido de la PC solo va a tu celular emparejado** y empieza apagado; solo sigue por su cuenta tras un corte de menos de 30 s, si ya lo oías.
 - **El sonido del celular solo se envía cuando tocas el botón del parlante con Enviar elegido,** y solo a tu PC emparejada. La PC no puede encenderlo ni elegir qué se manda; solo pararlo.

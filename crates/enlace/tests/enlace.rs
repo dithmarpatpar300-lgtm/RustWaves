@@ -6,10 +6,13 @@ use std::time::Duration;
 use bytes::Bytes;
 use enlace::confianza::Confianza;
 use enlace::identidad::Identidad;
-use enlace::invitacion::Codigo;
+use enlace::invitacion::{Codigo, Invitacion};
 use enlace::protocolo::{Saludo, codificar};
 use enlace::sesion::{Servidor, Sesion, conectar, configuracion_cliente};
 use tokio::time::timeout;
+
+#[path = "comun/emparejar.rs"]
+mod emparejar;
 
 const LOCAL: &str = "127.0.0.1:0";
 const PLAZO: Duration = Duration::from_secs(5);
@@ -42,10 +45,10 @@ fn aceptar(s: &Arc<Servidor>) -> tokio::task::JoinHandle<Sesion> {
 }
 
 /// Empareja `id` con el servidor y devuelve las dos puntas.
-async fn emparejar(s: &Arc<Servidor>, id: &Identidad) -> (Sesion, Sesion) {
+async fn pareja(s: &Arc<Servidor>, id: &Identidad) -> (Sesion, Sesion) {
     let i = s.invitar().unwrap();
     let espera = aceptar(s);
-    let cliente = conectar(id, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+    let cliente = emparejar::con(s, id, &i).await.unwrap();
     (cliente, timeout(PLAZO, espera).await.unwrap().unwrap())
 }
 
@@ -63,7 +66,7 @@ async fn emparejar_y_enviar() {
     let c = Carpeta::nueva("enviar");
     let s = servidor(&c, Identidad::nueva().unwrap());
     let yo = Identidad::nueva().unwrap();
-    let (cliente, pc) = emparejar(&s, &yo).await;
+    let (cliente, pc) = pareja(&s, &yo).await;
     assert!(pc.par() == yo.huella());
     cliente.enviar(Bytes::from_static(b"hola")).unwrap();
     assert_eq!(&timeout(PLAZO, pc.recibir()).await.unwrap().unwrap()[..], b"hola");
@@ -78,10 +81,10 @@ async fn un_equipo_recordado_vuelve_sin_codigo() {
     let huella_pc = pc_clave.huella();
     let yo = Identidad::nueva().unwrap();
     let s = servidor(&c, pc_clave);
-    let _sesiones = emparejar(&s, &yo).await;
+    let _sesiones = pareja(&s, &yo).await;
 
     let espera = aceptar(&s);
-    conectar(&yo, huella_pc, s.direccion(), Saludo::Conocido).await.unwrap();
+    conectar(&yo, huella_pc, s.direccion()).await.unwrap();
     timeout(PLAZO, espera).await.unwrap().unwrap();
 
     // Otro servidor sobre el mismo archivo de confianza, con el primero ya cerrado.
@@ -89,7 +92,7 @@ async fn un_equipo_recordado_vuelve_sin_codigo() {
     let s2 = servidor(&c, Identidad::nueva().unwrap());
     let i = s2.invitar().unwrap();
     let espera = aceptar(&s2);
-    conectar(&yo, i.huella, i.direccion, Saludo::Conocido).await.unwrap();
+    conectar(&yo, i.huella, i.direccion).await.unwrap();
     timeout(PLAZO, espera).await.unwrap().unwrap();
 }
 
@@ -99,8 +102,8 @@ async fn un_desconocido_sin_codigo_no_entra() {
     let s = servidor(&c, Identidad::nueva().unwrap());
     let i = s.invitar().unwrap();
     let intruso = Identidad::nueva().unwrap();
-    assert!(conectar(&intruso, i.huella, i.direccion, Saludo::Conocido).await.is_err());
-    assert!(conectar(&intruso, i.huella, i.direccion, Saludo::Emparejar(Codigo([0; 16]))).await.is_err());
+    assert!(conectar(&intruso, i.huella, i.direccion).await.is_err());
+    assert!(emparejar::con(&s, &intruso, &Invitacion { codigo: Codigo([0; 16]), ..i }).await.is_err());
     nadie_entra(&s).await;
     assert!(!recordado(&c, &intruso));
 }
@@ -112,8 +115,8 @@ async fn la_invitacion_no_sirve_dos_veces() {
     let i = s.invitar().unwrap();
     let primero = Identidad::nueva().unwrap();
     let segundo = Identidad::nueva().unwrap();
-    let _a = conectar(&primero, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
-    assert!(conectar(&segundo, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.is_err());
+    let _a = emparejar::con(&s, &primero, &i).await.unwrap();
+    assert!(emparejar::con(&s, &segundo, &i).await.is_err());
     assert!(!recordado(&c, &segundo));
 }
 
@@ -124,7 +127,7 @@ async fn el_cliente_rechaza_a_una_pc_falsa() {
     let i = s.invitar().unwrap();
     let otra = Identidad::nueva().unwrap().huella();
     let yo = Identidad::nueva().unwrap();
-    assert!(conectar(&yo, otra, i.direccion, Saludo::Emparejar(i.codigo)).await.is_err());
+    assert!(emparejar::con(&s, &yo, &Invitacion { huella: otra, ..i }).await.is_err());
     nadie_entra(&s).await;
 }
 
@@ -142,8 +145,14 @@ async fn lo_enviado_antes_de_autorizar_no_llega() {
     conexion.send_datagram(Bytes::from_static(b"antes")).unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
     let (mut envio, mut recibo) = conexion.open_bi().await.unwrap();
-    envio.write_all(&codificar(&Saludo::Emparejar(i.codigo))).await.unwrap();
+    envio.write_all(&codificar(&Saludo::Emparejar { codigo: i.codigo, nombre: Some("Prueba".into()) })).await.unwrap();
     envio.finish().unwrap();
+    let mut pide = [0u8; 5];
+    recibo.read_exact(&mut pide).await.unwrap();
+    // Con el número ya a la vista tampoco entra nada.
+    conexion.send_datagram(Bytes::from_static(b"esperando")).unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    emparejar::escribir(&s, pide[1..].try_into().unwrap());
     assert_eq!(recibo.read_to_end(1).await.unwrap(), [0]);
 
     let pc = timeout(PLAZO, espera).await.unwrap().unwrap();
@@ -157,10 +166,10 @@ async fn olvidar_expulsa() {
     let s = servidor(&c, Identidad::nueva().unwrap());
     let yo = Identidad::nueva().unwrap();
     let huella_pc = s.invitar().unwrap().huella;
-    let (cliente, _pc) = emparejar(&s, &yo).await;
+    let (cliente, _pc) = pareja(&s, &yo).await;
     s.olvidar(&yo.huella()).unwrap();
     assert!(timeout(PLAZO, cliente.recibir()).await.unwrap().is_err(), "la sesión abierta sigue viva");
-    assert!(conectar(&yo, huella_pc, s.direccion(), Saludo::Conocido).await.is_err());
+    assert!(conectar(&yo, huella_pc, s.direccion()).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -184,7 +193,7 @@ async fn las_conexiones_mudas_no_bloquean() {
     let yo = Identidad::nueva().unwrap();
     let cliente = timeout(
         Duration::from_secs(7),
-        conectar(&yo, i.huella, i.direccion, Saludo::Emparejar(i.codigo)),
+        emparejar::con(&s, &yo, &i),
     )
     .await;
     assert!(cliente.expect("tardó demasiado").is_ok());

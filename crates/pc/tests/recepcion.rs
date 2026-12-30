@@ -14,11 +14,13 @@ use enlace::confianza::Confianza;
 use enlace::estado::{CAP_BATERIAS, CAP_MUSICA_A_PC, Equipo, Mensaje, Mic};
 use enlace::identidad::Identidad;
 use enlace::invitacion::Invitacion;
-use enlace::protocolo::Saludo;
-use enlace::sesion::{Corte, Servidor, Sesion, conectar};
+use enlace::sesion::{Corte, Pide, Servidor, Sesion, conectar};
 use novedad::Version;
 use pc::motor::{Llegada, Vista};
 use pc::{Destino, Mezcla, abrir};
+
+#[path = "../../enlace/tests/comun/emparejar.rs"]
+mod emparejar;
 
 async fn hablar(sesion: &Sesion) {
     let mut c = Codificador::nuevo().unwrap();
@@ -29,10 +31,10 @@ async fn hablar(sesion: &Sesion) {
     }
 }
 
-async fn emparejar(servidor: &Servidor) -> Sesion {
+async fn celular_nuevo(servidor: &Servidor) -> Sesion {
     let i = servidor.invitar().unwrap();
     let celular = Identidad::nueva().unwrap();
-    conectar(&celular, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap()
+    emparejar::con(servidor, &celular, &i).await.unwrap()
 }
 
 /// Espera el cierre, pasando por alto los avisos que la PC haya mandado antes.
@@ -53,8 +55,8 @@ fn el_celular_sabe_si_lo_reemplazaron_o_lo_olvidaron() {
         let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));
         tokio::spawn(pc::recepcion::atender(servidor.clone(), mezcla, None, |_| {}));
 
-        let primero = emparejar(&servidor).await;
-        let segundo = emparejar(&servidor).await;
+        let primero = celular_nuevo(&servidor).await;
+        let segundo = celular_nuevo(&servidor).await;
         assert_eq!(fin(&primero).await, Some(Corte::Reemplazado));
         assert_eq!(segundo.corte(), None);
         for huella in servidor.conocidos() {
@@ -80,8 +82,8 @@ fn un_celular_no_se_reemplaza_a_si_mismo() {
 
         let i = servidor.invitar().unwrap();
         let celular = Identidad::nueva().unwrap();
-        let vieja = conectar(&celular, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
-        let nueva = conectar(&celular, i.huella, i.direccion, Saludo::Conocido).await.unwrap();
+        let vieja = emparejar::con(&servidor, &celular, &i).await.unwrap();
+        let nueva = conectar(&celular, i.huella, i.direccion).await.unwrap();
         assert_eq!(fin(&vieja).await, Some(Corte::Adios));
         assert_eq!(nueva.corte(), None);
     });
@@ -136,7 +138,7 @@ fn la_pc_cuenta_de_si_al_conectar() {
         let ip = std::net::Ipv4Addr::new(192, 168, 0, 240);
         mezcla.fijar_direcciones(ip.into(), &[]);
         tokio::spawn(pc::recepcion::atender(servidor.clone(), mezcla, None, |_| {}));
-        let sesion = emparejar(&servidor).await;
+        let sesion = celular_nuevo(&servidor).await;
         let hasta = async {
             loop {
                 let datos = sesion.recibir().await.unwrap();
@@ -194,7 +196,7 @@ fn las_baterias_van_en_los_dos_sentidos() {
         }));
         let su_bateria = || vista.lock().unwrap().bateria;
 
-        let primero = emparejar(&servidor).await;
+        let primero = celular_nuevo(&servidor).await;
         saludar(&primero, 0);
         assert_eq!(bateria_dicha(&primero, Duration::from_millis(700)).await, None, "no la sabe leer");
         saludar(&primero, CAP_BATERIAS);
@@ -218,7 +220,7 @@ fn las_baterias_van_en_los_dos_sentidos() {
         hasta_que(|| su_bateria() == Some((15, true))).await;
         assert_eq!(lo_demas(), (falta, vec![mouse]));
 
-        let segundo = emparejar(&servidor).await;
+        let segundo = celular_nuevo(&servidor).await;
         hasta_que(|| su_bateria().is_none()).await;
         assert_eq!(lo_demas(), (None, Vec::new()));
         assert_eq!(bateria_dicha(&segundo, Duration::from_millis(500)).await, None, "aún no dijo que sabe");
@@ -251,7 +253,7 @@ fn la_musica_del_celular_va_a_su_colchon_y_cada_sesion_empieza_de_cero() {
         let llegada = || vista.lock().unwrap().llegada.clone();
         let de_musica = || mezcla.colchon_musica.lock().unwrap().nivel();
 
-        let primero = emparejar(&servidor).await;
+        let primero = celular_nuevo(&servidor).await;
         // La PC dice que sabe recibirlo, aunque no sepa mandar el suyo.
         loop {
             let datos = primero.recibir().await.unwrap();
@@ -295,7 +297,7 @@ fn la_musica_del_celular_va_a_su_colchon_y_cada_sesion_empieza_de_cero() {
         // Otro celular: ni su música, ni su «Parar».
         mandar_musica(&primero).await;
         hasta_que(|| llegada() == Llegada::Suena && de_musica() > 0).await;
-        let segundo = emparejar(&servidor).await;
+        let segundo = celular_nuevo(&servidor).await;
         hasta_que(|| llegada() == Llegada::Espera).await;
         assert_eq!(de_musica(), 0);
         assert!(!mezcla.llega_musica());
@@ -346,7 +348,7 @@ fn el_celular_cambia_el_volumen_solo_mientras_envia() {
 
         let i = servidor.invitar().unwrap();
         let celular = Identidad::nueva().unwrap();
-        let sesion = conectar(&celular, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+        let sesion = emparejar::con(&servidor, &celular, &i).await.unwrap();
         // Lo dice sin que se lo pidan, y antes de aplicar ninguno.
         esperar_volumen(&sesion, (80, 0)).await;
 
@@ -392,7 +394,7 @@ fn el_celular_cambia_el_volumen_solo_mientras_envia() {
         // vuelven a empezar, aunque el celular cuente otra vez desde 1.
         avisar_envio(&sesion, true);
         hasta_que(|| mezcla.llega_musica()).await;
-        let otra = conectar(&celular, i.huella, i.direccion, Saludo::Conocido).await.unwrap();
+        let otra = conectar(&celular, i.huella, i.direccion).await.unwrap();
         esperar_volumen(&otra, (0, 0)).await;
         // La de antes ya no cuenta.
         let _ = sesion.enviar(Mensaje::Volumen { n: 12, valor: 33 }.codificar().into());
@@ -401,6 +403,41 @@ fn el_celular_cambia_el_volumen_solo_mientras_envia() {
         assert_eq!(mezcla.volumen_musica(), 0);
         pedir_volumen(&otra, 1, 5);
         esperar_volumen(&otra, (5, 1)).await;
+    });
+    let _ = std::fs::remove_dir_all(&carpeta);
+}
+
+/// Mientras se pregunta por uno nuevo, el que está hablando no se entera.
+#[test]
+fn preguntar_por_uno_nuevo_no_corta_al_que_habla() {
+    let carpeta: PathBuf = std::env::temp_dir().join(format!("rustwaves-pregunta-{}", std::process::id()));
+    std::fs::create_dir_all(&carpeta).unwrap();
+    pc::prioridad::entorno().unwrap().block_on(async {
+        let confianza = Confianza::cargar(&carpeta.join("confianza.txt")).unwrap();
+        let servidor =
+            Arc::new(Servidor::abrir(Identidad::nueva().unwrap(), confianza, "127.0.0.1:0".parse().unwrap()).unwrap());
+        let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));
+        let _salida = abrir(&mezcla, Destino::Muda, None).unwrap();
+        tokio::spawn(pc::recepcion::atender(servidor.clone(), mezcla.clone(), None, |_| {}));
+        let habla = celular_nuevo(&servidor).await;
+
+        let i = servidor.invitar().unwrap();
+        let (dice, numero) = tokio::sync::oneshot::channel();
+        let nuevo = tokio::spawn(async move {
+            let yo = Identidad::nueva().unwrap();
+            enlace::sesion::emparejar(&yo, &i, "Nuevo", |n| dice.send(n).unwrap(), std::future::pending()).await
+        });
+        numero.await.unwrap();
+        let antes = mezcla.estado();
+        hablar(&habla).await;
+        let ahora = mezcla.estado();
+        assert!(ahora.sonadas - antes.sonadas > 75, "{}", ahora.sonadas - antes.sonadas);
+        assert_eq!(habla.corte(), None);
+        let Pide::Pregunta(quien) = servidor.pide().borrow().clone() else { panic!("ya no pregunta") };
+        servidor.no_es_mio(quien.n);
+        assert!(nuevo.await.unwrap().is_err());
+        assert_eq!(habla.corte(), None);
+        mezcla.fin.store(true, Ordering::Relaxed);
     });
     let _ = std::fs::remove_dir_all(&carpeta);
 }
@@ -421,14 +458,14 @@ fn suena_lo_que_manda_un_celular_emparejado_y_tambien_al_volver() {
         let texto = servidor.invitar().unwrap().to_texto();
         let i = Invitacion::from_texto(&texto).unwrap();
         let celular = Identidad::nueva().unwrap();
-        let sesion = conectar(&celular, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+        let sesion = emparejar::con(&servidor, &celular, &i).await.unwrap();
         hablar(&sesion).await;
         let primera = mezcla.estado().sonadas;
         assert!(primera > 50, "{primera}");
         assert_eq!(servidor.conocidos(), vec![celular.huella()]);
 
         sesion.cerrar();
-        let sesion = conectar(&celular, i.huella, i.direccion, Saludo::Conocido).await.unwrap();
+        let sesion = conectar(&celular, i.huella, i.direccion).await.unwrap();
         hablar(&sesion).await;
         // La cuenta vuelve a empezar: sin reiniciar el colchón se tiraría medio
         // segundo y sonarían unas 50.

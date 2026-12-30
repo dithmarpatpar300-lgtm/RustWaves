@@ -23,6 +23,7 @@ use enlace::voz::{
 use novedad::{Archivo, Aviso, Novedad, Version};
 
 mod enviar;
+mod numero;
 mod recibir;
 mod teclas;
 
@@ -1647,7 +1648,7 @@ fn sin_emparejar(v: &mut Vista) {
 #[test]
 fn al_emparejar_se_dice_si_hay_red_y_que_hacer() {
     let (mut mesa, _) = Mesa::con(sin_emparejar);
-    for que in ["Red lista", "La app en tu celular", "Toca «Leer código QR»", "Configura", "Sirve 1:", "Crear otro código"] {
+    for que in ["Red lista", "La app en tu celular", "Toca «Leer código QR»", "Escribe aquí el número", "Sirve 1:", "Crear otro código"] {
         assert!(mesa.se_lee(que), "falta «{que}»");
     }
 
@@ -1690,6 +1691,10 @@ fn revisar_pantallas(idioma: Idioma) {
     revisar(&mut mesa, "emparejar");
     mesa.ventana.no_conecta = true;
     revisar(&mut mesa, "no conecta");
+    let (mut mesa, _) = Mesa::nueva();
+    mesa.ventana.ajustes = Ajustes::de_fabrica(idioma);
+    let fallos = numero::mirar_estados(&mut mesa, &format!("{idioma:?}"));
+    assert!(fallos.is_empty(), "{}", fallos.join("\n"));
     for tema in TEMAS {
         for (n, estado) in ESTADOS.into_iter().enumerate() {
             let (mut mesa, _) = Mesa::con(estado);
@@ -1902,6 +1907,9 @@ fn con_cualquier_letra_nada_se_monta_ni_se_sale() {
                 mesa.mirar(&[pagina]);
                 fallos.extend(montados(&mut mesa, &format!("{nombre} {pagina:?} {idioma:?}")));
             }
+            let (mut mesa, _) = Mesa::nueva();
+            mesa.ventana.ajustes = Ajustes { letras: *letras, ..Ajustes::de_fabrica(idioma) };
+            fallos.extend(numero::mirar_estados(&mut mesa, &format!("{nombre} {idioma:?}")));
         }
     }
     assert!(fallos.is_empty(), "{}", fallos.join("\n"));
@@ -3903,4 +3911,14 @@ fn con_controles_el_celular_cuenta_aunque_nadie_abra_la_ventana() {
     assert!(mira(&mut mesa, &turno), "tras un corte");
     mesa.ventana.cierre(&mesa.ctx.clone(), true);
     assert!(!mira(&mut mesa, &turno), "al cerrar");
+}
+
+/// El botón de la lista vacía se lee como lo que tiene encima: a 12 y en negrita se
+/// empastaba, sobre todo con otra fuente.
+#[test]
+fn el_boton_de_la_lista_vacia_lleva_letra_grande() {
+    let (mut mesa, _) = Mesa::con(|v| (v.conocidos, v.huella, v.conexion) = (Vec::new(), None, Conexion::Esperando));
+    mesa.tocar_texto("Celulares");
+    let (titulo, boton) = (caja_de(&mut mesa, "No hay celulares emparejados"), caja_de(&mut mesa, "Emparejar un celular"));
+    assert_eq!(boton.height(), titulo.height());
 }

@@ -1,5 +1,6 @@
 //! Lo que Kotlin llama, probado sin Kotlin.
 
+use enlace::sesion::NoEntre;
 use rustwaves::puerta;
 
 #[test]
@@ -93,7 +94,17 @@ fn lo_mal_formado_se_rechaza() {
     let identidad = puerta::identidad_nueva().unwrap();
     assert!(puerta::reconectar(b"basura", "nada").is_err());
     assert!(puerta::reconectar(&identidad, "nada").is_err());
-    assert!(puerta::emparejar(&identidad, "https://ejemplo.invalid", "").is_err());
+    let intento = puerta::intento();
+    assert_eq!(puerta::numero(intento), -1);
+    let mal = puerta::emparejar(intento, &identidad, "https://ejemplo.invalid", "", "Prueba");
+    assert!(matches!(mal, Err(NoEntre::Fallo(_))));
+    // Un intento vale una vez, y cancelado antes de empezar no llega a la PC.
+    assert!(matches!(puerta::emparejar(intento, &identidad, "", "", ""), Err(NoEntre::Cancelado)));
+    let intento = puerta::intento();
+    puerta::cancelar(intento);
+    let huella = enlace::identidad::Identidad::nueva().unwrap().huella();
+    let qr = format!("rustwaves1|127.0.0.1:9|{huella}|{}", "07".repeat(16));
+    assert!(matches!(puerta::emparejar(intento, &identidad, &qr, "", ""), Err(NoEntre::Cancelado)));
 
     let pc = format!("{} 127.0.0.1:9", enlace::identidad::Identidad::nueva().unwrap().huella());
     let id = puerta::reconectar(&identidad, &pc).unwrap();

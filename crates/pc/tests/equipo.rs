@@ -9,13 +9,15 @@ use enlace::estado::{
     Mensaje, Mic, Pedido,
 };
 use enlace::identidad::Identidad;
-use enlace::protocolo::Saludo;
-use enlace::sesion::{Servidor, Sesion, conectar};
+use enlace::sesion::{Servidor, Sesion};
 use enlace::voz::{LIMPIAR, Voz};
 use novedad::Version;
 use pc::Mezcla;
 use pc::captura::{Capturar, Entrega, Fuente, Guardia};
 use pc::recepcion::Aviso;
+
+#[path = "../../enlace/tests/comun/emparejar.rs"]
+mod emparejar;
 
 /// Que la controlen lo sabe solo en Windows.
 const CONTROL: u32 = if cfg!(windows) { CAP_CONTROL } else { 0 };
@@ -68,7 +70,7 @@ fn con_la_pc(nombre: &str, capturar: Option<Capturar>, prueba: impl AsyncFnOnce(
         }));
         let i = servidor.invitar().unwrap();
         let celular = Identidad::nueva().unwrap();
-        let sesion = conectar(&celular, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+        let sesion = emparejar::con(&servidor, &celular, &i).await.unwrap();
         prueba(sesion, sabido).await;
     });
     let _ = std::fs::remove_dir_all(&carpeta);

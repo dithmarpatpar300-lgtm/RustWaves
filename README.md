@@ -79,10 +79,10 @@ Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm
 
 ## Use
 
-**Install (PC and phone) → Same Wi‑Fi → Scan the QR → Talk, listen or both**
+**Install (PC and phone) → Same Wi‑Fi → Scan the QR and type the number → Talk, listen or both**
 
 1. On the PC, install with the **VB-CABLE** box ticked and restart (only the microphone needs it).
-2. On the phone, install the app, tap **Scan QR code** and scan the one the PC shows (the first time needs internet).
+2. On the phone, install the app, tap **Scan QR code** and scan the one the PC shows (the first time needs internet). The phone shows four digits: type them on the PC.
 3. **To talk:** tap the microphone and, in your program, pick **CABLE Output**.
 4. **To hear the PC on the phone:** tap the speaker on the phone.
 5. **To hear the phone on the PC:** on the phone, pick **Send** above that same button and tap it.
@@ -96,7 +96,7 @@ Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm
 <p align="center">
   <picture>
     <source media="(max-width: 640px)" srcset="docs/imagenes/flujo-en-movil.svg">
-    <img src="docs/imagenes/flujo-en.svg" width="720" alt="From installing to using: same Wi-Fi, pair once with the QR code and, once connected, turn on the microphone, the speaker or sending the phone's sound, what each one lets you choose and what turns it off; and send files, photos and links both ways">
+    <img src="docs/imagenes/flujo-en.svg" width="720" alt="From installing to using: same Wi-Fi, pair once with the QR code and its number and, once connected, turn on the microphone, the speaker or sending the phone's sound, what each one lets you choose and what turns it off; and send files, photos and links both ways">
   </picture>
 </p>
 
@@ -179,7 +179,7 @@ Tried it on another one? [Tell us here](https://github.com/dithmarpatpar300-lgtm
 <p align="center"><img src="docs/imagenes/cable-en.png" width="72%" alt="RustWaves window with the phone connected by cable"></p>
 
 - On the PC, open **?** → **Not connecting?** → **Connect by cable**. The page takes you step by step and shows what is missing.
-- The first time you scan a QR code. When you go back to Wi-Fi, the phone reconnects on its own.
+- The first time you scan a QR code and type on the PC the number the phone shows. When you go back to Wi-Fi, the phone reconnects on its own.
 
 > [!WARNING]
 > While the phone shares its internet over USB, the PC uses that internet even if it has its own, and it can use up your mobile data.
@@ -215,7 +215,7 @@ The island can never turn the microphone on. The two apps talk inside your PC, w
 | 🔌 **By cable** | Without Wi-Fi, over USB, with a page that guides you |
 | 〰️ **Live waves** | Bass, mids and treble drawn from what is really sounding, on both screens |
 | 🎧 **Choose the microphone** | The phone's, a wired one or, from Android 12, your Bluetooth headset |
-| 📷 **Pairing** | One QR code, once |
+| 📷 **Pairing** | One QR code and a four-digit number, once |
 | 🔁 **Reconnection** | The link comes back on its own, even if the PC changes address, and says why it dropped; after more than 30 s out, tap the microphone again |
 | 🔋 **Batteries** | The phone's, its headphones' and its watch's show on the PC. On Windows it warns if the phone or the headphones are low while you use them. A laptop's shows on the phone |
 | 🌙 **Screen off** | Keeps sending, with a persistent notification to mute |
@@ -302,13 +302,14 @@ Your voice, the PC's sound, the phone's sound, the music control and the files t
 <p align="center">
   <picture>
     <source media="(max-width: 640px)" srcset="docs/imagenes/pareo-en-movil.svg">
-    <img src="docs/imagenes/pareo-en.svg" width="720" alt="Pairing: the PC shows a QR code, the phone connects and sends the code, the PC checks it and from then on they know each other by fingerprint">
+    <img src="docs/imagenes/pareo-en.svg" width="720" alt="Pairing: the PC shows a QR code, the phone connects and sends the code, the PC sends it four digits, you type them on the PC and from then on they know each other by fingerprint">
   </picture>
 </p>
 
 ## Security and privacy
 
 - **The sound, the controls, the files and everything the two devices tell each other are encrypted** (TLS 1.3), and only paired devices get in.
+- **Scanning the QR code is not enough to get in.** The phone that scans it shows a four-digit number, and it is only paired once you type it on the PC: you get one minute and three tries. So whoever takes a photo of the code does not get in. Type only the number you see on your own phone; if it shows none, press **Not my phone**. Both need 0.9.0: an earlier PC does not ask for the number, and an earlier phone cannot pair with a new PC.
 - **The microphone only turns on with a tap on the phone.** The PC cannot turn it on.
 - **The PC's sound only goes to your paired phone** and starts off; it only carries on by itself after a drop of under 30 s, if you were already hearing it.
 - **The phone's sound is only sent when you tap the speaker button with Send picked,** and only to your paired PC. The PC cannot turn it on or choose what is sent; it can only stop it.

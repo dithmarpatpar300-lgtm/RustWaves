@@ -11,7 +11,7 @@ use eframe::egui::{
 use enlace::archivos::Archivo;
 use enlace::tipo::{Donde, Tipo, tipo};
 
-use super::piezas::{self, ENLACE, Icono, SUAVE, TEXTO, cifra, formato, fuerte, letra, negrita, normal, velo};
+use super::piezas::{self, ENLACE, Icono, SUAVE, TEXTO, cifra, formato, fuerte, letra, negrita, normal, oscura, velo};
 use super::textos::Idioma;
 use crate::plataforma::animaciones;
 
@@ -326,7 +326,7 @@ impl Caja<'_> {
             pintor.multiply_opacity(APAGADA);
         }
         pintor.rect_filled(rect, CornerRadius::same(20), fondo);
-        let fuente = if claro { fuerte(13.5) } else { normal(13.5) };
+        let fuente = if claro { oscura(13.5) } else { normal(13.5) };
         piezas::texto_con(&pintor, rect.center(), Align2::CENTER_CENTER, que, fuente, color);
         // El aro va encima del relleno.
         piezas::aro(ui, if claro { "caja-claro" } else { "caja-gris" }, rect.expand(3.0), 23);

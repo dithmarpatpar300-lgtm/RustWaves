@@ -19,6 +19,13 @@ mod tls;
 mod ventana;
 pub mod voz;
 
+// Para las pruebas de dentro, que usan el mismo ayudante que las de fuera.
+#[cfg(test)]
+extern crate self as enlace;
+#[cfg(test)]
+#[path = "../tests/comun/emparejar.rs"]
+mod emparejar_de_prueba;
+
 use std::fmt;
 
 /// Errores del enlace. Los mensajes nunca llevan claves ni códigos.

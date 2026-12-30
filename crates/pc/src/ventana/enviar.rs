@@ -559,7 +559,8 @@ impl Ventana {
     // ---- Las teclas de copiar ----
 
     /// Lo que haría `egui` con esas teclas, pero con Ctrl + V fuera de un campo de
-    /// texto para enviar. `leer` es el portapapeles.
+    /// texto para enviar. Las casillas del número cuentan como un campo. `leer` es el
+    /// portapapeles.
     pub(super) fn teclas_de_copiar(&mut self, ctx: &Context, eventos: &mut Vec<Event>, leer: fn() -> Copiado) {
         eventos.retain_mut(|evento| {
             let Event::Key { key, pressed: true, modifiers: m, repeat, .. } = *evento else { return true };
@@ -568,7 +569,7 @@ impl Ventana {
             } else if key == Key::Copy || m.command_only() && key == Key::C || m.ctrl && key == Key::Insert {
                 *evento = Event::Copy;
             } else if key == Key::Paste || m.command_only() && key == Key::V || m.shift && key == Key::Insert {
-                if !ctx.text_edit_focused() {
+                if !ctx.text_edit_focused() && !self.numero.escribe {
                     self.enviar.pegar |= !repeat;
                     return false;
                 }

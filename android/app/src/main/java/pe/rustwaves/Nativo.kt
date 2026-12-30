@@ -73,12 +73,21 @@ object Nativo {
 
     external fun identidadNueva(): ByteArray
 
+    /** Un intento de emparejar, para poder cancelarlo aun antes de que empiece. Hay que llamar siempre a [emparejar] con él. */
+    external fun intento(): Long
+
+    /** El número que se escribe en la PC, en los 16 bits de abajo, y encima los milisegundos que quedan; -1, no hay. */
+    external fun intentoNumero(intento: Long): Long
+
+    external fun intentoCancelar(intento: Long)
+
     /**
      * Devuelve «número huella dirección» y, si recuerda más, otras líneas con
-     * las demás y el nombre. Espera a la PC. `anterior`: lo guardado, o vacío; si es la
-     * misma PC, sus direcciones se conservan.
+     * las demás y el nombre. Espera a la PC y a que allí escriban el número. `anterior`: lo guardado, o
+     * vacío; si es la misma PC, sus direcciones se conservan. `nombre`: el de este celular.
+     * Si no entró, «0» y por qué, como lo lee [NoEntro.de]; 7 es que se canceló.
      */
-    external fun emparejar(identidad: ByteArray, qr: String, anterior: String): String
+    external fun emparejar(intento: Long, identidad: ByteArray, qr: String, anterior: String, nombre: String): String
 
     external fun reconectar(identidad: ByteArray, pc: String): Long
 

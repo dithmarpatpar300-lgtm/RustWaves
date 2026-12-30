@@ -11,6 +11,7 @@ ESPAÑOL
      sudo apt install pulseaudio-utils xdg-utils libasound2 libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxi6 libxkbcommon-x11-0 libgl1 libegl1
 2. Extrae el archivo y abre ./rustwaves
 3. Instala rustwaves.apk en el celular y escanea el codigo QR de la PC.
+   El celular muestra cuatro cifras: escribelas en la PC.
 4. En tus programas elige el microfono "RustWaves". Existe mientras el programa
    esta abierto.
 5. Si tienes cortafuegos, permite el puerto UDP 47800 solo en tu red local, por
@@ -26,6 +27,7 @@ ENGLISH
      sudo apt install pulseaudio-utils xdg-utils libasound2 libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxi6 libxkbcommon-x11-0 libgl1 libegl1
 2. Extract the file and run ./rustwaves
 3. Install rustwaves.apk on your phone and scan the QR code on the PC.
+   The phone shows four digits: type them on the PC.
 4. In your apps, pick the "RustWaves" microphone. It exists while the program is
    open.
 5. If you have a firewall, allow UDP port 47800 on your local network only, for

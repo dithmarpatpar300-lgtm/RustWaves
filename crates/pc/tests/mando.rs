@@ -7,10 +7,12 @@ use enlace::confianza::Confianza;
 use enlace::control::{Caso, Control, Mira, Orden};
 use enlace::estado::Mensaje;
 use enlace::identidad::{Huella, Identidad};
-use enlace::protocolo::Saludo;
-use enlace::sesion::{Servidor, Sesion, conectar};
+use enlace::sesion::{Servidor, Sesion};
 use pc::Mezcla;
 use pc::captura::{CAPTURAR, Capturar, Entrega, Fuente, Guardia};
+
+#[path = "../../enlace/tests/comun/emparejar.rs"]
+mod emparejar;
 
 const NO: Control = Control::Permiso { puede: false, visto: 0, caso: Caso::Espera };
 
@@ -30,7 +32,7 @@ fn con_la_pc(nombre: &str, capturar: Capturar, prueba: impl AsyncFnOnce(Sesion, 
         tokio::spawn(pc::recepcion::atender(servidor.clone(), mezcla.clone(), Some(capturar), |_| ()));
         let i = servidor.invitar().unwrap();
         let celular = Identidad::nueva().unwrap();
-        let sesion = conectar(&celular, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+        let sesion = emparejar::con(&servidor, &celular, &i).await.unwrap();
         prueba(sesion, mezcla, celular.huella()).await;
     });
     let _ = std::fs::remove_dir_all(&carpeta);

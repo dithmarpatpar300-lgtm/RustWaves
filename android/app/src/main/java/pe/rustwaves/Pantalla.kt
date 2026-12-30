@@ -58,7 +58,7 @@ import kotlin.math.roundToInt
 
 /** En qué situación está el celular. */
 private enum class Cara {
-    SIN_EMPAREJAR, EMPAREJANDO, LISTO, BUSCANDO, NO_ENCUENTRO, SILENCIO, HABLANDO, MUDO, PRUEBA,
+    SIN_EMPAREJAR, EMPAREJANDO, NUMERO, LISTO, BUSCANDO, NO_ENCUENTRO, SILENCIO, HABLANDO, MUDO, PRUEBA,
     PERDIDA, SE_APAGO, PC_CERRADA, LLAMADA, OTRA_APP, REEMPLAZADO, OLVIDADO, SIN_CONECTAR,
 }
 
@@ -168,6 +168,10 @@ class Pantalla : Activity(), Hoja.Acciones {
     /** Lo de cada día: estado, enlace y perfiles. */
     private lateinit var diario: LinearLayout
     private lateinit var primeros: PrimerosPasos
+    private lateinit var paginaNumero: PaginaNumero
+
+    /** Se ve el número que hay que escribir en la PC. */
+    private var conNumero = false
     private lateinit var titulo: Rotulo
     private lateinit var detalle: TextView
 
@@ -247,6 +251,13 @@ class Pantalla : Activity(), Hoja.Acciones {
 
     /** Lo compartido o elegido que aún no se ha enseñado. */
     private var porEnviar: PorEnviar? = null
+        set(que) {
+            if (field == null) paraPc = pcDeAhora()
+            field = que
+        }
+
+    /** La PC a la que iba [porEnviar]: emparejar otra puede durar un minuto, y no era para ella. */
+    private var paraPc: String? = null
 
     /** [porEnviar] espera a que se cierre lo que tiene delante. */
     private var detras = false
@@ -430,8 +441,10 @@ class Pantalla : Activity(), Hoja.Acciones {
             }
             Nativo.CONECTADO, Nativo.PC_CERRADA, Nativo.REEMPLAZADO, Nativo.OLVIDADO -> perdida = 0
         }
+        val numero = Enlace.numero
         val cara = when {
-            Enlace.ocupado -> Cara.EMPAREJANDO
+            numero >= 0 -> Cara.NUMERO
+            Enlace.emparejando -> Cara.EMPAREJANDO
             Enlace.pc == null -> Cara.SIN_EMPAREJAR
             llamada != null -> Cara.LLAMADA
             estado == Nativo.REEMPLAZADO -> Cara.REEMPLAZADO
@@ -447,6 +460,13 @@ class Pantalla : Activity(), Hoja.Acciones {
             hablando -> Cara.HABLANDO
             Enlace.recien -> Cara.LISTO
             else -> Cara.SILENCIO
+        }
+        // Aparte de la foto: el número no debe acabar en nada que se pueda escribir entero.
+        if (cara == Cara.NUMERO) paginaNumero.pintar(numero)
+        if (conNumero != (cara == Cara.NUMERO)) {
+            conNumero = !conNumero
+            pantallaEncendida()
+            pedirAtras()
         }
         if (hablando) Enlace.recien = false
         val parlante = Enlace.parlante
@@ -511,6 +531,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         // Fuera de esta mirada: cambian de hoja, y eso vuelve a mirar.
         if (encima !is HojaTraspaso) reloj.post(::contarFinal)
         if (porEnviar != null) reloj.post(::ensenarPendiente)
+        if (Enlace.noEntro != null) reloj.post(::decirNoEntro)
         if (nueva == foto) return
         if (nueva.enlazado && foto?.let { it.cara in SIN_ELLA || it.busca == Busca.BUSCANDO } == true) vinculo.unir()
         foto = nueva
@@ -714,8 +735,10 @@ class Pantalla : Activity(), Hoja.Acciones {
      */
     private fun pintarPrimeros(f: Foto, aviso: Aviso?) {
         val pasos = f.cara == Cara.SIN_EMPAREJAR
-        diario.visibility = if (pasos) View.GONE else View.VISIBLE
+        val numero = f.cara == Cara.NUMERO
+        diario.visibility = if (pasos || numero) View.GONE else View.VISIBLE
         primeros.visibility = if (pasos) View.VISIBLE else View.GONE
+        paginaNumero.visibility = if (numero) View.VISIBLE else View.GONE
         if (pasos) primeros.pintar(Enlace.noLlego(), aviso?.takeUnless { Enlace.noLlego() }?.let { texto(it) })
         if (Enlace.recien && !Enlace.guiaPuesta && encima == null) {
             Enlace.guiaPuesta = true
@@ -753,8 +776,8 @@ class Pantalla : Activity(), Hoja.Acciones {
     private fun preguntando(f: Foto) = tx("Preguntando por ${f.nombrePc}.", "Asking for ${f.nombrePc}.")
 
     private fun textos(f: Foto): Pair<String, String> = when (f.cara) {
-        // Se ve [PrimerosPasos], con su propio título.
-        Cara.SIN_EMPAREJAR -> "" to ""
+        // Se ven [PrimerosPasos] y [PaginaNumero], con su propio título.
+        Cara.SIN_EMPAREJAR, Cara.NUMERO -> "" to ""
         Cara.EMPAREJANDO -> tx("Emparejando…", "Pairing…") to ""
         Cara.LISTO, Cara.SILENCIO -> when {
             f.envio.cortado -> seCorto()
@@ -1363,9 +1386,17 @@ class Pantalla : Activity(), Hoja.Acciones {
         return NoSalio.entries.getOrNull(Nativo.traspasoPuede(Enlace.id) - 1).takeIf { it != NoSalio.SinConexion }
     }
 
+    /** Su huella: la dirección puede cambiar y ser la misma. */
+    private fun pcDeAhora() = Enlace.pc?.substringBefore(' ')
+
     private fun ensenarPendiente() {
         val que = porEnviar ?: return
-        if (!seVe()) return
+        if (!seVe() || Enlace.emparejando) return
+        if (paraPc != pcDeAhora()) {
+            porEnviar = null
+            detras = false
+            return
+        }
         if (PorEnviar.espera(que, Traspaso.ver(), Enlace.traspasando, detras, encima is HojaTraspaso)) {
             val empieza = !detras
             detras = true
@@ -1629,10 +1660,21 @@ class Pantalla : Activity(), Hoja.Acciones {
         nueva.alTapar = ::desenfocar
         encima = nueva
         raiz.addView(nueva, MATCH_PARENT, MATCH_PARENT)
-        if (Build.VERSION.SDK_INT >= 33) {
+        pedirAtras()
+    }
+
+    /** El «atrás» es nuestro mientras haya una hoja o el número; si no, de Android. */
+    private fun pedirAtras() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val puesto = atras as OnBackInvokedCallback?
+        val toca = encima != null || conNumero
+        if (toca && puesto == null) {
             val volver = OnBackInvokedCallback { retroceder() }
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, volver)
             atras = volver
+        } else if (!toca && puesto != null) {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(puesto)
+            atras = null
         }
     }
 
@@ -1642,13 +1684,13 @@ class Pantalla : Activity(), Hoja.Acciones {
         saliendo = abierta
         viaje?.acabar()
         (abierta as? HojaPc)?.let(::volverAlDisco)
+        // Ya se leyó.
+        if (abierta is HojaNoEntro) Enlace.noEntro = null
         abierta.irse {
             saliendo = null
             raiz.removeView(abierta)
         }
-        if (Build.VERSION.SDK_INT >= 33) {
-            (atras as OnBackInvokedCallback?)?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
-        }
+        pedirAtras()
         refrescar()
     }
 
@@ -1666,11 +1708,27 @@ class Pantalla : Activity(), Hoja.Acciones {
     @SuppressLint("GestureBackNavigation")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (encima != null) retroceder() else super.onBackPressed()
+        if (encima != null || conNumero) retroceder() else super.onBackPressed()
     }
 
-    /** El «atrás» de Android: en una hoja con páginas sube un nivel, como su flecha; si no, cierra. */
-    private fun retroceder() = (encima as? HojaPaginas)?.volver() ?: cerrarHoja()
+    /** El «atrás» de Android: en una hoja con páginas sube un nivel, como su flecha; si no, cierra. Con el número, cancela. */
+    private fun retroceder() {
+        if (encima == null) return cancelarNumero()
+        (encima as? HojaPaginas)?.volver() ?: cerrarHoja()
+    }
+
+    private fun cancelarNumero() {
+        Enlace.cancelarIntento()
+        refrescar()
+    }
+
+    /** Por qué no se emparejó, cuando no hay otra hoja ni nada por enseñar. */
+    private fun decirNoEntro() {
+        val que = Enlace.noEntro ?: return
+        if (!seVe() || encima != null || porEnviar != null || mirando != null) return
+        // Como desde «Ajustes»: el micrófono y el sonido se paran antes de leer otro.
+        poner(HojaNoEntro(this, que, ::otraPc, ::cerrarHoja))
+    }
 
     override fun olvidar() {
         Parlante.callar(this)
@@ -1721,7 +1779,7 @@ class Pantalla : Activity(), Hoja.Acciones {
         .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
 
     private fun pantallaEncendida() {
-        if (Ajustes.pantalla) {
+        if (Ajustes.pantalla || conNumero) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1991,12 +2049,15 @@ class Pantalla : Activity(), Hoja.Acciones {
             conRed { leerQr() }
         }
         primeros.visibility = View.GONE
+        paginaNumero = PaginaNumero(this, ::cancelarNumero)
+        paginaNumero.visibility = View.GONE
         val dentro = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(20), 0, dp(20))
             addView(arriba, margenes(WRAP_CONTENT))
             addView(diario, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(primeros, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { setMargins(dp(24), dp(24), dp(24), 0) })
+            addView(paginaNumero, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { setMargins(dp(20), 0, dp(20), 0) })
         }
         columna.addView(dentro, MATCH_PARENT, MATCH_PARENT)
         fondo = FrameLayout(this).apply {
@@ -2049,6 +2110,8 @@ class Pantalla : Activity(), Hoja.Acciones {
                     Traspaso.olvidar(this)
                     porEnviar = null
                     mirando = null
+                    // El de antes pudo acabar con el lector abierto: lo que dice ya no vale y taparía el número.
+                    if (encima is HojaNoEntro) cerrarHoja()
                     Enlace.emparejar(this, it)
                 }
             }

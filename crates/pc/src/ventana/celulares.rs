@@ -12,7 +12,7 @@ use enlace::identidad::Huella;
 
 use super::aparatos::{dice_carga, fichas, que_quepa};
 use super::piezas::{
-    self, BUENA, Icono, MEDIA, NADA, SUAVE, TEXTO, VOZ, cifra, codigo, fuerte, letra, negrita, normal, parrafo, raya,
+    self, BUENA, Icono, MEDIA, NADA, SUAVE, TEXTO, VOZ, cifra, codigo, fuerte, letra, negrita, normal, oscura, parrafo, raya,
     texto, velo,
 };
 use super::pregunta_textos;
@@ -62,7 +62,13 @@ fn boton(ui: &Ui, id: &str, rect: Rect, que: &str, estilo: Estilo, redondez: u8)
     };
     let borde = Stroke::new(1.0, if estilo == Estilo::Suave { piezas::FILO } else { velo(0.09) });
     ui.painter().rect(rect, CornerRadius::same(redondez), fondo, borde, StrokeKind::Inside);
-    let fuente = if estilo == Estilo::Suave { normal(12.5) } else { fuerte(12.5) };
+    // El de la lista vacía es más alto que los de la ficha: su letra, también.
+    let tam = if rect.height() > 32.0 { 14.0 } else { 12.5 };
+    let fuente = match estilo {
+        Estilo::Suave => normal(tam),
+        Estilo::Claro => oscura(tam),
+        Estilo::Peligro => fuerte(tam),
+    };
     texto(ui, rect.center(), Align2::CENTER_CENTER, que, fuente, color);
     tocado
 }

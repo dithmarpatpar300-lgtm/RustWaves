@@ -49,6 +49,8 @@ class Toque : Activity() {
         mio = true
         Ajustes.abrir(this)
         if (!BotonRapido.permisos(this) || Boveda(this).pc == null || Enlace.hayLlamada(this)) return abrir()
+        // Este toque es para la PC de siempre: la voz no empieza en la que se está emparejando.
+        if (Enlace.emparejando) return abrir()
         Enlace.aviso = null
         Enlace.sostenida = true
         desde = SystemClock.elapsedRealtime()

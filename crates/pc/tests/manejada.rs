@@ -7,11 +7,13 @@ use enlace::confianza::Confianza;
 use enlace::control::{Caso, Control, Medio, Mira, Orden, Volumen};
 use enlace::estado::{CAP_MI_MUSICA, Equipo, Mensaje, Mic};
 use enlace::identidad::Identidad;
-use enlace::protocolo::Saludo;
-use enlace::sesion::{Servidor, Sesion, conectar};
+use enlace::sesion::{Servidor, Sesion};
 use novedad::Version;
 use pc::Mezcla;
 use pc::manejada::{Lugar, Mandos, Manejada, Toque};
+
+#[path = "../../enlace/tests/comun/emparejar.rs"]
+mod emparejar;
 
 const HOJA: Control = Control::Mirar { que: Mira::Hoja, baile: false, programa: 0 };
 const NADA: Control = Control::Mirar { que: Mira::Nada, baile: false, programa: 0 };
@@ -50,7 +52,7 @@ impl Celular {
     async fn emparejar(servidor: &Servidor, capacidades: u32) -> Celular {
         let i = servidor.invitar().unwrap();
         let suya = Identidad::nueva().unwrap();
-        let sesion = conectar(&suya, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+        let sesion = emparejar::con(servidor, &suya, &i).await.unwrap();
         let medio = Medio { id: 1, suena: true, pausa: true, siguiente: true, ..Medio::default() };
         let (visto, movido, pedidos) = (0, 0, Vec::new());
         Celular { sesion, capacidades, puede: true, medio, volumen: 60, pierde: 0, visto, movido, pedidos }

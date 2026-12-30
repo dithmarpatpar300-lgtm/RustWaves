@@ -2,6 +2,7 @@
 //! falle o entre en pánico llega allá como excepción.
 
 use audio::MUESTRAS_MUSICA;
+use enlace::sesion::NoEntre;
 use jni::EnvUnowned;
 use jni::errors::{Error, ThrowRuntimeExAndDefault};
 use jni::objects::{JByteArray, JIntArray, JLongArray, JObject, JObjectArray, JShortArray, JString};
@@ -22,20 +23,52 @@ pub extern "system" fn Java_pe_rustwaves_Nativo_identidadNueva<'a>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// Devuelve «número huella dirección», y las demás direcciones en otra línea.
+/// Un emparejamiento nuevo, para enseñar su número y poder cancelarlo.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_intento<'a>(_: EnvUnowned<'a>, _: JObject<'a>) -> jlong {
+    puerta::intento()
+}
+
+/// Lo que da [`puerta::numero`].
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_intentoNumero<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) -> jlong {
+    puerta::numero(id)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pe_rustwaves_Nativo_intentoCancelar<'a>(_: EnvUnowned<'a>, _: JObject<'a>, id: jlong) {
+    puerta::cancelar(id);
+}
+
+/// Devuelve «número huella dirección», y las demás direcciones en otra línea. Si no
+/// entró, «0» y por qué: 1 dijeron que no, 2 se acabó el tiempo, 3 el código ya no
+/// vale, 4 otro lo leyó antes, 5 no se pudo guardar, 6 se cortó, 7 se canceló.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_pe_rustwaves_Nativo_emparejar<'a>(
     mut env: EnvUnowned<'a>,
     _: JObject<'a>,
+    intento: jlong,
     identidad: JByteArray<'a>,
     qr: JString<'a>,
     anterior: JString<'a>,
+    nombre: JString<'a>,
 ) -> JString<'a> {
     env.with_env(|env| -> Result<_, Error> {
         let identidad = env.convert_byte_array(&identidad)?;
         let anterior = anterior.try_to_string(env)?;
-        let (id, pc) = puerta::emparejar(&identidad, &qr.try_to_string(env)?, &anterior).map_err(fallo)?;
-        JString::from_str(env, format!("{id} {pc}"))
+        let (qr, nombre) = (qr.try_to_string(env)?, nombre.try_to_string(env)?);
+        let motivo = match puerta::emparejar(intento, &identidad, &qr, &anterior, &nombre) {
+            Ok((id, pc)) => return JString::from_str(env, format!("{id} {pc}")),
+            Err(NoEntre::Fallo(e)) => return Err(fallo(e)),
+            Err(NoEntre::Rechazado) => 1,
+            Err(NoEntre::Tiempo) => 2,
+            Err(NoEntre::Vencido) => 3,
+            Err(NoEntre::OtroAntes) => 4,
+            Err(NoEntre::SinGuardar) => 5,
+            Err(NoEntre::Corte) => 6,
+            Err(NoEntre::Cancelado) => 7,
+        };
+        JString::from_str(env, format!("0 {motivo}"))
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }

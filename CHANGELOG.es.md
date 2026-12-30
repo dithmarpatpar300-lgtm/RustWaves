@@ -4,7 +4,33 @@
 
 Qué cambió en cada versión de [RustWaves](README.es.md), qué se midió y qué sigue sin probar. La más nueva va primero.
 
-Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, la 0.6.0 y la 0.6.1 dos días después, la 0.6.2, la 0.6.3, la 0.6.4 y la 0.6.6 tres, la 0.7.0 cuatro, y la 0.7.1 y la 0.8.0 cinco. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+Las cinco primeras versiones salieron el mismo día, el 2026-12-24, la 0.5.0 un día después, la 0.6.0 y la 0.6.1 dos días después, la 0.6.2, la 0.6.3, la 0.6.4 y la 0.6.6 tres, la 0.7.0 cuatro, la 0.7.1 y la 0.8.0 cinco, y la 0.9.0 seis. Ninguna tuvo semanas de uso antes de la siguiente. Las horas son UTC−5.
+
+## 0.9.0 · 2026-12-30
+
+Leer el código ya no basta para emparejarse.
+
+**Nuevo**
+
+- **El número al emparejar.** Al leer el código QR, el celular enseña cuatro cifras y tú las escribes en la PC. Hasta entonces no entra: ni voz, ni sonido, ni control, ni archivos. Antes, quien leyera el código en los 2 minutos que está a la vista quedaba emparejado, también con una foto. Hay un minuto y tres intentos.
+- **«No es mi celular».** Si la PC pregunta y tu celular no muestra ningún número, otra persona leyó el código: púlsalo y no entra.
+- **Avisos que dicen qué pasó.** Si la PC no te deja entrar, se acaba el tiempo, se corta la conexión o el código ya no sirve, el celular lo dice y te dice qué hacer.
+
+**Cambia**
+
+- **Para que se pida el número, los dos necesitan la 0.9.0.** Con la PC nueva, un celular con una versión anterior no se puede emparejar, y la PC lo dice; con una PC anterior, el celular nuevo se empareja sin número. Los que ya estaban emparejados siguen igual, sin escribir nada.
+- Al esconder la ventana de la PC se anula el código que estuviera a la vista.
+- El texto de los botones claros de la PC se lee más limpio, sobre todo con otra fuente.
+
+**Mira tu lista**
+
+- El número solo protege desde ahora. En la PC, abre **Celulares** y olvida cualquiera que no conozcas.
+
+**Todavía no**
+
+- El número no ayuda si escribes el que te dicta otra persona: escribe solo el que ves en tu celular.
+- Si pasas a otra app mientras el celular enseña el número, Android puede cortar la conexión, y hay que leer el código nuevo.
+- Se probó en una PC con Windows 11 y un Galaxy S26 Ultra, y en un emulador de Android. En Linux solo se corrieron las pruebas del código.
 
 ## 0.8.0 · 2026-12-29
 

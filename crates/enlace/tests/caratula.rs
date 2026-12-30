@@ -7,9 +7,11 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use enlace::confianza::Confianza;
 use enlace::identidad::Identidad;
-use enlace::protocolo::Saludo;
-use enlace::sesion::{MAX_CARATULA, Servidor, Sesion, conectar};
+use enlace::sesion::{MAX_CARATULA, Servidor, Sesion};
 use tokio::time::{sleep, timeout};
+
+#[path = "comun/emparejar.rs"]
+mod emparejar;
 
 const PLAZO: Duration = Duration::from_secs(5);
 
@@ -35,7 +37,7 @@ async fn pareja(nombre: &str) -> (Sesion, Sesion, Arc<Servidor>, Carpeta) {
         async move { servidor.aceptar().await.unwrap() }
     });
     let yo = Identidad::nueva().unwrap();
-    let celular = conectar(&yo, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+    let celular = emparejar::con(&servidor, &yo, &i).await.unwrap();
     (celular, espera.await.unwrap(), servidor, carpeta)
 }
 

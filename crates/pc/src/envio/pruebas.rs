@@ -6,7 +6,6 @@ use std::sync::mpsc;
 use enlace::confianza::Confianza;
 use enlace::estado::{CAP_ENVIAR, Equipo, Mensaje};
 use enlace::identidad::Identidad;
-use enlace::protocolo::Saludo;
 use enlace::sesion::{Corte, Servidor, Sesion, conectar};
 use novedad::Version;
 use tokio::task::JoinHandle;
@@ -14,6 +13,7 @@ use tokio::time::{sleep, timeout};
 
 use super::*;
 use crate::carpeta_de_prueba::Carpeta;
+use crate::emparejar_de_prueba;
 use crate::fichas::{self, Ficha, Fichas};
 use crate::recepcion::{Aviso, atender};
 use crate::{Mezcla, prioridad};
@@ -194,8 +194,11 @@ impl Celular {
     /// Conecta y, con `sabe`, dice lo que sabe hacer. No espera a que la PC pueda enviar.
     async fn entrar(pc: &Pc, yo: &Identidad, por_codigo: bool, sabe: Option<u32>) -> Celular {
         let i = pc.servidor.invitar().unwrap();
-        let saludo = if por_codigo { Saludo::Emparejar(i.codigo) } else { Saludo::Conocido };
-        let sesion = Arc::new(conectar(yo, i.huella, i.direccion, saludo).await.unwrap());
+        let sesion = Arc::new(if por_codigo {
+            emparejar_de_prueba::con(&pc.servidor, yo, &i).await.unwrap()
+        } else {
+            conectar(yo, i.huella, i.direccion).await.unwrap()
+        });
         let envios = Arc::new(Envios::nuevo(|| {}));
         let lleva = tokio::spawn({
             let (envios, sesion) = (envios.clone(), sesion.clone());
@@ -600,7 +603,7 @@ fn sin_donde_ensenarlo_ni_se_anuncia_ni_se_recibe() {
         let pc = Pc::nueva("sin-ventana", |s| s.se_ve = false);
         let i = pc.servidor.invitar().unwrap();
         let yo = Identidad::nueva().unwrap();
-        let sesion = conectar(&yo, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+        let sesion = emparejar_de_prueba::con(&pc.servidor, &yo, &i).await.unwrap();
         let dicho = async {
             loop {
                 if let Some(Mensaje::Equipo(de_la_pc)) = Mensaje::leer(&sesion.recibir().await.unwrap()) {

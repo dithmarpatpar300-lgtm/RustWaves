@@ -13,10 +13,10 @@ use enlace::aparatos::{self, Bateria, Falta, MAX_BATERIAS};
 use enlace::confianza::Confianza;
 use enlace::estado::{Clase, Equipo, Mic, Modo};
 use enlace::identidad::Huella;
-use enlace::sesion::{Corte, Servidor};
+use enlace::sesion::{Corte, NoEntro, Pide, Quiere, Servidor};
 use enlace::voz::{Campos, Voz};
 use novedad::Version;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
@@ -39,6 +39,8 @@ use crate::{Aparato, CABLE, Destino, Estado, Mezcla, Salida, abrir, cerrojo, cla
 pub const PRUEBA: Duration = Duration::from_secs(8);
 /// Lo que vale un código de emparejamiento (lo mismo que en `enlace`).
 pub const VIGENCIA_QR: Duration = Duration::from_secs(120);
+/// Lo que se espera a la sesión del que acertó el número antes de quitar la pregunta.
+const LLEGA: Duration = Duration::from_secs(3);
 /// Para que la despedida salga antes de cerrar.
 const DESPEDIDA: Duration = Duration::from_millis(150);
 /// Para que el disco borre lo que quedara a medias antes de cerrar.
@@ -153,6 +155,10 @@ pub struct Vista {
     pub con_nombre: bool,
     /// El texto del QR y cuándo vence.
     pub invitacion: Option<(String, Instant)>,
+    /// Quién leyó el código y espera a que se escriba su número.
+    pub pregunta: Option<Quiere>,
+    /// Por qué no entró el último que lo leyó.
+    pub no_entro: Option<NoEntro>,
     /// Se acaba de emparejar un celular.
     pub recien: bool,
     pub conocidos: Vec<Huella>,
@@ -247,6 +253,7 @@ impl Vista {
     fn cerrar_escucha(&mut self, cambio: bool) -> bool {
         let estaba = matches!(self.conexion, Conexion::Conectado | Conexion::Perdida | Conexion::Mudada);
         (self.mic, self.invitacion, self.codigo_fallido) = (Mic::Apagado, None, None);
+        (self.pregunta, self.no_entro) = (None, None);
         let Some(huella) = self.huella.filter(|_| cambio && estaba && self.la_busca_solo()) else {
             self.conexion = Conexion::Esperando;
             return false;
@@ -290,6 +297,38 @@ impl Vista {
         }
     }
 
+    /// Lo que no llegó al disco y toca reintentar. Con un código o una pregunta en
+    /// pantalla, nada: olvidar los anularía.
+    fn por_olvidar(&self) -> Vec<Huella> {
+        let libre = self.invitacion.is_none() && self.pregunta.is_none();
+        if libre { self.sin_olvidar.clone() } else { Vec::new() }
+    }
+
+    /// La persona pide otro código: lo del anterior ya no se cuenta.
+    fn invitar_de_nuevo(&mut self) {
+        (self.pregunta, self.no_entro) = (None, None);
+    }
+
+    /// La persona cierra el código, la pregunta o el aviso que hubiera.
+    fn entendido(&mut self) {
+        self.invitar_de_nuevo();
+        (self.invitacion, self.recien) = (None, false);
+        (self.codigo_fallido, self.no_se_olvido) = (None, false);
+    }
+
+    /// Lo que cambia con quien quiere emparejarse. Al acertar, la pregunta sigue a la
+    /// vista hasta que llegue su sesión.
+    fn aplicar_pide(&mut self, pide: Pide) {
+        match pide {
+            Pide::Pregunta(quien) => {
+                (self.pregunta, self.no_entro, self.invitacion) = (Some(quien), None, None);
+            }
+            Pide::Entro => {}
+            Pide::Acabo(por) => (self.pregunta, self.no_entro) = (None, Some(por)),
+            Pide::Nadie => self.pregunta = None,
+        }
+    }
+
     /// Lo que cambia cuando la recepción avisa de algo.
     pub fn aplicar(&mut self, aviso: &Aviso) {
         match aviso {
@@ -302,9 +341,9 @@ impl Vista {
                 if *por_codigo {
                     // Volvió a emparejarse: ya no hay que olvidarlo.
                     self.sin_olvidar.retain(|h| h != huella);
-                    if self.invitacion.take().is_some() {
-                        self.recien = true;
-                    }
+                    // El código ya se gastó al leerlo: puede no quedar ninguno a la vista.
+                    (self.invitacion, self.pregunta, self.no_entro) = (None, None, None);
+                    self.recien = true;
                 }
                 (self.conexion, self.mic, self.huella) = (Conexion::Conectado, Mic::Apagado, Some(*huella));
                 (self.codigo_fallido, self.usado) = (None, None);
@@ -363,7 +402,10 @@ impl Vista {
             }
             Aviso::Desconectado(..) => {}
             // El código ya se gastó: no se vuelve a enseñar.
-            Aviso::NoSeGuardo(_) => (self.invitacion, self.codigo_fallido) = (None, Some(FalloCodigo::Guardar)),
+            Aviso::NoSeGuardo(_) => {
+                (self.invitacion, self.pregunta, self.no_entro) = (None, None, None);
+                self.codigo_fallido = Some(FalloCodigo::Guardar);
+            }
         }
     }
 }
@@ -593,7 +635,11 @@ pub enum Orden {
     Tocar(Toque),
     /// Crear un código de emparejamiento nuevo.
     Invitar,
-    /// Cerrar el aviso de recién emparejado o el código.
+    /// El número que se escribió para la pregunta con ese `n`.
+    Numero(u32, [u8; 4]),
+    /// «No es mi celular», a la pregunta con ese `n`.
+    NoEsMio(u32),
+    /// Cerrar el aviso de recién emparejado, el código o la pregunta.
     Entendido,
     Olvidar(Huella),
     /// Cambiar los `Campos` de los ajustes de voz de un celular.
@@ -607,6 +653,12 @@ pub enum Orden {
     /// Ponerle a un celular el nombre que la persona quiera; vacío, el suyo.
     Renombrar(Huella, String),
     Salir,
+}
+
+/// El número de emparejar que hay en un texto: cuatro cifras y, si acaso, espacios.
+pub fn cifras(texto: &str) -> Option<[u8; 4]> {
+    let junto: Vec<u8> = texto.split_whitespace().flat_map(str::bytes).collect();
+    junto.try_into().ok().filter(|c: &[u8; 4]| c.iter().all(u8::is_ascii_digit))
 }
 
 #[derive(Default, Clone)]
@@ -769,6 +821,10 @@ impl Drop for Motor {
 struct Escucha {
     servidor: Arc<Servidor>,
     tarea: JoinHandle<()>,
+    /// Lo que pasa con quien quiere emparejarse.
+    pide: watch::Receiver<Pide>,
+    /// Cuándo acertó el que está por llegar.
+    entro: Option<Instant>,
 }
 
 impl Escucha {
@@ -842,6 +898,7 @@ impl Escucha {
                 suyo.sin_guardar.store(true, Ordering::Relaxed);
             }
             let cambio = ficha != ahora
+                || por_codigo
                 || usado != vista.usado
                 || equipo != vista.equipo
                 || (bateria, falta) != (vista.bateria, vista.falta)
@@ -861,7 +918,45 @@ impl Escucha {
             v.con_nombre = con_nombre;
             v.conocidos = servidor.conocidos();
         });
-        Ok(Escucha { servidor, tarea })
+        let pide = servidor.pide();
+        Ok(Escucha { servidor, tarea, pide, entro: None })
+    }
+
+    /// Pone al día lo que pasa con quien quiere emparejarse.
+    fn seguir_pide(&mut self, compartido: &Compartido) {
+        // Copiado y suelto antes de llamar al servidor o tomar la vista: con él en la
+        // mano se esperarían el uno al otro.
+        let pide = self.pide.borrow_and_update().clone();
+        self.entro = (pide == Pide::Entro).then(Instant::now);
+        // Si acertó y se cayó justo después, ya está en la lista: tiene que verse.
+        let conocidos = (pide == Pide::Nadie).then(|| self.servidor.conocidos());
+        let acabo = matches!(pide, Pide::Acabo(_));
+        compartido.cambiar(|v| {
+            v.aplicar_pide(pide);
+            if let Some(conocidos) = conocidos {
+                v.conocidos = conocidos;
+            }
+        });
+        if acabo {
+            self.invitar(compartido);
+        }
+    }
+
+    /// El que acertó no llegó a entrar: la pregunta no se queda puesta.
+    fn quitar_entro(&mut self, ahora: Instant, compartido: &Compartido) {
+        if self.entro.take_if(|desde| ahora.duration_since(*desde) >= LLEGA).is_some() {
+            compartido.cambiar(|v| v.pregunta = None);
+        }
+    }
+
+    /// Anula el código y la pregunta. Un final de antes que aún no se atendió ya no
+    /// cuenta: crearía un código que nadie pidió, quizá con la ventana escondida.
+    fn cancelar(&mut self, compartido: &Compartido) {
+        self.servidor.cancelar_invitacion();
+        self.pide.mark_unchanged();
+        self.entro = None;
+        let conocidos = self.servidor.conocidos();
+        cerrojo(&compartido.vista).conocidos = conocidos;
     }
 
     /// Espera a que se suelten el puerto y el archivo de confianza.
@@ -872,6 +967,7 @@ impl Escucha {
         let _ = self.tarea.await;
     }
 
+    /// Crea un código. Por qué no entró el anterior se queda: se lee junto al nuevo.
     fn invitar(&self, compartido: &Compartido) {
         match self.servidor.invitar() {
             Ok(i) => compartido.cambiar(|v| {
@@ -1120,7 +1216,7 @@ async fn correr(
     loop {
         let fin_prueba = prueba.map(|p| p.0);
         tokio::select! {
-            orden = ordenes.recv() => match (orden, &escucha) {
+            orden = ordenes.recv() => match (orden, &mut escucha) {
                 (Some(Orden::Modo(modo)), _) => {
                     let previo = mezcla.modo();
                     if modo == previo {
@@ -1162,15 +1258,17 @@ async fn correr(
                     mezcla.tocar(toque);
                     seguir_manejada(&mezcla, &compartido);
                 }
-                (Some(Orden::Invitar), Some(e)) => e.invitar(&compartido),
+                (Some(Orden::Invitar), Some(e)) => {
+                    cerrojo(&compartido.vista).invitar_de_nuevo();
+                    e.invitar(&compartido);
+                }
+                (Some(Orden::Numero(n, cifras)), Some(e)) => e.servidor.contestar(n, cifras),
+                (Some(Orden::NoEsMio(n)), Some(e)) => e.servidor.no_es_mio(n),
                 (Some(Orden::Entendido), e) => {
                     if let Some(e) = e {
-                        e.servidor.cancelar_invitacion();
+                        e.cancelar(&compartido);
                     }
-                    compartido.cambiar(|v| {
-                        (v.invitacion, v.recien) = (None, false);
-                        (v.codigo_fallido, v.no_se_olvido) = (None, false);
-                    });
+                    compartido.cambiar(Vista::entendido);
                 }
                 (Some(Orden::Olvidar(huella)), e) => {
                     // Lo primero, y aunque luego no se pudiera olvidar.
@@ -1256,6 +1354,12 @@ async fn correr(
                 }
                 (Some(_), None) => compartido.decir("Sin red por ahora."),
             },
+            // Sin escucha no hay a quién seguir: encendida giraría sin parar.
+            Ok(()) = async { escucha.as_mut().expect("escucha").pide.changed().await }, if escucha.is_some() => {
+                if let Some(e) = &mut escucha {
+                    e.seguir_pide(&compartido);
+                }
+            }
             _ = tokio::time::sleep_until(fin_prueba.unwrap_or_else(tokio::time::Instant::now)), if fin_prueba.is_some() => {
                 if let Some((_, previo)) = prueba.take() {
                     voz.abierta = None;
@@ -1359,11 +1463,10 @@ async fn correr(
                 compartido.marcar(|v| &mut v.sin_red, nueva.is_none());
                 compartido.marcar(|v| &mut v.sin_escucha, nueva.is_some() && escucha.is_none());
 
-                // Lo que no llegó al disco se reintenta. Con un código en
-                // pantalla no: olvidar lo anularía.
-                let vista = cerrojo(&compartido.vista);
-                let pendientes = if vista.invitacion.is_none() { vista.sin_olvidar.clone() } else { Vec::new() };
-                drop(vista);
+                if let Some(e) = &mut escucha {
+                    e.quitar_entro(Instant::now(), &compartido);
+                }
+                let pendientes = cerrojo(&compartido.vista).por_olvidar();
                 for huella in pendientes {
                     let servidor = escucha.as_ref().map(|e| &*e.servidor);
                     if matches!(olvidar(servidor, &o.carpeta, &huella), Ok((_, Ok(())))) {
@@ -1444,7 +1547,6 @@ mod pruebas {
     use super::*;
     use enlace::estado::Mensaje;
     use enlace::identidad::Identidad;
-    use enlace::protocolo::Saludo;
 
     fn huella() -> Huella {
         Identidad::nueva().unwrap().huella()
@@ -1694,6 +1796,202 @@ mod pruebas {
         assert_eq!(v.codigo_fallido, None);
     }
 
+    fn quien(n: u32) -> Quiere {
+        Quiere { n, nombre: "Pixel".into(), vence: Instant::now() + Duration::from_secs(60), quedan: 3 }
+    }
+
+    /// Con una pregunta puesta y con el aviso de otra, para ver qué se toca.
+    fn con_todo() -> Vista {
+        Vista { pregunta: Some(quien(1)), no_entro: Some(NoEntro::Tres), ..Vista::default() }
+    }
+
+    #[test]
+    fn la_pregunta_y_sus_finales_cambian_solo_lo_suyo() {
+        let mut v = Vista {
+            invitacion: Some(("qr".into(), Instant::now())),
+            no_entro: Some(NoEntro::Tiempo),
+            ..Vista::default()
+        };
+        let q = quien(1);
+        v.aplicar_pide(Pide::Pregunta(q.clone()));
+        assert_eq!((v.pregunta.as_ref(), v.no_entro), (Some(&q), None));
+        assert!(v.invitacion.is_none(), "el código ya se gastó");
+        // Al acertar sigue a la vista hasta que llegue su sesión.
+        v.aplicar_pide(Pide::Entro);
+        assert_eq!(v.pregunta, Some(q.clone()));
+        v.aplicar_pide(Pide::Acabo(NoEntro::SeFue));
+        assert_eq!((v.pregunta.take(), v.no_entro), (None, Some(NoEntro::SeFue)));
+        v.pregunta = Some(q);
+        v.aplicar_pide(Pide::Nadie);
+        assert_eq!((v.pregunta, v.no_entro), (None, Some(NoEntro::SeFue)));
+    }
+
+    #[test]
+    fn el_que_acierta_es_recien_llegado_antes_o_despues_de_que_se_publique() {
+        let h = huella();
+        for antes in [true, false] {
+            let mut v = con_todo();
+            v.no_entro = None;
+            if antes {
+                v.aplicar_pide(Pide::Entro);
+            }
+            v.aplicar(&Aviso::Conectado(h, true));
+            if !antes {
+                v.aplicar_pide(Pide::Entro);
+            }
+            assert!(v.recien && v.pregunta.is_none() && v.no_entro.is_none(), "{antes}");
+        }
+        // Sin código ni pregunta a la vista, también.
+        let mut v = Vista { no_entro: Some(NoEntro::Tres), ..Vista::default() };
+        v.aplicar(&Aviso::Conectado(h, true));
+        assert!(v.recien && v.no_entro.is_none());
+    }
+
+    #[test]
+    fn uno_de_la_lista_que_vuelve_no_toca_la_pregunta_y_no_poder_guardar_si() {
+        let mut v = con_todo();
+        v.aplicar(&Aviso::Conectado(huella(), false));
+        assert!(v.pregunta.is_some() && v.no_entro.is_some() && !v.recien);
+        v.aplicar(&Aviso::NoSeGuardo(enlace::Error::EnUso));
+        assert!(v.pregunta.is_none() && v.no_entro.is_none());
+        assert_eq!(v.codigo_fallido, Some(FalloCodigo::Guardar));
+        let mut v = con_todo();
+        v.cerrar_escucha(true);
+        assert!(v.pregunta.is_none() && v.no_entro.is_none(), "la escucha se fue con ella");
+    }
+
+    #[test]
+    fn otro_codigo_y_entendido_quitan_lo_del_anterior() {
+        let invitacion = Some(("qr".into(), Instant::now()));
+        let mut v = Vista { invitacion: invitacion.clone(), ..con_todo() };
+        v.invitar_de_nuevo();
+        assert!(v.pregunta.is_none() && v.no_entro.is_none() && v.invitacion.is_some());
+        let mut v = Vista { invitacion, recien: true, codigo_fallido: Some(FalloCodigo::Crear), ..con_todo() };
+        v.entendido();
+        assert!(v.pregunta.is_none() && v.no_entro.is_none() && v.invitacion.is_none());
+        assert!(!v.recien && v.codigo_fallido.is_none());
+    }
+
+    #[test]
+    fn el_olvido_pendiente_espera_a_que_acabe_la_pregunta() {
+        let h = huella();
+        let mut v = Vista { sin_olvidar: vec![h], pregunta: Some(quien(1)), ..Vista::default() };
+        assert!(v.por_olvidar().is_empty());
+        (v.pregunta, v.invitacion) = (None, Some(("qr".into(), Instant::now())));
+        assert!(v.por_olvidar().is_empty());
+        v.invitacion = None;
+        assert_eq!(v.por_olvidar(), [h]);
+    }
+
+    #[test]
+    fn solo_valen_cuatro_cifras_justas() {
+        assert_eq!(cifras("0421"), Some(*b"0421"));
+        assert_eq!(cifras(" 48\t2 1\n"), Some(*b"4821"));
+        for mala in ["", "482", "48213", "48a1", "-482", "٤٨", "４821"] {
+            assert_eq!(cifras(mala), None, "{mala}");
+        }
+    }
+
+    /// La escucha de verdad con celulares de verdad: cada final, y lo que queda a la
+    /// vista.
+    #[test]
+    fn la_escucha_pregunta_por_quien_lee_el_codigo() {
+        use enlace::invitacion::Invitacion;
+        use enlace::sesion::{NoEntre, emparejar};
+        use std::future::pending;
+
+        async fn llega(e: &mut Escucha, compartido: &Compartido) {
+            let cambia = tokio::time::timeout(Duration::from_secs(5), e.pide.changed());
+            cambia.await.expect("no se publicó nada").unwrap();
+            e.seguir_pide(compartido);
+        }
+
+        let carpeta = std::env::temp_dir().join(format!("rustwaves-numero-{}", std::process::id()));
+        std::fs::create_dir_all(&carpeta).unwrap();
+        prioridad::entorno().unwrap().block_on(async {
+            let compartido = Arc::new(Compartido::nuevo(Oyente { cambio: Box::new(|| {}), decir: Box::new(|_| {}) }));
+            let mezcla = Arc::new(Mezcla::nueva(Duration::ZERO));
+            let ip = "127.0.0.3".parse().unwrap();
+            let mut e = Escucha::abrir(&carpeta, ip, &mezcla, &compartido).unwrap();
+            let ver = || cerrojo(&compartido.vista).clone();
+            let codigo = |v: &Vista| v.invitacion.clone().map(|(texto, _)| texto);
+            e.invitar(&compartido);
+
+            // Un celular nuevo lee lo que hay a la vista y enseña su número.
+            let lee = |texto: String| {
+                let (dice, numero) = tokio::sync::oneshot::channel();
+                let tarea = tokio::spawn(async move {
+                    let (yo, i) = (Identidad::nueva().unwrap(), Invitacion::from_texto(&texto).unwrap());
+                    let decir = move |cifras| dice.send(cifras).unwrap();
+                    emparejar(&yo, &i, "Pixel 8", decir, pending()).await
+                });
+                (tarea, numero)
+            };
+
+            // «No es mi celular»: código nuevo, y por qué.
+            let primero = codigo(&ver()).unwrap();
+            let (tarea, numero) = lee(primero.clone());
+            llega(&mut e, &compartido).await;
+            numero.await.unwrap();
+            let v = ver();
+            let q = v.pregunta.clone().unwrap();
+            assert!(q.nombre == "Pixel 8" && v.invitacion.is_none() && v.conocidos.is_empty());
+            e.servidor.no_es_mio(q.n);
+            llega(&mut e, &compartido).await;
+            assert!(matches!(tarea.await.unwrap(), Err(NoEntre::Rechazado)));
+            let v = ver();
+            assert!(v.pregunta.is_none() && v.no_entro == Some(NoEntro::NoEsMio));
+            let segundo = codigo(&v).unwrap();
+            assert_ne!(segundo, primero);
+
+            // Escondida justo cuando acaba: el final sin atender no crea otro código.
+            let (tarea, numero) = lee(segundo);
+            llega(&mut e, &compartido).await;
+            numero.await.unwrap();
+            e.servidor.no_es_mio(ver().pregunta.unwrap().n);
+            e.cancelar(&compartido);
+            assert!(!e.pide.has_changed().unwrap());
+            assert!(tarea.await.unwrap().is_err());
+
+            // El bueno: entra, y si su sesión no llegara, la pregunta se quita sola.
+            e.invitar(&compartido);
+            let (tarea, numero) = lee(codigo(&ver()).unwrap());
+            llega(&mut e, &compartido).await;
+            let n = ver().pregunta.unwrap().n;
+            // Lo que ve la ventana no lleva el número: con un campo más, esto no compila.
+            let numero = numero.await.unwrap();
+            let Quiere { n: _, nombre, vence: _, quedan: _ } = ver().pregunta.unwrap();
+            assert_eq!((nombre.as_str(), ver().invitacion.is_none()), ("Pixel 8", true));
+            e.servidor.contestar(n, numero);
+            llega(&mut e, &compartido).await;
+            assert!(e.entro.is_some());
+            let sesion = tarea.await.unwrap().expect("entró");
+            sesion.recibir().await.unwrap();
+            let v = ver();
+            assert!(v.recien && v.pregunta.is_none() && v.no_entro.is_none() && v.conocidos.len() == 1);
+            cerrojo(&compartido.vista).pregunta = Some(quien(n));
+            let desde = e.entro.unwrap();
+            e.quitar_entro(desde + LLEGA - Duration::from_millis(1), &compartido);
+            assert!(ver().pregunta.is_some());
+            e.quitar_entro(desde + LLEGA, &compartido);
+            assert!(ver().pregunta.is_none() && e.entro.is_none());
+
+            // Nadie: la lista se relee, por si acertó y se cayó justo después.
+            cerrojo(&compartido.vista).conocidos.clear();
+            e.invitar(&compartido);
+            let (tarea, numero) = lee(codigo(&ver()).unwrap());
+            llega(&mut e, &compartido).await;
+            numero.await.unwrap();
+            e.servidor.cancelar_invitacion();
+            llega(&mut e, &compartido).await;
+            let v = ver();
+            assert!(v.pregunta.is_none() && v.no_entro.is_none() && v.conocidos.len() == 1);
+            assert!(matches!(tarea.await.unwrap(), Err(NoEntre::Vencido)));
+            e.cerrar().await;
+        });
+        let _ = std::fs::remove_dir_all(&carpeta);
+    }
+
     #[test]
     fn emparejar_de_nuevo_anula_el_olvido_pendiente_y_un_olvidado_no_se_ve() {
         let h = huella();
@@ -1828,8 +2126,7 @@ mod pruebas {
             let escucha = Escucha::abrir(&carpeta, ip, &mezcla, &compartido).unwrap();
             let i = escucha.servidor.invitar().unwrap();
             let celular = Identidad::nueva().unwrap();
-            let saludo = Saludo::Emparejar(i.codigo);
-            let sesion = enlace::sesion::conectar(&celular, i.huella, i.direccion, saludo).await.unwrap();
+            let sesion = crate::emparejar_de_prueba::con(&escucha.servidor, &celular, &i).await.unwrap();
             // Ya atendida: llega lo primero que cuenta la PC.
             sesion.recibir().await.unwrap();
             // Enciende su micrófono: la salida de la voz se entera sin el reloj.

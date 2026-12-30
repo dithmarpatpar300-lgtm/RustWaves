@@ -11,6 +11,7 @@ use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use tokio::time::timeout;
 
 use super::*;
+use crate::emparejar_de_prueba;
 
 const PLAZO: Duration = Duration::from_secs(5);
 
@@ -74,8 +75,13 @@ async fn lo_que_llega_mientras_se_autoriza_se_descarta() {
     limpiar("carrera");
     let confianza = Confianza::cargar(&archivo("carrera")).unwrap();
     let (pendiente, codigo) = Pendiente::nueva(Instant::now()).unwrap();
-    let estado = Arc::new(Mutex::new(Estado { confianza, pendiente: Some(pendiente), abiertas: Vec::new() }));
-    let config = configuracion_cliente(&Identidad::nueva().unwrap(), identidad.huella()).unwrap();
+    // Uno de la lista: entra sin número, así que se autoriza al leer su saludo.
+    let mut estado = Estado::nuevo(confianza);
+    estado.pendiente = Some(pendiente);
+    let yo = Identidad::nueva().unwrap();
+    estado.confianza.recordar(yo.huella()).unwrap();
+    let estado = Arc::new(Mutex::new(estado));
+    let config = configuracion_cliente(&yo, identidad.huella()).unwrap();
     let (celular, en_pc) = tokio::join!(intentar(config, punto.local_addr().unwrap()), async {
         punto.accept().await.unwrap().await.unwrap()
     });
@@ -84,7 +90,7 @@ async fn lo_que_llega_mientras_se_autoriza_se_descarta() {
     // Con el cerrojo tomado, la autorización tarda lo que tarde un disco lento.
     let freno = cerrojo(&estado);
     let (mut envio, mut recibo) = conexion.open_bi().await.unwrap();
-    envio.write_all(&codificar(&Saludo::Emparejar(codigo))).await.unwrap();
+    envio.write_all(&codificar(&Saludo::Emparejar { codigo, nombre: Some(String::new()) })).await.unwrap();
     envio.finish().unwrap();
     // Con el saludo entero ya en la PC, atenderlo va derecho hasta el cerrojo.
     assert_eq!(timeout(PLAZO, envio.stopped()).await.unwrap().unwrap(), None);
@@ -111,7 +117,7 @@ async fn lo_que_llega_mientras_se_autoriza_se_descarta() {
     drop(freno);
 
     assert_eq!(timeout(PLAZO, recibo.read_to_end(1)).await.unwrap().unwrap(), [ACEPTADO]);
-    let pc = timeout(PLAZO, atiende).await.unwrap().unwrap().unwrap();
+    let Atendida::Entra(pc) = timeout(PLAZO, atiende).await.unwrap().unwrap().unwrap() else { panic!("pregunta") };
     conexion.send_datagram(Bytes::from_static(b"despues")).unwrap();
     assert_eq!(&timeout(PLAZO, pc.recibir()).await.unwrap().unwrap()[..], b"despues");
     limpiar("carrera");
@@ -123,7 +129,7 @@ async fn un_atasco_no_acumula_sonido_viejo() {
     let s = servidor("atasco", Identidad::nueva().unwrap());
     let i = s.invitar().unwrap();
     let yo = Identidad::nueva().unwrap();
-    let cliente = conectar(&yo, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+    let cliente = emparejar_de_prueba::con(&s, &yo, &i).await.unwrap();
     let pc = timeout(PLAZO, s.aceptar()).await.unwrap().unwrap();
     for n in 0..200u8 {
         pc.enviar(Bytes::from(vec![n; 200])).unwrap();
@@ -140,8 +146,11 @@ async fn m5_la_sesion_no_cambia_de_direccion() {
     let config = configuracion_cliente(&Identidad::nueva().unwrap(), i.huella).unwrap();
     let (punto, conexion) = intentar(config, i.direccion).await.unwrap();
     let (mut envio, mut recibo) = conexion.open_bi().await.unwrap();
-    envio.write_all(&codificar(&Saludo::Emparejar(i.codigo))).await.unwrap();
+    envio.write_all(&codificar(&Saludo::Emparejar { codigo: i.codigo, nombre: Some(String::new()) })).await.unwrap();
     envio.finish().unwrap();
+    let mut pide = [0u8; 5];
+    recibo.read_exact(&mut pide).await.unwrap();
+    emparejar_de_prueba::escribir(&s, pide[1..].try_into().unwrap());
     assert_eq!(recibo.read_to_end(1).await.unwrap(), [ACEPTADO]);
     let pc = timeout(PLAZO, s.aceptar()).await.unwrap().unwrap();
 
@@ -160,7 +169,7 @@ async fn una_pc_con_el_certificado_copiado_no_engana() {
         .unwrap()
         .with_client_cert_verifier(Arc::new(CualquierEquipo))
         .with_cert_resolver(copia_sin_clave(&pc));
-    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.alpn_protocols = ALPN.map(<[u8]>::to_vec).to_vec();
     let config = ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls).unwrap()));
     let falsa = Endpoint::server(config, "127.0.0.1:0".parse().unwrap()).unwrap();
     let direccion = falsa.local_addr().unwrap();
@@ -190,7 +199,7 @@ async fn un_celular_con_el_certificado_copiado_no_entra() {
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(SoloEstaPc(i.huella)))
         .with_client_cert_resolver(copia_sin_clave(&celular));
-    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.alpn_protocols = ALPN.map(<[u8]>::to_vec).to_vec();
     let config = ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls).unwrap()));
 
     // El saludo puede llegar a escribirse, pero la PC nunca entrega la sesión.
@@ -212,7 +221,7 @@ async fn el_archivo_abre_su_sitio_y_lo_devuelve() {
     let s = servidor("frenado", Identidad::nueva().unwrap());
     let i = s.invitar().unwrap();
     let yo = Identidad::nueva().unwrap();
-    let celular = conectar(&yo, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+    let celular = emparejar_de_prueba::con(&s, &yo, &i).await.unwrap();
     let pc = timeout(PLAZO, s.aceptar()).await.unwrap().unwrap();
     // Con la red callada la ventana es otra: se mira justo tras una respuesta.
     let ventana = async || {

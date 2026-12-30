@@ -11,14 +11,15 @@ use std::thread;
 use std::time::Duration;
 
 use enlace::estado::Mic;
+use enlace::sesion::{INTENTOS, Quiere};
 use pc::consola::Consola;
-use pc::motor::{Conexion, Motor, Opciones, Orden, Oyente};
+use pc::motor::{Conexion, Motor, Opciones, Orden, Oyente, cifras};
 use pc::{CABLE, CABLE_SALIDA, salidas};
 use qrcode::QrCode;
 use qrcode::render::unicode::Dense1x2;
 
 const USO: &str = "uso: rustwaves-consola [--salida NOMBRE] [--salidas] [--ip DIRECCIÓN]";
-const AYUDA: &str = "Escribe: emparejar | equipos | olvidar N | salir";
+const AYUDA: &str = "Escribe: emparejar | numero 4821 | nadie | equipos | olvidar N | salir";
 
 fn leer(mut args: impl Iterator<Item = String>) -> Option<(Opciones, bool)> {
     let mut o = Opciones::default();
@@ -46,9 +47,31 @@ fn dibujo(texto: &str) -> Option<String> {
     )
 }
 
-/// Cada segundo: el código si es nuevo y las cifras mientras haya celular.
+/// Quién quiere entrar, y cómo se contesta.
+fn quien_es(q: &Quiere) -> String {
+    let nombre = if q.nombre.trim().is_empty() { "Android" } else { &q.nombre };
+    let como = "Escribe «numero» y las cuatro cifras de su pantalla, o «nadie» si no es tu celular.";
+    if q.quedan == INTENTOS {
+        format!("«{nombre}» quiere unirse a esta PC. {como}")
+    } else {
+        format!("Ese número no es. Intentos que quedan: {}. {como}", q.quedan)
+    }
+}
+
+/// Lo que se le contesta a la pregunta `n`; `None`, si no se entiende.
+fn contestacion(orden: &str, cual: Option<&str>, n: u32) -> Option<Orden> {
+    match (orden, cual) {
+        ("numero", Some(numero)) => cifras(numero).map(|c| Orden::Numero(n, c)),
+        ("nadie", None) => Some(Orden::NoEsMio(n)),
+        _ => None,
+    }
+}
+
+/// Cada segundo: el código si es nuevo, quién lo leyó y las cifras mientras haya
+/// celular.
 fn informar(motor: &Motor, consola: &Consola) {
     let mut codigo = String::new();
+    let mut dicho = None;
     let mut antes = motor.mezcla.estado();
     loop {
         thread::sleep(Duration::from_secs(1));
@@ -62,6 +85,13 @@ fn informar(motor: &Motor, consola: &Consola) {
                     "{qr}\nEscanéalo con RustWaves en el celular. Sirve una vez y vence en 2 minutos."
                 ));
             }
+        }
+        // Una vez por pregunta, y otra por cada número que no era.
+        if vista.pregunta != dicho {
+            if let Some(q) = &vista.pregunta {
+                consola.decir(quien_es(q));
+            }
+            dicho = vista.pregunta;
         }
         // También sin sonar nada: un corte total tiene que verse.
         let e = motor.mezcla.estado();
@@ -106,6 +136,13 @@ fn ejecutar(orden: &str, motor: &Motor, consola: &Consola) -> bool {
                 None => consola.decir("No hay un equipo con ese número."),
             }
         }
+        (Some(orden @ ("numero" | "nadie")), cual) => match motor.vista().pregunta {
+            Some(q) => match contestacion(orden, cual, q.n) {
+                Some(orden) => motor.ordenar(orden),
+                None => consola.decir(AYUDA),
+            },
+            None => consola.decir("Nadie quiere unirse ahora."),
+        },
         (Some("salir"), None) => return false,
         (None, _) => {}
         _ => consola.decir(AYUDA),
@@ -151,4 +188,26 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Vuelve cuando ya devolvió volúmenes y silencio.
     (motor.despedida())();
     Ok(())
+}
+
+#[cfg(test)]
+mod pruebas {
+    use std::time::Instant;
+
+    use super::*;
+
+    #[test]
+    fn se_anuncia_quien_quiere_entrar_y_se_contesta() {
+        let q = |nombre: &str, quedan| Quiere { n: 7, nombre: nombre.into(), vence: Instant::now(), quedan };
+        assert!(quien_es(&q("Pixel 8", INTENTOS)).starts_with("«Pixel 8» quiere unirse a esta PC."));
+        assert!(quien_es(&q(" ", INTENTOS)).starts_with("«Android» quiere"));
+        assert!(quien_es(&q("Pixel 8", 1)).starts_with("Ese número no es. Intentos que quedan: 1."));
+
+        let numero = contestacion("numero", Some("0421"), 7);
+        assert!(matches!(numero, Some(Orden::Numero(7, c)) if c == *b"0421"));
+        assert!(matches!(contestacion("nadie", None, 7), Some(Orden::NoEsMio(7))));
+        for (orden, cual) in [("numero", None), ("numero", Some("482")), ("numero", Some("48x1")), ("nadie", Some("1"))] {
+            assert!(contestacion(orden, cual, 7).is_none(), "{orden} {cual:?}");
+        }
+    }
 }

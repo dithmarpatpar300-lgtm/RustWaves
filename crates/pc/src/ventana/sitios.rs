@@ -144,6 +144,13 @@ impl Ventana {
         }
     }
 
+    /// A «Empareja tu celular», se esté donde se esté. No va por `andar`: dejar la ayuda
+    /// o la lista manda `Entendido`, y eso anularía lo que se va a enseñar.
+    pub(super) fn a_emparejar(&mut self) {
+        (self.pila, self.eligiendo, self.deshacer) = (Pila::default(), None, None);
+        (self.no_conecta, self.cable.invito, self.preguntando_actualizar) = (false, false, false);
+    }
+
     /// Recién emparejado se empieza por la ayuda.
     pub(super) fn estrenar(&mut self, recien: bool) {
         // Emparejado desde «Conectar por cable», ahí mismo se ve conectado.

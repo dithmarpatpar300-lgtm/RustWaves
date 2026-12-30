@@ -21,8 +21,7 @@ use enlace::estado::{
 use enlace::identidad::{Huella, Identidad};
 use enlace::invitacion::Invitacion;
 use enlace::manejo::Manejo;
-use enlace::protocolo::Saludo;
-use enlace::sesion::{Corte, Sesion, conectar};
+use enlace::sesion::{Corte, NoEntre, Sesion, conectar};
 use enlace::voz::{Campos, DE_SIEMPRE, PERFIL, Perfil, TODOS, Voz as Ajustes};
 use novedad::Version;
 use tokio::runtime::Runtime;
@@ -349,20 +348,24 @@ fn entorno_con(prioridad: impl Fn(i32) + Send + Sync + 'static) -> Result<Runtim
 }
 
 impl Cliente {
-    /// Usa el texto del QR. Falla si la PC no contesta o no lo acepta. Si es la
-    /// PC de `anterior`, la dirección del código se suma a las que ya había.
+    /// Usa el texto del QR. Si es la PC de `anterior`, la dirección del código se suma
+    /// a las que ya había. No vuelve hasta que la PC decide: si pregunta, enseña su
+    /// número con `al_numero` y espera a que lo escriban, o a `cancelar`.
     pub fn emparejar(
         identidad: Identidad,
         invitacion: &str,
         anterior: Option<PcGuardada>,
-    ) -> Result<(Cliente, PcGuardada), Error> {
+        nombre: &str,
+        al_numero: impl FnOnce([u8; 4]),
+        cancelar: impl Future<Output = ()>,
+    ) -> Result<(Cliente, PcGuardada), NoEntre> {
         let i = Invitacion::from_texto(invitacion)?;
         let mut pc = anterior
             .filter(|pc| pc.huella == i.huella)
             .unwrap_or_else(|| PcGuardada::nueva(i.huella, i.direccion));
         pc.al_frente(i.direccion);
         let entorno = entorno()?;
-        let sesion = entorno.block_on(conectar(&identidad, i.huella, i.direccion, Saludo::Emparejar(i.codigo)))?;
+        let sesion = entorno.block_on(enlace::sesion::emparejar(&identidad, &i, nombre, al_numero, cancelar))?;
         Ok((Cliente::arrancar(entorno, identidad, pc.clone(), Some(sesion), Red::default())?, pc))
     }
 
@@ -1032,7 +1035,7 @@ async fn volver(identidad: &Identidad, enlace: &Mutex<Enlace>, aviso: &Notify, r
             false => Some(PLAZO_DIRECCION),
         };
         let intento = async {
-            let conectar = conectar(identidad, huella, direccion, Saludo::Conocido);
+            let conectar = conectar(identidad, huella, direccion);
             match limite {
                 Some(limite) => tokio::time::timeout(limite, conectar).await.ok(),
                 None => Some(conectar.await),

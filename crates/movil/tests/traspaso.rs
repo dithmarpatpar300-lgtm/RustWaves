@@ -19,6 +19,11 @@ use rustwaves::{puerta, traspaso};
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 
+#[path = "../../enlace/tests/comun/emparejar.rs"]
+mod emparejar;
+#[path = "comun/puerta.rs"]
+mod por_la_puerta;
+
 const PLAZO: Duration = Duration::from_secs(10);
 /// Los números que lee Kotlin en la cabeza de la vista: dónde están y qué valen.
 const FASE: usize = 7;
@@ -89,13 +94,13 @@ fn pareja(nombre: &str, capacidades: u32) -> Pc {
     let servidor = {
         let _dentro = entorno.enter();
         let confianza = Confianza::cargar(&carpeta.join("confianza.txt")).unwrap();
-        Servidor::abrir(Identidad::nueva().unwrap(), confianza, "127.0.0.1:0".parse().unwrap()).unwrap()
+        Arc::new(Servidor::abrir(Identidad::nueva().unwrap(), confianza, "127.0.0.1:0".parse().unwrap()).unwrap())
     };
     let envios = Arc::new(Envios::nuevo(|| ()));
     let corta = Arc::new(Notify::new());
     let qr = servidor.invitar().unwrap().to_texto();
     entorno.spawn({
-        let (envios, corta) = (envios.clone(), corta.clone());
+        let (servidor, envios, corta) = (servidor.clone(), envios.clone(), corta.clone());
         async move {
             while let Ok(sesion) = servidor.aceptar().await {
                 tokio::select! {
@@ -105,7 +110,7 @@ fn pareja(nombre: &str, capacidades: u32) -> Pc {
             }
         }
     });
-    let (id, _) = puerta::emparejar(&puerta::identidad_nueva().unwrap(), &qr, "").unwrap();
+    let (id, _) = por_la_puerta::emparejar(&servidor, qr);
     hasta("la PC dice qué es", || !puerta::version_pc(id).is_empty());
     Pc { _entorno: entorno, envios, corta, carpeta, id, _una: una }
 }

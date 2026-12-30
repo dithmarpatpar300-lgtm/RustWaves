@@ -8,6 +8,9 @@ pub mod bandeja;
 pub mod captura;
 #[cfg(test)]
 mod carpeta_de_prueba;
+#[cfg(test)]
+#[path = "../../enlace/tests/comun/emparejar.rs"]
+mod emparejar_de_prueba;
 pub mod clave;
 pub mod conecta;
 pub mod consola;

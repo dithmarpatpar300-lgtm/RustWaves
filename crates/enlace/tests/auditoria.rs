@@ -9,9 +9,11 @@ use bytes::Bytes;
 use enlace::Error;
 use enlace::confianza::Confianza;
 use enlace::identidad::Identidad;
-use enlace::protocolo::Saludo;
 use enlace::sesion::{Servidor, Sesion, conectar, configuracion_cliente};
 use tokio::time::timeout;
+
+#[path = "comun/emparejar.rs"]
+mod emparejar;
 
 const LOCAL: &str = "127.0.0.1:0";
 const PLAZO: Duration = Duration::from_secs(5);
@@ -40,11 +42,11 @@ fn servidor(c: &Carpeta) -> Arc<Servidor> {
     Arc::new(Servidor::abrir(id, confianza, LOCAL.parse().unwrap()).unwrap())
 }
 
-async fn emparejar(s: &Arc<Servidor>, id: &Identidad) -> (Sesion, Sesion) {
+async fn pareja(s: &Arc<Servidor>, id: &Identidad) -> (Sesion, Sesion) {
     let i = s.invitar().unwrap();
     let otro = s.clone();
     let espera = tokio::spawn(async move { otro.aceptar().await.unwrap() });
-    let cliente = conectar(id, i.huella, i.direccion, Saludo::Emparejar(i.codigo)).await.unwrap();
+    let cliente = emparejar::con(s, id, &i).await.unwrap();
     (cliente, timeout(PLAZO, espera).await.unwrap().unwrap())
 }
 
@@ -61,7 +63,7 @@ async fn olvidar_descarta_lo_que_estaba_en_cola() {
     let c = Carpeta::nueva("cola");
     let s = servidor(&c);
     let yo = Identidad::nueva().unwrap();
-    let (cliente, pc) = emparejar(&s, &yo).await;
+    let (cliente, pc) = pareja(&s, &yo).await;
     llenar_la_cola(&cliente).await;
     s.olvidar(&yo.huella()).unwrap();
     assert!(timeout(PLAZO, pc.recibir()).await.unwrap().is_err());
@@ -73,11 +75,11 @@ async fn olvidar_corta_aunque_falle_el_disco() {
     let s = servidor(&c);
     let yo = Identidad::nueva().unwrap();
     let huella_pc = s.invitar().unwrap().huella;
-    let (cliente, _pc) = emparejar(&s, &yo).await;
+    let (cliente, _pc) = pareja(&s, &yo).await;
     std::fs::create_dir(c.0.join("confianza.tmp")).unwrap();
     assert!(matches!(s.olvidar(&yo.huella()), Err(Error::Disco(_))));
     assert!(timeout(PLAZO, cliente.recibir()).await.unwrap().is_err(), "la sesión sigue viva");
-    assert!(conectar(&yo, huella_pc, s.direccion(), Saludo::Conocido).await.is_err(), "volvió a entrar");
+    assert!(conectar(&yo, huella_pc, s.direccion()).await.is_err(), "volvió a entrar");
 }
 
 #[test]
@@ -96,7 +98,7 @@ fn si_no_se_puede_guardar_el_archivo_anterior_queda_intacto() {
 async fn soltar_la_sesion_de_la_pc_la_cierra() {
     let c = Carpeta::nueva("soltar");
     let s = servidor(&c);
-    let (cliente, pc) = emparejar(&s, &Identidad::nueva().unwrap()).await;
+    let (cliente, pc) = pareja(&s, &Identidad::nueva().unwrap()).await;
     drop(pc);
     let visto = timeout(Duration::from_secs(2), cliente.recibir()).await;
     assert!(visto.expect("el celular sigue conectado").is_err());
@@ -137,7 +139,7 @@ async fn los_paquetes_repetidos_no_ocupan_cupos() {
     let yo = Identidad::nueva().unwrap();
     let cliente = timeout(
         Duration::from_secs(2),
-        conectar(&yo, i.huella, i.direccion, Saludo::Emparejar(i.codigo)),
+        emparejar::con(&s, &yo, &i),
     )
     .await;
     let _cliente = cliente.expect("los paquetes repetidos ocupan los cupos").unwrap();
@@ -150,7 +152,7 @@ async fn no_se_conecta_fuera_de_la_red_local() {
     let yo = Identidad::nueva().unwrap();
     let huella = Identidad::nueva().unwrap().huella();
     let destino: SocketAddr = "8.8.8.8:47800".parse().unwrap();
-    let r = timeout(PLAZO, conectar(&yo, huella, destino, Saludo::Conocido)).await.unwrap();
+    let r = timeout(PLAZO, conectar(&yo, huella, destino)).await.unwrap();
     assert!(matches!(r, Err(Error::Formato(_))));
 }
 

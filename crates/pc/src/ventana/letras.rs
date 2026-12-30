@@ -42,6 +42,7 @@ impl Parte {
 
 const NORMAL: u16 = 400;
 const SEMI: u16 = 600;
+const MEDIA: u16 = 500;
 /// Nada se escribe más chico.
 const MINIMO: i8 = 12;
 /// Lo que puede subir o bajar una parte.
@@ -414,6 +415,8 @@ thread_local! {
 const FAMILIAS: [&str; 5] = Parte::NOMBRES;
 /// La del texto, en negrita: lo elegido y los botones que más importan.
 const FUERTE: &str = "fuerte";
+/// La de los botones claros, que llevan el texto oscuro.
+const OSCURA: &str = "oscura";
 /// La del texto, para lo que cambia solo o al mover una barra.
 const CIFRAS: &str = "cifras";
 /// La del nombre del programa, que no cambia con lo que se ajuste por partes.
@@ -442,6 +445,7 @@ pub fn poner(ctx: &Context, letras: Letras, muestra: Muestra) {
     }
     let (texto, peso) = (letras.fuente(Parte::Texto), letras.peso(Parte::Texto));
     familia(FUERTE.into(), texto, texto.peso(peso.max(SEMI)), false);
+    familia(OSCURA.into(), texto, texto.peso(peso.max(MEDIA)), false);
     // La de Windows 11 hace el 1 más angosto y la cifra bailaría; la de siempre, no.
     let quieta = if texto == Fuente::Equipo { Fuente::Otra(plataforma::EQUIPO[plataforma::EQUIPO.len() - 1]) } else { texto };
     familia(CIFRAS.into(), quieta, quieta.peso(NORMAL), false);
@@ -651,6 +655,13 @@ pub fn negrita(tam: f32) -> FontId {
 /// El texto de lo elegido y de los botones que más importan.
 pub fn fuerte(tam: f32) -> FontId {
     de(Parte::Texto, FUERTE, tam)
+}
+
+/// El texto oscuro de un botón claro. Un punto menos gruesa que [`fuerte`]: egui engorda
+/// los bordes de las letras para que las claras se lean sobre oscuro, y a las oscuras
+/// las empasta.
+pub fn oscura(tam: f32) -> FontId {
+    de(Parte::Texto, OSCURA, tam)
 }
 
 /// Un número que cambia: todas sus cifras miden lo mismo.

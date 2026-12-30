@@ -6,7 +6,10 @@
 //!
 //! Siempre empieza hablando y a los 2 s pasa al estado pedido, así se ve
 //! también el apagado de la onda. `emparejar` y `emparejarsinred` son la
-//! primera vez; `ayuda`, `ayudapar` y `ayudados`, «Cómo configurarlo» (con
+//! primera vez. Cuando alguien lee el código: `numero`, `numerodos` (con dos cifras
+//! puestas), y `numeromal2` y `numeromal1` (a los 3 s, uno equivocado, con dos intentos
+//! por delante o uno); y si no entró, `noentro`, `noentrotres`, `noentrotiempo` y
+//! `noentrovieja`, sin ningún celular en la lista. `ayuda`, `ayudapar` y `ayudados`, «Cómo configurarlo» (con
 //! `cable` se abre sola), y `conecta`, `conectabien` y `conectado`, «¿No
 //! conecta?» (con un problema; con todo bien, que a los 10 s dice qué mirar; y
 //! ya conectado). `porcable`, `porcablecodigo`, `porcablepublica` y
@@ -94,7 +97,7 @@ use enlace::control::Medio;
 use enlace::envios::{self, Fase, Final, NoSale};
 use enlace::estado::{App, CAP_MUSICA_A_PC, Clase, Equipo, Mic, Modo};
 use enlace::identidad::Identidad;
-use enlace::sesion::Corte;
+use enlace::sesion::{Corte, INTENTOS, NoEntro, Quiere};
 use enlace::voz::{CAPTURA, Captura, LEJOS, LIMPIAR, Voz};
 use pc::conecta::{Categoria, Cortafuegos, PRIVADO, Red, Regla, Sistema, UDP};
 use pc::envio::{Captura as Imagen, EnEspera, EnMarcha, Fuera, Lista, PorQue};
@@ -262,8 +265,8 @@ impl Fuente for Mentira {
                 let mut v = cerrojo(&self.vista);
                 (v.salida_musica, v.sin_salida_musica) = (Some(salida), false);
             }
-            // Lo de «Enviar» se enseña fijo.
-            Orden::Envio(_) | Orden::Salir => {}
+            // Lo de «Enviar» y lo del número se enseña fijo.
+            Orden::Envio(_) | Orden::Numero(..) | Orden::NoEsMio(_) | Orden::Salir => {}
         }
     }
 }
@@ -586,7 +589,12 @@ impl eframe::App for ConMano {
         if self.desde.elapsed() < Duration::from_millis(2500) {
             return;
         }
-        if self.estado.starts_with("enviasuelta") {
+        if self.estado == "numerodos" {
+            if self.tocado == 0 {
+                entrada.events.push(Event::Text("48".into()));
+                self.tocado = 1;
+            }
+        } else if self.estado.starts_with("enviasuelta") {
             let path = Some(std::env::temp_dir().join("rustwaves-muestra").join("Vacaciones.mp4"));
             entrada.hovered_files = vec![HoveredFile { path, ..Default::default() }];
         } else if let Some(pos) = toca_en(&self.estado).filter(|_| self.tocado < 3) {
@@ -695,6 +703,25 @@ fn pasar_a(estado: &str, v: &mut Vista, mezcla: &Mezcla) {
         }
         "esperando" => v.conexion = Conexion::Esperando,
         "emparejar" => v.invitacion = Some(invitacion()),
+        "numero" | "numerodos" => {
+            let vence = Instant::now() + Duration::from_secs(51);
+            v.pregunta = Some(Quiere { n: 1, nombre: "Galaxy S26 Ultra".into(), vence, quedan: INTENTOS });
+        }
+        "numeromal2" | "numeromal1" => {
+            if let Some(quien) = &mut v.pregunta {
+                quien.quedan = if estado == "numeromal2" { 2 } else { 1 };
+            }
+        }
+        "noentro" | "noentrotres" | "noentrotiempo" | "noentrovieja" => {
+            (v.conocidos, v.huella, v.conexion) = (Vec::new(), None, Conexion::Esperando);
+            v.invitacion = Some(invitacion());
+            v.no_entro = Some(match estado {
+                "noentrotres" => NoEntro::Tres,
+                "noentrotiempo" => NoEntro::Tiempo,
+                "noentrovieja" => NoEntro::Anterior,
+                _ => NoEntro::NoEsMio,
+            });
+        }
         "listo" => v.recien = true,
         "sinsalida" => v.sin_salida = true,
         "sinred" => v.sin_red = true,
@@ -998,6 +1025,7 @@ fn main() -> Result<(), eframe::Error> {
                 let antes = match estado.as_str() {
                     "dejadeoir" => Some("suena"),
                     "dejadellegar" => Some("llega"),
+                    "numeromal2" | "numeromal1" => Some("numero"),
                     _ => None,
                 };
                 if let Some(antes) = antes {
@@ -1041,7 +1069,8 @@ fn main() -> Result<(), eframe::Error> {
                 (None, Some(preguntando)) => ventana.en_celulares(preguntando),
                 (None, None) => ventana,
             };
-            if toca_en(&estado_inicial).is_some() || estado_inicial.starts_with("enviasuelta") {
+            let con_mano = estado_inicial.starts_with("enviasuelta") || estado_inicial == "numerodos";
+            if con_mano || toca_en(&estado_inicial).is_some() {
                 return Ok(Box::new(ConMano { ventana, estado: estado_inicial, desde: Instant::now(), tocado: 0 }));
             }
             #[cfg(windows)]

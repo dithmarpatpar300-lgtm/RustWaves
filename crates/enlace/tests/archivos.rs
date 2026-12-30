@@ -18,6 +18,9 @@ use novedad::Version;
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
 use tokio::time::{sleep, timeout};
 
+#[path = "comun/emparejar.rs"]
+mod emparejar;
+
 const PLAZO: Duration = Duration::from_secs(10);
 /// Para comprobar que algo no pasa.
 const RATO: Duration = Duration::from_millis(200);
@@ -93,8 +96,7 @@ async fn pareja(nombre: &str) -> (Lado, Lado, Arc<Servidor>, Carpeta) {
     let (servidor, carpeta) = servidor(nombre);
     let yo = Identidad::nueva().unwrap();
     let i = servidor.invitar().unwrap();
-    let saludo = Saludo::Emparejar(i.codigo);
-    let (celular, pc) = tokio::join!(conectar(&yo, i.huella, i.direccion, saludo), servidor.aceptar());
+    let (celular, pc) = tokio::join!(emparejar::con(&servidor, &yo, &i), servidor.aceptar());
     let celular = lado(envios(), celular.unwrap(), CAP_ENVIAR).await;
     let pc = lado(envios(), pc.unwrap(), CAP_ENVIAR).await;
     (celular, pc, servidor, carpeta)
@@ -550,13 +552,19 @@ async fn tres_rechazos_seguidos_y_pausa_aunque_se_reconecte() {
     let yo = Identidad::nueva().unwrap();
     let i = servidor.invitar().unwrap();
     let (los_del_celular, los_de_la_pc) = (envios(), envios());
-    let mut saludo = Saludo::Emparejar(i.codigo);
+    let mut primera = true;
     // Rechaza, acepta (y la cuenta vuelve a empezar), y tres que no: una la
     // rechaza, otra la cancela el celular y en la otra se va.
     for vuelta in 0..5 {
-        let (celular, pc) = tokio::join!(conectar(&yo, i.huella, i.direccion, saludo), servidor.aceptar());
-        saludo = Saludo::Conocido;
-        let celular = lado(los_del_celular.clone(), celular.unwrap(), CAP_ENVIAR).await;
+        let entrar = async {
+            if std::mem::take(&mut primera) {
+                emparejar::con(&servidor, &yo, &i).await.unwrap()
+            } else {
+                conectar(&yo, i.huella, i.direccion).await.unwrap()
+            }
+        };
+        let (celular, pc) = tokio::join!(entrar, servidor.aceptar());
+        let celular = lado(los_del_celular.clone(), celular, CAP_ENVIAR).await;
         let pc = lado(los_de_la_pc.clone(), pc.unwrap(), CAP_ENVIAR).await;
         let n = celular.envios.ofrecer(archivos(&[("a.jpg", 0)])).unwrap();
         assert_eq!(n, vuelta + 1, "los números no vuelven a empezar");
@@ -573,7 +581,7 @@ async fn tres_rechazos_seguidos_y_pausa_aunque_se_reconecte() {
         pc.acaba().await;
         celular.acaba().await;
     }
-    let (celular, pc) = tokio::join!(conectar(&yo, i.huella, i.direccion, Saludo::Conocido), servidor.aceptar());
+    let (celular, pc) = tokio::join!(conectar(&yo, i.huella, i.direccion), servidor.aceptar());
     let celular = lado(los_del_celular, celular.unwrap(), CAP_ENVIAR).await;
     let pc = lado(los_de_la_pc, pc.unwrap(), CAP_ENVIAR).await;
     celular.envios.ofrecer(archivos(&[("a.jpg", 0)])).unwrap();
@@ -602,8 +610,11 @@ async fn con_tramposo(nombre: &str, capacidades: u32) -> (Tramposo, Lado, Arc<Se
     let config = configuracion_cliente(&Identidad::nueva().unwrap(), huella).unwrap();
     let conexion = punto.connect_with(config, i.direccion, "rustwaves").unwrap().await.unwrap();
     let (mut envio, mut recibo) = conexion.open_bi().await.unwrap();
-    envio.write_all(&codificar(&Saludo::Emparejar(i.codigo))).await.unwrap();
+    envio.write_all(&codificar(&Saludo::Emparejar { codigo: i.codigo, nombre: Some("Prueba".into()) })).await.unwrap();
     envio.finish().unwrap();
+    let mut pide = [0u8; 5];
+    recibo.read_exact(&mut pide).await.unwrap();
+    emparejar::escribir(&servidor, pide[1..].try_into().unwrap());
     assert_eq!(recibo.read_to_end(1).await.unwrap(), [0]);
     let pc = lado(envios(), servidor.aceptar().await.unwrap(), capacidades).await;
     (Tramposo { conexion, _punto: punto }, pc, servidor, carpeta)

@@ -11,7 +11,7 @@ use eframe::egui::{
 };
 
 use super::letras;
-pub use super::letras::{cifra, codigo, fuerte, letra, marca, negrita, normal};
+pub use super::letras::{cifra, codigo, fuerte, letra, marca, negrita, normal, oscura};
 
 pub const TEXTO: Color32 = Color32::WHITE;
 pub const SUAVE: Color32 = Color32::from_rgb(0xa3, 0xa3, 0xa3);
@@ -220,7 +220,7 @@ pub fn boton(ui: &Ui, id: &str, rect: Rect, que: &str, tono: Tono) -> bool {
     };
     let borde = Stroke::new(1.0, if matches!(tono, Tono::Normal) { FILO } else { velo(0.09) });
     ui.painter().rect(rect, CornerRadius::same(6), fondo, borde, StrokeKind::Inside);
-    let fuente = if matches!(tono, Tono::Normal) { letra(14.0) } else { fuerte(14.0) };
+    let fuente = if matches!(tono, Tono::Normal) { letra(14.0) } else { oscura(14.0) };
     texto(ui, rect.center(), Align2::CENTER_CENTER, que, fuente, color);
     tocado
 }
@@ -235,7 +235,7 @@ pub fn boton_chico(ui: &Ui, id: &str, rect: Rect, que: &str, claro: bool, dibujo
         (velo(if encima { 0.09 } else { 0.045 }), FILO, TEXTO)
     };
     ui.painter().rect(rect, CornerRadius::same(redondez), fondo, Stroke::new(1.0, borde), StrokeKind::Inside);
-    let galera = galera(ui, que, if claro { fuerte(13.0) } else { letra(13.0) }, color);
+    let galera = galera(ui, que, if claro { oscura(13.0) } else { letra(13.0) }, color);
     let hueco = if dibujo.is_some() { 24.0 } else { 0.0 };
     let izq = rect.center().x - (galera.size().x + hueco) / 2.0;
     if let Some(dibujo) = dibujo {

@@ -9,9 +9,12 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use enlace::confianza::Confianza;
 use enlace::identidad::Identidad;
-use enlace::protocolo::Saludo;
-use enlace::sesion::{Servidor, Sesion, conectar};
+use enlace::invitacion::Invitacion;
+use enlace::sesion::{Servidor, Sesion};
 use tokio::time::{interval, sleep, timeout};
+
+#[path = "comun/emparejar.rs"]
+mod emparejar;
 
 /// Lo que ocupan 10 ms: la voz y la música en estéreo que manda el celular, y
 /// el sonido que manda la PC.
@@ -113,9 +116,10 @@ async fn el_sonido_vuelve(retiene: bool, corte: Duration, limite: Duration) {
     let servidor = Servidor::abrir(Identidad::nueva().unwrap(), confianza, "127.0.0.1:0".parse().unwrap()).unwrap();
     let invitacion = servidor.invitar().unwrap();
     let puente = Puente::hacia(servidor.direccion(), retiene);
+    let por_el_puente = Invitacion { direccion: puente.direccion, ..invitacion };
     let yo = Identidad::nueva().unwrap();
     let (celular, pc) = tokio::join!(
-        conectar(&yo, invitacion.huella, puente.direccion, Saludo::Emparejar(invitacion.codigo)),
+        emparejar::con(&servidor, &yo, &por_el_puente),
         servidor.aceptar(),
     );
     let (celular, pc) = (Arc::new(celular.unwrap()), Arc::new(pc.unwrap()));

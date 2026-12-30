@@ -84,7 +84,10 @@ fn sin_archivo_no_hay_nadie_y_uno_danado_da_error() {
 
 #[test]
 fn ida_y_vuelta_de_los_dos_saludos() {
-    for s in [Saludo::Conocido, Saludo::Emparejar(Codigo([9; 16]))] {
+    let codigo = Codigo([9; 16]);
+    let largo = "a".repeat(40);
+    let nuevos = ["", "Galaxy S26 Ultra", &largo].map(|n| Saludo::Emparejar { codigo, nombre: Some(n.into()) });
+    for s in [Saludo::Conocido, Saludo::Emparejar { codigo, nombre: None }].into_iter().chain(nuevos) {
         let bytes = codificar(&s);
         assert!(bytes.len() <= MAX_SALUDO);
         assert_eq!(codificar(&leer(&bytes).unwrap()), bytes);
@@ -94,8 +97,29 @@ fn ida_y_vuelta_de_los_dos_saludos() {
 #[test]
 fn se_rechaza_un_saludo_mal_formado() {
     let largo = [1u8; 19];
-    let malos: [&[u8]; 6] = [&[], &[2, 0], &[1, 9], &[1, 1, 0], &[1, 0, 0], &largo];
+    let con_nombre = |nombre: &[u8]| [&[2, 1][..], &[9; 16], nombre].concat();
+    let (pasado, roto) = (con_nombre(&[b'a'; 41]), con_nombre(&[0xff]));
+    let malos: [&[u8]; 9] =
+        [&[], &[2, 0], &[1, 9], &[1, 1, 0], &[1, 0, 0], &[2, 1, 9], &largo, &pasado, &roto];
     for m in malos {
         assert!(leer(m).is_err(), "{m:?}");
+    }
+}
+
+/// Lo de antes de la 0.9.0 no cambia: una PC de entonces no entendería otra cosa.
+#[test]
+fn la_forma_de_antes_sigue_igual() {
+    let codigo = Codigo([9; 16]);
+    assert_eq!(codificar(&Saludo::Conocido), [1, 0]);
+    let viejo = codificar(&Saludo::Emparejar { codigo, nombre: None });
+    assert_eq!(viejo, [&[1, 1][..], &[9; 16]].concat());
+}
+
+#[test]
+fn el_nombre_llega_limpio() {
+    for (dicho, queda) in [("  Galaxy    S26\n", "Galaxy S26"), ("\u{202E}1284 ebircsE", "1284 ebircsE"), ("\u{200B}", "")] {
+        let bytes = codificar(&Saludo::Emparejar { codigo: Codigo([9; 16]), nombre: Some(dicho.into()) });
+        let Ok(Saludo::Emparejar { nombre: Some(leido), .. }) = leer(&bytes) else { panic!("{dicho:?}") };
+        assert_eq!(leido, queda);
     }
 }

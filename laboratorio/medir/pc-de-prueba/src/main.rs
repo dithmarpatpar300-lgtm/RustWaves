@@ -5,7 +5,7 @@
 //! `pc-de-prueba <carpeta> <puerto> <ip que ve el celular>`
 //!
 //! Escucha solo en 127.0.0.1. Se le habla por la entrada, una orden por línea:
-//! `emparejar`, `enviar <MB>`, `voz`, `musica si|no`, `salir`. Contesta con líneas
+//! `emparejar`, `numero <cuatro cifras>` (el que enseña el celular), `enviar <MB>`, `voz`, `musica si|no`, `salir`. Contesta con líneas
 //! `que;milisegundos;datos`, en milisegundos desde 1970. Si se cierra la entrada,
 //! sale sola.
 
@@ -28,7 +28,7 @@ use enlace::estado::{
 };
 use enlace::identidad::Identidad;
 use enlace::invitacion::Invitacion;
-use enlace::sesion::{Servidor, Sesion};
+use enlace::sesion::{Pide, Servidor, Sesion};
 use enlace::voz::Voz;
 use novedad::Version;
 
@@ -314,6 +314,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let i = servidor.invitar()?;
                 let vista = Invitacion { direccion: (ip, i.direccion.port()).into(), huella: i.huella, codigo: i.codigo };
                 decir("codigo", &vista.to_texto());
+            }
+            ["numero", cifras] => {
+                let pide = servidor.pide().borrow().clone();
+                if let (Pide::Pregunta(quien), Ok(cifras)) = (pide, cifras.as_bytes().try_into()) {
+                    servidor.contestar(quien.n, cifras);
+                }
             }
             ["enviar", mb] => {
                 let archivo = Archivo { nombre: "inventado.dat".into(), tamano: mb.parse::<u64>()? << 20 };
